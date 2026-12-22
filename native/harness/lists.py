@@ -526,7 +526,7 @@ RUNS=[('defmodule Main do\n'
   'end\n',
   2,
   b'[0, 1, 2, 3]\n9\n',
-  b'<stdin>:7:16: the list is empty\n  at Main.main (<stdin>:7)\n'),
+  b'<stdin>:7:16: errors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n\n  at Main.main (<stdin>:7)\n'),
  ('defmodule Main do\n'
   '  def third(l: list[integer]): integer do\n'
   '    [_, _, x | _] = l\n'
@@ -557,7 +557,7 @@ RUNS=[('defmodule Main do\n'
   'end\n',
   2,
   b'75\n2\n',
-  b'<stdin>:5:30: division by zero\n  at Main.walk (<stdin>:5)\n  at Main.main (<stdin>:12)\n'),
+  b'<stdin>:5:30: bad argument in arithmetic expression\n  at Main.walk (<stdin>:5)\n  at Main.main (<stdin>:12)\n'),
  ('defmodule Main do\n'
   '  def main() do\n'
   '    a = [1, 2, 3]\n'
@@ -567,7 +567,7 @@ RUNS=[('defmodule Main do\n'
   'end\n',
   2,
   b'[4, 5, 7, 10]\n',
-  b'<stdin>:5:52: division by zero\n  at Main.main <closure> (<stdin>:5)\n  at Main.main (<stdin>:5)\n'),
+  b'<stdin>:5:52: bad argument in arithmetic expression\n  at Main.main <closure> (<stdin>:5)\n  at Main.main (<stdin>:5)\n'),
  ('defmodule Main do\n'
   '  def main() do\n'
   '    xs = [4, 2, 0, 1]\n'
@@ -577,7 +577,7 @@ RUNS=[('defmodule Main do\n'
   'end\n',
   2,
   b'[4, 0]\n',
-  b'<stdin>:5:42: division by zero\n  at Main.main <closure> (<stdin>:5)\n  at Main.main (<stdin>:5)\n'),
+  b'<stdin>:5:42: bad argument in arithmetic expression\n  at Main.main <closure> (<stdin>:5)\n  at Main.main (<stdin>:5)\n'),
  ('defmodule Main do\n'
   '  def half(x: integer): integer do\n'
   '    div(10, x)\n'
@@ -590,8 +590,8 @@ RUNS=[('defmodule Main do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: division by zero\n  at Main.half (<stdin>:3)\n  at Main.main <closure> (<stdin>:7)\n  at Main.main (<s'
-  b'tdin>:7)\n'),
+  b'<stdin>:3:5: bad argument in arithmetic expression\n  at Main.half (<stdin>:3)\n  at Main.main <closur'
+  b'e> (<stdin>:7)\n  at Main.main (<stdin>:7)\n'),
  ('defmodule Main do\n'
   '  def main() do\n'
   '    e: list[integer] = []\n'

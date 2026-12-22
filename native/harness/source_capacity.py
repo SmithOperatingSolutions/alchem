@@ -34,7 +34,7 @@ LATE=['defmodule M do\n',
       'def main() do\n IO.puts("start")\n System.halt(f3(1))\nend\n'+SPACER,
       'def f0(n: integer): integer do\n w = String.length("éé") + div(n, n - n)\n w\nend\n','end\n']
 # What the pinned compiler prints for ''.join(LATE), which it accepts (its own limit is 1 MiB).
-LATE_TRACE=('<stdin>:124:28: division by zero\n  at M.f0 (<stdin>:124)\n  at M.f1 <closure> (<stdin>:35)\n  at M.f1 <closure> (<stdin>:36)\n'
+LATE_TRACE=('<stdin>:124:28: bad argument in arithmetic expression\n  at M.f0 (<stdin>:124)\n  at M.f1 <closure> (<stdin>:35)\n  at M.f1 <closure> (<stdin>:36)\n'
             '  at M.f1 <closure> (<stdin>:36)\n  at M.f1 (<stdin>:40)\n  at M.f2 <closure> (<stdin>:65)\n  at M.f2 (<stdin>:64)\n'
             '  at M.f3 <closure> (<stdin>:5)\n  at M.f3 <closure> (<stdin>:6)\n  at M.f3 <closure> (<stdin>:9)\n  at M.f3 <closure> (<stdin>:6)\n'
             '  at M.f3 (<stdin>:12)\n  at M.main (<stdin>:97)\n')
@@ -72,7 +72,7 @@ def deep_conds(levels):
 # The pinned compiler's trace for deep_conds(3): the generator stands 745 lines
 # past the body's last statement and the function 749, more than the 127 a
 # 32-bit immediate holds above a 24-bit position.
-DEEP_TRACE=('<stdin>:754:9: division by zero\n  at M.f <closure> (<stdin>:754)\n  at M.f <closure> (<stdin>:1499)\n'
+DEEP_TRACE=('<stdin>:754:9: bad argument in arithmetic expression\n  at M.f <closure> (<stdin>:754)\n  at M.f <closure> (<stdin>:1499)\n'
             '  at M.f <closure> (<stdin>:5)\n  at M.f (<stdin>:1503)\n  at M.main (<stdin>:762)\n')
 
 
@@ -185,11 +185,11 @@ def long_words(compiler,root):
     name='f'*200000
     source='defmodule A'+name+' do\n  def '+name+'(n: integer): integer do\n    div(n, n - n)\n  end\n  def main() do\n    System.halt('+name+'(1))\n  end\nend\n'
     status,out,err=ran(compiler,root,'names',source)
-    assert (status,out)==(1,b'') and err==('<stdin>:3:5: division by zero\n  at A%s.%s (<stdin>:3)\n  at A%s.main (<stdin>:6)\n'%(name,name,name)).encode(),('long names',status,err[:80],err[-80:])
+    assert (status,out)==(1,b'') and err==('<stdin>:3:5: bad argument in arithmetic expression\n  at A%s.%s (<stdin>:3)\n  at A%s.main (<stdin>:6)\n'%(name,name,name)).encode(),('long names',status,err[:80],err[-80:])
     # A name of 254 bytes has its length in a byte of the trace's table, a longer one in four.
     for size in [253,254,255,256]:
         name='g'*(size-2);source='defmodule A do\n  def '+name+'(n: integer): integer do\n    div(n, n - n)\n  end\n  def main() do\n    System.halt('+name+'(1))\n  end\nend\n'
-        assert ran(compiler,root,'named',source)==(1,b'',('<stdin>:3:5: division by zero\n  at A.%s (<stdin>:3)\n  at A.main (<stdin>:6)\n'%name).encode()),('a name of',size)
+        assert ran(compiler,root,'named',source)==(1,b'',('<stdin>:3:5: bad argument in arithmetic expression\n  at A.%s (<stdin>:3)\n  at A.main (<stdin>:6)\n'%name).encode()),('a name of',size)
     for size,status in [(16777215,0),(16777216,65)]:
         source='defmodule M do\n  def main() do\n    '+'v'*size+' = 42\n    System.halt(0)\n  end\nend\n'
         built=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=300)
@@ -244,7 +244,7 @@ def verify(compiler):
                    pool.submit(refused,exact.replace('value+2','missing',1),REJECTED)]
             results=[job.result() for job in jobs]
         last=results[8]
-        assert last.startswith('<stdin>:1677672:28: division by zero\n  at M.f0 (<stdin>:1677672)\n') and last.endswith('  at M.main (<stdin>:1258258)\n'),last
+        assert last.startswith('<stdin>:1677672:28: bad argument in arithmetic expression\n  at M.f0 (<stdin>:1677672)\n') and last.endswith('  at M.main (<stdin>:1258258)\n'),last
         # Past 16 MiB a position has a fourth byte, and a frame's word its lines
         # above bit 31 (the trace routine is told: nz_routine): the same program
         # with its functions further apart, a for whose lines pass the 127 a
@@ -266,7 +266,7 @@ def verify(compiler):
             jobs+=[pool.submit(rewritten,compiler,root,'tests',[TESTS],front,0) for front in [2500,far]]
             jobs+=[pool.submit(long_comment,compiler,root,size) for size in [4194321,16777217]]
             moved=[job.result() for job in jobs]
-        assert moved[0][0]==1 and moved[0][1].startswith(REWRITTEN_OUT) and b'division by zero' in moved[0][2] and b'M.fail' in moved[0][2],moved[0]
+        assert moved[0][0]==1 and moved[0][1].startswith(REWRITTEN_OUT) and b'bad argument in arithmetic expression' in moved[0][2] and b'M.fail' in moved[0][2],moved[0]
         assert moved[3][0]==1 and moved[3][1].startswith(b'.F\n\n  1) test sums fails (T)\n     <stdin>:6\n     <stdin>:7:7: assertion failed\n'),moved[3]
         long_words(compiler,root)
         # Every value of the low byte of a library type's place, and of the next.

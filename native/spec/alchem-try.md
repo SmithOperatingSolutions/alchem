@@ -21,7 +21,7 @@ fails is the start of `spec/trace-x86_64.s`.
   exception type. An arm that matches nothing passes the failure
   on. Every failure has a message: that of `raise(message)`, the `message`
   field of an exception, or the reason of a runtime failure (`integer
-  overflow`, `division by zero`, `pattern match failed`, `call depth
+  overflow`, `bad argument in arithmetic expression`, `pattern match failed`, `call depth
   exceeded`, `assertion failed`, `no case branch matched`, a library
   function's `raise`, and the others of `alchem-traces.md`).
 - **catch** arms match a value given to `throw`. All take one type: the type

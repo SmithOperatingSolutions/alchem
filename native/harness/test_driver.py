@@ -103,6 +103,28 @@ FUNCTIONS_OUT=('.\n\nFinished in X seconds\n1 test, 0 failures\n\nRandomized wit
     'cart.alc: functions not run: Cart.empty?/1 (6), Cart.label/1 (18)\n')
 
 
+# What Enum.random, shuffle and take_random draw is the seed's: of a run of
+# the tests, each test's own whatever ran before it, and of a program.
+DRAWS={'draws_test.alc':'defmodule DrawsTest do\n  test "one" do\n    IO.puts("one " <> inspect({Enum.random(1..1000000), Enum.shuffle([1, 2, 3, 4, 5, 6, 7, 8])}))\n  end\n\n  test "two" do\n    IO.puts("two " <> inspect(Enum.take_random(1..1000000, 3)))\n  end\nend\n',
+       'draws.alc':'defmodule Main do\n  def main do\n    IO.inspect({Enum.random(1..1000000), Enum.shuffle(1..20), Enum.take_random(1..1000, 5), Enum.random(%{a: 1, b: 2})})\n  end\nend\n'}
+
+
+def drawn(compiler,made,root,temporary,*arguments):
+    out=driven(compiler,made,root,temporary,'test',list(arguments),'')[1]
+    return sorted(re.findall(r'(?:one|two) [{\[].*',out))
+
+
+def seeded(compiler,made,root,temporary):
+    five=drawn(compiler,made,root,temporary,'-seed','5','draws_test.alc')
+    assert len(five)==2 and drawn(compiler,made,root,temporary,'-seed','5','draws_test.alc')==five,five
+    assert drawn(compiler,made,root,temporary,'-seed','5','-only','two','draws_test.alc')==five[1:],five
+    six=drawn(compiler,made,root,temporary,'-seed','6','draws_test.alc')
+    assert len(six)==2 and six[0]!=five[0] and six[1]!=five[1],(five,six)
+    def ran(seed):
+        return subprocess.run([str(made['alchem']),'run','draws.alc'],capture_output=True,cwd=root,env={'PATH':'/usr/bin:/bin','TMPDIR':str(temporary),'ALCHEM_SEED':seed},timeout=600).stdout
+    assert ran('7')==ran('7')!=ran('8') and ran('')!=ran(''),'a program under ALCHEM_SEED'
+
+
 def verify(compiler):
     held=cases()
     with tempfile.TemporaryDirectory(prefix='alchem-test-driver-') as top:
@@ -128,9 +150,11 @@ def verify(compiler):
         root=base/'projects'/'functions';root.mkdir(parents=True);lay(FUNCTIONS,root)
         seen=driven(compiler,made,root,temporary,'test',['-seed','1','-cover-functions','.'],'')
         assert seen==[0,FUNCTIONS_OUT,''],('-cover-functions',seen)
+        root=base/'projects'/'draws';root.mkdir(parents=True);lay(DRAWS,root)
+        seeded(compiler,made,root,temporary)
         left=[p.name for p in temporary.iterdir() if p.name.startswith('alchem-')]
         assert not left,('the driver left its work behind',left)
-    print(f"PASS test_driver: {len(held['runs'])} runs of alchem test, run, build, check and new in {len(held['projects'])} projects as recorded, {len(held['covers'])} cover files line for line, and -cover-functions")
+    print(f"PASS test_driver: {len(held['runs'])} runs of alchem test, run, build, check and new in {len(held['projects'])} projects as recorded, {len(held['covers'])} cover files line for line, -cover-functions, and what a seed draws")
 
 
 if __name__=='__main__':verify(Path(sys.argv[1]).resolve())

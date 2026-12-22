@@ -766,7 +766,7 @@ FLUNK_MARK = '''defmodule FlunkMarkTest do
   def two(), do: 2
 
   test "a flunk with a runtime failure's text" do
-    assert_raise(ExUnit.AssertionError, fn -> flunk("division by zero") end)
+    assert_raise(ExUnit.AssertionError, fn -> flunk("bad argument in arithmetic expression") end)
   end
 
   test "the runtime failure itself, in another test" do
@@ -962,6 +962,23 @@ def verify(compiler, part=None):
             _, done = program('refused-dotted_module', source, ['check'], None)
             said = 'm.alc:4:16: undefined variable f: f.(...) calls the function a variable holds; the module\'s function is called as f(...)'
             assert done.returncode != 0 and said in done.stdout + done.stderr, ('dotted_module', done.stdout, done.stderr)
+
+        def refused_silent():
+            # What the types cannot tell, where Elixir's answer differs by
+            # the value: refused with its place, not answered wrongly or
+            # left waiting.
+            waits = '    receive do\n      %s -> IO.inspect(x)\n    end\n'
+            sent = '    send(self(), %s)\n    send(self(), %s)\n'
+            cases = [('receive_either', sent % ('{:v, 1}', '{:v, "s"}') + waits % '{:v, x}',
+                      'm.alc:6:7: the program sends {:v, string} and {:v, integer}, and this arm would take one of the two alone: say which with a guard'),
+                     ('receive_lists', sent % ('[1]', '["s"]') + waits % '[x | _]', 'm.alc:6:7: a list pattern here takes any of the 2 types of list the program sends'),
+                     ('receive_tuples', sent % ('{1, 2}', '{1, "s"}') + waits % '{_, x}', 'm.alc:6:7: a tuple pattern here takes one of the tuples of 2 places the program has'),
+                     ('stream_tested', '    IO.inspect(is_map(Stream.map([1], fn x -> x end)))\n', 'm.alc:3:16: is_map of a stream is not known here'),
+                     ('task_tested', '    IO.inspect(Enum.map([Task.async(fn -> 1 end)], fn t -> is_pid(t) end))\n', 'm.alc:3:60: is_pid of a task is not known here'),
+                     ('not_in_in', '    IO.inspect(1 not in [2] in [true])\n', 'brackets')]
+            for name, body, said in cases:
+                _, done = program('refused-' + name, 'defmodule M do\n  def main() do\n' + body + '  end\nend\n', ['check'], None)
+                assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
 
         def refused_not_lists():
             # List's functions take a list and Map.to_list a map, as
@@ -1781,7 +1798,7 @@ def verify(compiler, part=None):
         ran += [(lambda i=i: tests(i, True)) for i in range(len(parts) if counts and every else 0)]
         ran += [lambda: elixir(True)] if compares and counts and every else []
         checked = [(lambda path=path: check(path)) for path in alone]
-        checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_docs, kept_texts, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_dotted, refused_not_lists, refused_indexed, refused_big, kept_nil, refused_atom_names, refused_builtins, refused_raised, refused_fetch_mixed, refused_fetch_apart, together, regexes, flunk_marks, fetched, kv, written_keys]
+        checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_docs, kept_texts, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_dotted, refused_silent, refused_not_lists, refused_indexed, refused_big, kept_nil, refused_atom_names, refused_builtins, refused_raised, refused_fetch_mixed, refused_fetch_apart, together, regexes, flunk_marks, fetched, kv, written_keys]
         checked += [refused_tuples]
         checked += [refused_apart, refused_defaults, refused_calendar]
         checked += [refused_unwritten, refused_signed, refused_asked, refused_scripts, refused_doctested]

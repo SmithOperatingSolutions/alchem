@@ -210,8 +210,10 @@ library's tagged union `JSON.decode_error_reason` (`JSON.reason`):
 Numbers: an integer when the text has no fraction or exponent, else a
 float read from Erlang's token (an exponent without a fraction is the
 integer part, `.0e` and the exponent, a zero alone without its sign, so
-`-0e5` is `0.0` as in Elixir). An integer that does not fit 64 bits is the
-nearest float, where Elixir has a big integer.
+`-0e5` is `0.0` as in Elixir). An integer that does not fit 64 bits is
+`JSON.bigint`, a `BigInt` of its digits (`JSON.decode_as` reads one where a
+`BigInt` is expected); one of more than 310 digits is refused as Elixir
+refuses it, before its value is worked out.
 
 ## Writing text
 

@@ -805,7 +805,7 @@ defmodule AlchemTyping do
   def headed_field?(c: Ctx, want: string, i: integer, kind: string): boolean do
     case field_types(c, want, i) do
       # (A struct is a map too, to is_map: of the two, neither alone.)
-      some({_, [only]}) -> elem(split(only), 0) == kind or (kind == "map" and struct_type?(c, only)) or (kind == "struct" and struct_type?(c, only)) or (kind == "exception" and exception?(c, only))
+      some({_, [only]}) -> elem(split(only), 0) == kind or ((kind == "map" or kind == "struct") and built_struct?(c, elem(split(only), 0))) or (kind == "exception" and exception?(c, only))
       _ -> false
     end
   end
@@ -850,6 +850,12 @@ defmodule AlchemTyping do
           end
         end
       none -> none
+    end
+  end
+  def built_fits(c: Ctx, j: AlchemJson.J, want: string, scope: map[string, string], outer: map[string, string]): integer do
+    case Map.get(c.types, elem(split(want), 0)) do
+      some(d) -> length(Enum.filter(Enum.with_index(d.variants), fn {v, i} -> v.tag == "" and headed_field?(c, want, i, tx(j, "Kind")) and shaped_fits?(c, j, want, i, scope, outer) end))
+      none -> 0
     end
   end
   def shaped_fits?(c: Ctx, j: AlchemJson.J, want: string, i: integer, scope: map[string, string], outer: map[string, string]): boolean do
@@ -1250,6 +1256,41 @@ defmodule AlchemTyping do
     end
     end
   end
+  # The variant of a union a pattern that is no tagged tuple or atom takes:
+  # the one that holds a value of its type.
+  def held_variant(c: Ctx, j: AlchemJson.J, typ: string, scope: map[string, string], outer: map[string, string]): option[tuple[Decl, integer]] do
+    nothing: option[tuple[Decl, integer]] = none
+    case tx(j, "Kind") do
+      "literal" -> plain_variant(c, typ, tx(g(j, "Value"), "Kind"))
+      # <<n, _::binary>> and "a" <> rest match the variant that holds a string.
+      "bits" -> plain_variant(c, typ, "string")
+      # {a, b} matches the first variant of a union that holds a tuple of its
+      # size whose places it matches.
+      "tuple" -> tuple_variant(c, j, typ, scope, outer)
+      # [h | _], %{k: v} and %P{x: x} match the variant that holds a list, a
+      # map or the struct.
+      "list" -> shaped_variant(c, j, typ, scope, outer)
+      "map" -> shaped_variant(c, j, typ, scope, outer)
+      "struct" -> shaped_variant(c, j, typ, scope, outer)
+      # pattern = name, or name = pattern: the variant of the pattern.
+      "as" ->
+        case Enum.find(its(j, "Children"), fn s -> not (tx(s, "Kind") in ["name", "wildcard"]) end) do
+          some(side) -> if atom_tagged(side, "Children") != none do nothing else held_variant(c, side, typ, scope, outer) end
+          none -> nothing
+        end
+      # The pattern an arm name when is_integer(name) is made (narrowed).
+      "variant" ->
+        case Map.get(c.variants, tx(j, "Name")) do
+          some({named, index}) ->
+            case Map.get(c.types, named) do
+              some(d) -> if d.tagged and Enum.at(d.variants, index, %Variant{name: "", fields: []}).tag == "" do some({d, index}) else nothing end
+              none -> nothing
+            end
+          none -> nothing
+        end
+      _ -> nothing
+    end
+  end
   def pattern_plain(c: Ctx, j: AlchemJson.J, typ: string, scope: map[string, string], outer: map[string, string]): result[tuple[Pat, map[string, string]], tuple[string, string]] do
     # Against a sum type, :read and {:add, n} match its variants.
     found = case atom_tagged(j, "Children") do
@@ -1267,29 +1308,14 @@ defmodule AlchemTyping do
       none ->
         # A literal of a type a union holds, 5 or "x" (or any atom, where it
         # holds atoms), matches that variant.
-        literal = if tx(j, "Kind") == "literal" do plain_variant(c, typ, tx(g(j, "Value"), "Kind")) else
-          # {a, b} matches the first variant of a union that holds a tuple
-          # of its size whose places it matches.
-          if tx(j, "Kind") == "tuple" do tuple_variant(c, j, typ, scope, outer) else
-          # [h | _] matches the variant that holds a list. (A map written as
-          # a pattern is not taken inside a variant by the compiler: a map
-          # of a union is picked with m when is_map(m).)
-          if tx(j, "Kind") == "list" do shaped_variant(c, j, typ, scope, outer) else
-          # The pattern an arm name when is_integer(name) is made (narrowed).
-          if tx(j, "Kind") == "variant" do
-            case Map.get(c.variants, tx(j, "Name")) do
-              some({named, index}) ->
-                case Map.get(c.types, named) do
-                  some(d) -> if d.tagged and Enum.at(d.variants, index, %Variant{name: "", fields: []}).tag == "" do some({d, index}) else none end
-                  none -> none
-                end
-              none -> none
-            end
-          else none end
-          end
-          end
-        end
+        literal = held_variant(c, j, typ, scope, outer)
         several = tx(j, "Kind") == "tuple" and typ == message_type() and length(tuple_fits(c, j, typ, scope, outer)) >= 2
+        # (A list, a map or a struct written so, where the program sends
+        # several of them it takes: the names in it would hold values of
+        # several types.)
+        built = tx(j, "Kind")
+        kinds = if literal == none and built in ["list", "map"] and typ == message_type() do built_fits(c, j, typ, scope, outer) else 0 end
+        if kinds >= 2 do error(at(j, "a " <> built <> " pattern here takes any of the " <> Integer.to_string(kinds) <> " types of " <> built <> " the program sends, which hold different types; send each under a tag of its own, {:names, value}, and take it by that")) else
         if several do error(at(j, "a tuple pattern here takes one of the tuples of " <> Integer.to_string(length(its(j, "Children"))) <> " places the program has, which hold different types; take them all with t when is_tuple(t) and tuple_size(t) == " <> Integer.to_string(length(its(j, "Children"))) <> ", or give them one type")) else
         case literal do
           some({d, index}) ->
@@ -1299,6 +1325,7 @@ defmodule AlchemTyping do
               variant_pattern(c, variant, raw(variant), d, index, typ, scope, outer)
             end
           none -> pattern_of(c, j, typ, scope, outer)
+        end
         end
         end
     end
@@ -1474,6 +1501,20 @@ defmodule AlchemTyping do
       "map" when String.starts_with?(typ, "AlchemRecords.") and its(j, "Labels") != [] ->
         note(c, Note.tagged(current_source(c), num(j, "Line"), num(j, "Column"), String.slice(typ, 14, String.length(typ) - 14), -44))
         pattern(c, AlchemJson.put_all(j, [{"Kind", AlchemJson.str("struct")}, {"Name", AlchemJson.str(typ)}]), typ, scope, outer)
+      # %{x: n} against a struct: its struct's pattern, as Elixir's structs
+      # are maps (-44).
+      "map" when struct_type?(c, head) and Enum.all?(its(j, "Keys"), fn k -> tx(k, "Kind") == "atom" or tx(g(k, "Value"), "Kind") == "atom" end) ->
+        fields = case Map.get(c.types, head) do
+          some(d) -> Enum.map(d.fields, fn fd -> fd.name end)
+          none -> none_strings()
+        end
+        absent = Enum.filter(p.labels, fn l -> not (l in fields) end)
+        # (Noted where the struct has the keys alone: a pattern is tried
+        # against each value of a union.)
+        if absent != [] do error(at(j, "the struct " <> head <> " has no field " <> hd(absent))) else
+          note(c, Note.tagged(current_source(c), num(j, "Line"), num(j, "Column"), "\u{1F}" <> typ, -44))
+          pattern(c, AlchemJson.put_all(j, [{"Kind", AlchemJson.str("struct")}, {"Name", AlchemJson.str(head)}]), typ, scope, outer)
+        end
       "map" ->
         # (Of a map whose keys are of several types, each key is written as
         # the string that stands for it, -95.)
@@ -1552,7 +1593,7 @@ defmodule AlchemTyping do
   def note_bits(c: Ctx, j: AlchemJson.J, typ: string, scope: map[string, string], bound: map[string, string], kind: integer): boolean do
     if not has_bits?(j) do false else
       Enum.each(bits_within(j), fn b -> note(c, Note.tagged(current_source(c), num(b, "Line"), num(b, "Column"), "", -21)) end)
-      names = Enum.filter(Enum.sort(Map.keys(bound)), fn k -> Map.get(scope, k, "") != Map.get(bound, k, "") and not String.starts_with?(k, "_") and not String.contains?(k, "#") end)
+      names = Enum.filter(Enum.sort(Map.keys(bound)), fn k -> Map.get(scope, k, "") != Map.get(bound, k, "") and not String.starts_with?(k, "_") and not String.contains?(k, "#") and not String.contains?(k, "@") end)
       # (A name bound again, or one of a builtin's, as the compiler is given it: rebound.)
       written = Enum.join([typ | Enum.map(names, fn k -> Map.get(bound, k <> "#name", k) <> "\u{1F}" <> Map.get(bound, k, "") end)], "\u{1E}")
       note(c, Note.tagged(current_source(c), num(j, "Line"), num(j, "Column"), written, kind))
@@ -9924,6 +9965,78 @@ defmodule AlchemTyping do
       end
     end
   end
+  # Whether a call in such a function gives the library's result: not where
+  # it is used as Elixir's value is, given to inspect, matched with {:ok, x}
+  # or :error or compared with one, itself or by the name it is bound to.
+  # (One ok(...) or error(...) of another call does not change it.)
+  def library_spelled?(c: Ctx, e: AlchemJson.J): boolean do
+    if not result_spelling?(c) do false else
+      case Map.get(c.functions, c.current) do
+        some(fun) ->
+          use = used_as(fun, num(e, "Line"), num(e, "Column"), tx(e, "Name"))
+          if String.starts_with?(use, "name:") do
+            uses = name_used(fun, String.slice(use, 5, 200))
+            "library" in uses or not ("elixir" in uses)
+          else use != "elixir" end
+        none -> true
+      end
+    end
+  end
+  # What the call at a place is used as: elixir, library, name: and the name
+  # it is bound to, open where the call stands alone in a node, and "" where
+  # it is not within j.
+  def used_as(j: AlchemJson.J, line: integer, column: integer, name: string): string do
+    case j do
+      AlchemJson.J.list(items) -> Enum.reduce(items, "", fn i, found -> if found != "" do found else used_as(i, line, column, name) end end)
+      AlchemJson.J.object(fields) ->
+        if tx(j, "Kind") == "call" and tx(j, "Name") == name and num(j, "Line") == line and num(j, "Column") == column do "open" else
+          within = Enum.reduce(fields, "", fn {_, v}, found -> if found != "" do found else used_as(v, line, column, name) end end)
+          if within != "open" do within else node_use(j) end
+        end
+      _ -> ""
+    end
+  end
+  def node_use(j: AlchemJson.J): string do
+    kind = tx(j, "Kind")
+    if kind == "call" and tx(j, "Name") in ["inspect", "IO.inspect", "Kernel.inspect"] do "elixir" else
+    if kind == "binary" and tx(j, "Op") in ["==", "!=", "===", "!=="] do (if spelled_within?(j) do "library" else "elixir" end) else
+    if kind in ["tuple", "list", "map"] do "open" else
+    if kind == "bind" do pattern_use(g(j, "Pattern")) else
+    if kind != "case" do "library" else
+      said = Enum.map(its(j, "Arms"), fn a -> pattern_use(g(a, "Pattern")) end)
+      if "library" in said do "library" else (if "elixir" in said do "elixir" else "library" end) end
+    end
+    end
+    end
+    end
+    end
+  end
+  def pattern_use(p: AlchemJson.J): string do
+    if result_spelled?(p) or spelled_within?(p) do "library" else
+      if literal_atom(p) in ["ok", "error"] or result_tuple?(p) do "elixir" else
+        if tx(p, "Kind") == "name" do "name:" <> tx(p, "Name") else "library" end
+      end
+    end
+  end
+  # What a name is used as, wherever it is.
+  def name_used(j: AlchemJson.J, name: string): list[string] do
+    case j do
+      AlchemJson.J.list(items) -> Enum.flat_map(items, fn i -> name_used(i, name) end)
+      AlchemJson.J.object(fields) ->
+        given = Enum.any?(fields, fn {_, v} -> named_alone?(v, name) end)
+        said = if given do node_use(j) else "" end
+        rest = Enum.flat_map(fields, fn {_, v} -> name_used(v, name) end)
+        if said in ["elixir", "library"] and tx(j, "Kind") in ["call", "binary", "case", "bind"] do [said | rest] else rest end
+      _ -> none_strings()
+    end
+  end
+  def named_alone?(j: AlchemJson.J, name: string): boolean do
+    case j do
+      AlchemJson.J.list(items) -> Enum.any?(items, fn i -> named_alone?(i, name) end)
+      AlchemJson.J.object(_) -> tx(j, "Kind") == "name" and tx(j, "Name") == name
+      _ -> false
+    end
+  end
   # {:ok, n} or {:error, reason} as a pattern: the result's too.
   def result_tuple?(p: AlchemJson.J): boolean do
     if tx(p, "Kind") != "tuple" or length(its(p, "Children")) != 2 do false else literal_atom(hd(its(p, "Children"))) in ["ok", "error"] end
@@ -10231,11 +10344,11 @@ defmodule AlchemTyping do
     if switch_default(c, e, scope, f) != "" do switch_got(c, e, scope, switch_default(c, e, scope, f), want, st, f) else
     if n == "IO.gets" and (length(its(e, "Args")) == 1 or length(its(e, "Args")) == 2) and not Map.has_key?(c.functions, n) and (want == "" or want == "string" or want == "Binary.read") do gets_call(c, e, scope, want, f) else
     {made, given, params} = calendar_made(e)
-    if made != "" and (want == "" or want == given) and not Map.has_key?(c.functions, n) and not result_spelling?(c) do calendar_call(c, e, scope, made, given, params, f) else
+    if made != "" and (want == "" or want == given) and not Map.has_key?(c.functions, n) and not library_spelled?(c, e) do calendar_call(c, e, scope, made, given, params, f) else
     # (And where its value is shown as it is, inspect(URI.decode(s)), in a
     # function that writes ok and error of other values: Elixir's value is
     # what is shown, shown_call?.)
-    elixir = (union != "" or n == "URI.decode" or n == "URI.decode_www_form") and not Map.has_key?(c.functions, n) and want == "" and (not result_spelling?(c) or shown_call?(c, e))
+    elixir = (union != "" or n == "URI.decode" or n == "URI.decode_www_form") and not Map.has_key?(c.functions, n) and want == "" and (not library_spelled?(c, e) or shown_call?(c, e))
     if union != "" and (want == union or elixir) do parsed_call(c, e, scope, union, f) else
     if union == "" and (elixir or ((n == "URI.decode" or n == "URI.decode_www_form") and want == "string")) do decoded_call(c, e, scope, f) else
     tuple = (n == "elem" or n == "put_elem") and not Map.has_key?(c.functions, n) and Map.get(scope, n, "") == ""
@@ -11883,7 +11996,7 @@ defmodule AlchemTyping do
           if result == "void" do typed(result, next) else
             message = well_formed(c, result, c.vars)
             if message != "" do fail(e, message) else
-              if not valid_type?(result) do fail(e, entry.name <> " cannot produce " <> result) else typed(posix_result(c, e, entry, result), next) end
+              if not valid_type?(result) do fail(e, entry.name <> " cannot produce " <> result) else typed(if want == "result[tuple[],string]" and result == want and not String.starts_with?(entry.name, "File.") do result else posix_result(c, e, entry, result) end, next) end
             end
           end
         end
@@ -12024,11 +12137,7 @@ defmodule AlchemTyping do
       ok({typ, f1}) ->
         {head, parts} = split(typ)
         if head != "fn" or length(parts) != 1 do fail(body, n <> " takes a function of no parameters, fn -> ... end; found " <> typ) else
-          # Where the program traps exits, a spawn_link's end comes as a
-          # message {:EXIT, pid, reason} (-38, Kernel._spawn_trapped).
-          trapped = n == "spawn_link" and Map.has_key?(c.names, "message:EXIT/2")
-          note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if trapped do "Kernel._spawn_trapped" else "Kernel._" <> n end, -4))
-          if trapped do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -38)) end
+          note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Kernel._" <> n, -4))
           typed("pid[tuple[]]", f1)
         end
     end
@@ -12298,7 +12407,7 @@ defmodule AlchemTyping do
       note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "_read", -59))
       "Binary.read"
     else
-    if calendar?(name) and head == "result" and Enum.at(parts, 1, "") == "string" and not result_spelling?(c) do
+    if calendar?(name) and head == "result" and Enum.at(parts, 1, "") == "string" and not library_spelled?(c, e) do
       note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "_calendar", -59))
       "result[" <> hd(parts) <> ",atom]"
     else
@@ -12308,16 +12417,24 @@ defmodule AlchemTyping do
       note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "_written", -59))
       "atom"
     else
+    # (A send, a socket's options and the like give :ok, as Elixir's do;
+    # where the function writes Alchem's ok(...) and error(...) they give
+    # the library's result.)
+    if result == "result[tuple[],string]" and hd(String.split(name, ".")) in ["TCP", "UDP", "WebSocket", "Node", "DiskStore"] and not library_spelled?(c, e) do
+      note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "_sent", -59))
+      "Binary.sent"
+    else
     if not String.starts_with?(name, "File.") or head != "result" or Enum.at(parts, 1, "") != "string" do result else
     # (rm_rf and cp_r fail with the file as well, {:error, reason, file},
     # where the function does not write Alchem's ok(...) and error(...).)
-    if name in ["File.rm_rf", "File.cp_r"] and not result_spelling?(c) do
+    if name in ["File.rm_rf", "File.cp_r"] and not library_spelled?(c, e) do
       note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "_" <> String.replace_prefix(name, "File.", ""), -59))
       "Binary.file_tree"
     else
       done = hd(parts) == "tuple[]"
       note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if done do "_done" else "" end, -59))
       if done do "Binary.file_done" else "result[" <> hd(parts) <> ",atom]" end
+    end
     end
     end
     end
@@ -12334,7 +12451,7 @@ defmodule AlchemTyping do
   def switch_call?(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): boolean do
     n = tx(e, "Name")
     args = its(e, "Args")
-    if want != "" or Map.has_key?(c.functions, n) do false else
+    if (want != "" and not String.starts_with?(want, "tuple[list[tuple[atom,Binary.switch]],list[string]")) or Map.has_key?(c.functions, n) do false else
       if n in ["OptionParser.parse", "OptionParser.parse_head", "OptionParser.parse!", "OptionParser.parse_head!"] and length(args) == 2 do quietly(c, Enum.at(args, 1, nojson()), scope, "list[tuple[atom,list[tuple[atom,atom]]]]", f) == some("list[tuple[atom,list[tuple[atom,atom]]]]") else
         if n == "OptionParser.to_argv" and length(args) == 1 do
           quietly(c, hd(args), scope, "", f) == some("list[tuple[atom,Binary.switch]]") or (quietly(c, hd(args), scope, "list[tuple[atom,string]]", f) == none and quietly(c, hd(args), scope, "list[tuple[atom,Binary.switch]]", f) != none)
@@ -12555,9 +12672,13 @@ defmodule AlchemTyping do
     if count == 1 and n == "NaiveDateTime.from_iso8601" do {"Kernel._naive_iso", "result[NaiveDateTime,atom]", ["string"]} else
     if count == 1 and n == "DateTime.from_iso8601" do {"Kernel._datetime_iso", "Binary.datetime_parsed", ["string"]} else
     if count == 6 and n == "NaiveDateTime.new" do {"Kernel._naive_new", "result[NaiveDateTime,atom]", ["integer", "integer", "integer", "integer", "integer", "integer"]} else
+    if count == 1 and n == "Process.cancel_timer" do {"Kernel._cancel_timer", "Binary.switch", ["integer"]} else
+    if count == 1 and n == "Process.read_timer" do {"Kernel._read_timer", "Binary.switch", ["integer"]} else
     if count == 1 and n == "Version.parse" do {"Kernel._version_parsed", "Binary.fetched[Version]", ["string"]} else
     if count == 1 and n == "Version.parse_requirement" do {"Kernel._requirement_parsed", "Binary.fetched[Version.Requirement]", ["string"]} else
     if count == 2 and n == "OptionParser.next" do {"Kernel._next_switch", "Binary.next_switch", ["list[string]", "list[tuple[atom,list[tuple[atom,atom]]]]"]} else {"", "", none_strings()} end
+    end
+    end
     end
     end
     end
@@ -13252,6 +13373,10 @@ defmodule AlchemTyping do
     if n == "Process.monitor" and m == "tuple[]" do
       note(c, Note.named("message:DOWN/4", ["integer", "atom", "pid[tuple[]]", "atom"]))
       note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -35))
+    end
+    # (link and unlink of such a process give true, as Elixir's do.)
+    if (n == "Process.link" or n == "Process.unlink") and m == "tuple[]" do
+      note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if n == "Process.link" do "Kernel._linked" else "Kernel._unlinked" end, -4))
     end
     true
   end
@@ -14821,6 +14946,60 @@ defmodule AlchemTyping do
       hd(found ++ [""])
     end
   end
+  # Whether no value of a type matches a pattern: what one is built as is
+  # not what the other is.
+  def never_matched?(c: Ctx, j: AlchemJson.J, typ: string): boolean do
+    {head, parts} = split(typ)
+    kind = tx(j, "Kind")
+    kids = its(j, "Children")
+    if kind in ["name", "wildcard", "pin", "variant"] or typ == "" or tvar?(typ) do false else
+    if kind == "as" do Enum.any?(kids, fn k -> never_matched?(c, k, typ) end) else
+    if head == "option" do not nil_literal?(j) and never_matched?(c, j, hd(parts ++ [""])) else
+    case Map.get(c.types, head) do
+      some(d) when d.tagged ->
+        # (Of a union, no variant's value: a tagged one's tuple, or what
+        # another holds.)
+        Enum.all?(Enum.with_index(d.variants), fn {v, i} -> variant_missed?(c, j, typ, v, i) end)
+      _ -> built_apart?(c, j, typ)
+    end
+    end
+    end
+    end
+  end
+  def variant_missed?(c: Ctx, j: AlchemJson.J, typ: string, v: Variant, i: integer): boolean do
+    held = case field_types(c, typ, i) do
+      some({_, types}) -> types
+      none -> none_strings()
+    end
+    if v.tag == "" do length(held) != 1 or never_matched?(c, j, hd(held)) else
+      case atom_tagged(j, "Children") do
+        some({tag, rest}) -> tag != v.tag or length(rest) != length(held) or Enum.any?(Enum.zip(rest, held), fn {k, t} -> never_matched?(c, k, t) end)
+        none ->
+          # (A tuple whose first place is a name takes a tagged one too.)
+          kids = its(j, "Children")
+          tx(j, "Kind") != "tuple" or length(kids) != length(held) + 1 or never_matched?(c, hd(kids), "atom") or Enum.any?(Enum.zip(tl(kids), held), fn {k, t} -> never_matched?(c, k, t) end)
+      end
+    end
+  end
+  def built_apart?(c: Ctx, j: AlchemJson.J, typ: string): boolean do
+    {head, parts} = split(typ)
+    kids = its(j, "Children")
+    case tx(j, "Kind") do
+      "literal" ->
+        kind = tx(g(j, "Value"), "Kind")
+        kind != head and not (kind == "atom" and head == "boolean" and tx(g(j, "Value"), "Text") in ["true", "false"]) and not (kind == "boolean" and head == "atom")
+      "bits" -> head != "string"
+      "list" -> head != "list" or Enum.any?(kids, fn k -> never_matched?(c, k, hd(parts ++ [""])) end)
+      "tuple" -> head != "tuple" or length(kids) != length(parts) or Enum.any?(Enum.zip(kids, parts), fn {k, t} -> never_matched?(c, k, t) end)
+      "map" -> not (head == "map" or built_struct?(c, head))
+      "struct" ->
+        case struct_named(c, tx(j, "Name")) do
+          some(d) -> d.name != head and head != "Kernel.Raised"
+          none -> (tx(j, "Name") == "MapSet" and head != "set") or (tx(j, "Name") == "Regex" and head != "regex")
+        end
+      _ -> false
+    end
+  end
   # The arm of a receive's after, :__after: an arm that takes any message
   # does not take it (AlchemTagged.untimed), so it is reached.
   def timed_arm?(s: AlchemJson.J, pj: AlchemJson.J): boolean do
@@ -14899,7 +15078,7 @@ defmodule AlchemTyping do
           none -> false
         end
         mixed = variants != none and (Enum.any?(elem_or(variants), fn v -> String.starts_with?(v.name, "__") end) or ((n == "is_atom" or n == "is_tuple" or n == "is_nil") and not atoms and not tuples))
-        if typ == "Binary.switch" and n in ["is_integer", "is_float", "is_binary", "is_boolean", "is_atom", "is_number"] and said_ok(c, e, "Kernel._switch_" <> n) do typed("boolean", f1) else
+        if typ == "Binary.switch" and n in ["is_integer", "is_float", "is_binary", "is_bitstring", "is_boolean", "is_atom", "is_number"] and said_ok(c, e, "Kernel._switch_" <> n) do typed("boolean", f1) else
         # (A message of the program: tested by its variant where the value is,
         # AlchemMessages' TEST__.)
         if mixed and typ == message_type() and n != "is_function" and said_ok(c, e, "AlchemMessages." <> n <> "__") do typed("boolean", f1) else
@@ -14907,6 +15086,14 @@ defmodule AlchemTyping do
           # (A value whose type each call gives, a type variable: what it is
           # is not known when compiling, unknown_tested.)
           if tvar?(typ) do unknown_tested(e, n <> "(" <> arg_text(arg) <> ")", n) else
+          # (A decoded value is what its text said: tested as it stands.)
+          if typ == "JSON" and json_test?(n) and said_ok(c, e, "Kernel._json_" <> n) do typed("boolean", f1) else
+          made_task = if head == "task" and n in ["is_map", "is_struct", "is_pid"] do task_made(c, arg) else "" end
+          if made_task != "" do
+            note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if (n == "is_pid") == (made_task == "pid") do "true" else "false" end, -10))
+            typed("boolean", f1)
+          else
+          if stream_test?(n, head) do fail(e, stream_tested(n, head)) else
           if head == "option" do maybe_tested(c, e, n, typ, f1) else
           if n == "is_nil" and (typ == "atom" or atoms) do
             note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -11))
@@ -14918,29 +15105,12 @@ defmodule AlchemTyping do
             note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "is_boolean\u{1E}Kernel._atom_boolean", -49))
             typed("boolean", f1)
           else
-            answer = case n do
-              "is_integer" -> typ == "integer"
-              "is_float" -> typ == "float"
-              "is_number" -> typ == "integer" or typ == "float"
-              "is_binary" -> typ == "string"
-              "is_bitstring" -> typ == "string"
-              "is_atom" -> typ == "atom" or typ == "boolean" or atoms
-              "is_boolean" -> typ == "boolean"
-              "is_list" -> head == "list"
-              "is_map" -> head == "map" or (case Map.get(c.types, head) do
-                some(d) -> d.kind == "struct"
-                none -> false
-              end)
-              "is_tuple" -> head == "tuple" or tuples
-              "is_function" -> head == "fn"
-              "is_pid" -> head in ["pid", "task", "agent", "server", "supervisor", "dynamic_supervisor", "registry", "Supervisor.supervisor"]
-              "is_port" -> head == "port"
-              "is_struct" -> failure or struct_type?(c, head)
-              "is_exception" -> failure or exception?(c, typ) or typ == "Kernel.Raised"
-              _ -> false
-            end
+            answer = tests_true?(c, n, typ) or (failure and n in ["is_map", "is_struct", "is_exception"]) or (n == "is_atom" and atoms) or (n == "is_tuple" and tuples)
             note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if answer do "true" else "false" end, -10))
             typed("boolean", f1)
+          end
+          end
+          end
           end
           end
           end
@@ -14948,6 +15118,121 @@ defmodule AlchemTyping do
         end
         end
     end
+    end
+  end
+  # What Elixir's value of a task is where the function shows what made it:
+  # "struct" of Task.async's, "pid" of the {:ok, pid} of Task.start's, by the
+  # call given or by every binding of the name given; "" where it does not.
+  def task_made(c: Ctx, arg: AlchemJson.J): string do
+    if tx(arg, "Kind") == "call" do task_call(tx(arg, "Name")) else
+      case Map.get(c.functions, c.current) do
+        some(fun) when tx(arg, "Kind") == "name" ->
+          made = Enum.uniq(name_makers(fun, tx(arg, "Name")))
+          if length(made) == 1 do hd(made) else "" end
+        _ -> ""
+      end
+    end
+  end
+  def task_call(name: string): string do
+    if name in ["Task.async", "Task.completed", "Task.Supervisor.async", "Task.Supervisor.async_nolink"] do "struct" else
+      if name in ["Task.start", "Task.start_link", "Task.Supervisor.start_child"] do "pid" else "" end
+    end
+  end
+  def name_makers(j: AlchemJson.J, name: string): list[string] do
+    case j do
+      AlchemJson.J.list(items) -> Enum.flat_map(items, fn i -> name_makers(i, name) end)
+      AlchemJson.J.object(fields) ->
+        inner = Enum.flat_map(fields, fn {_, v} -> name_makers(v, name) end)
+        kind = tx(j, "Kind")
+        by = task_call(tx(g(j, "Expr"), "Name"))
+        patterns = if kind == "bind" do [g(j, "Pattern")] else (if kind == "case" do Enum.map(its(j, "Arms"), fn a -> g(a, "Pattern") end) else none_json() end) end
+        here = Enum.flat_map(patterns, fn p ->
+          if tx(p, "Kind") == "name" and tx(p, "Name") == name do [if by == "struct" do by else "" end] else
+            held = ok_tuple?(p) and tx(Enum.at(its(p, "Children"), 1, nojson()), "Name") == name
+            if held do [if by == "pid" do by else "" end] else (if binds_name?(p, name) do [""] else none_strings() end) end
+          end
+        end)
+        params = Enum.any?(its(j, "Params"), fn p -> tx(p, "Name") == name end)
+        here ++ (if params do ["" | inner] else inner end)
+      _ -> none_strings()
+    end
+  end
+  # Whether a pattern binds the name anywhere in it.
+  def binds_name?(j: AlchemJson.J, name: string): boolean do
+    case j do
+      AlchemJson.J.list(items) -> Enum.any?(items, fn i -> binds_name?(i, name) end)
+      AlchemJson.J.object(fields) -> (tx(j, "Kind") == "name" and tx(j, "Name") == name) or Enum.any?(fields, fn {_, v} -> binds_name?(v, name) end)
+      _ -> false
+    end
+  end
+  # The types that are structs in Elixir: those a module declares, and a
+  # set, a pattern and a task, which are types of their own here.
+  def built_struct?(c: Ctx, head: string): boolean do
+    head in ["set", "regex"] or struct_type?(c, head)
+  end
+  def json_test?(n: string): boolean do
+    n in ["is_integer", "is_float", "is_number", "is_binary", "is_bitstring", "is_boolean", "is_atom", "is_nil", "is_list", "is_map"]
+  end
+  # A stream is a struct or a function in Elixir by which function made it
+  # (Stream.map, Stream.iterate), which its type does not say; a task is a
+  # struct of Task.async's and a pid of Task.start's.
+  def stream_test?(n: string, head: string): boolean do
+    (head == "stream" and n in ["is_map", "is_struct", "is_function"]) or (head == "task" and n in ["is_map", "is_struct", "is_pid"])
+  end
+  def stream_tested(n: string, head: string): string do
+    if head == "task" do n <> " of a task is not known here: Elixir's Task.async gives a struct and its Task.start a pid, both of the type task here; leave the test out" else n <> " of a stream is not known here: Elixir's streams are structs or functions by the function that made them, Stream.map or Stream.iterate; take the values with Enum.to_list, or leave the test out" end
+  end
+  # Whether every value of a type passes a test, a type that says so by
+  # itself (a value of another passes it never).
+  def tests_true?(c: Ctx, n: string, typ: string): boolean do
+    {head, _} = split(typ)
+    case n do
+      "is_integer" -> typ == "integer" or typ == "BigInt"
+      "is_float" -> typ == "float"
+      "is_number" -> typ == "integer" or typ == "BigInt" or typ == "float"
+      "is_binary" -> typ == "string"
+      "is_bitstring" -> typ == "string"
+      "is_atom" -> typ == "atom" or typ == "boolean"
+      "is_boolean" -> typ == "boolean"
+      "is_list" -> head == "list"
+      "is_map" -> head == "map" or built_struct?(c, head)
+      "is_tuple" -> head == "tuple" or head == "result"
+      "is_function" -> head == "fn"
+      "is_pid" -> head in ["pid", "agent", "server", "supervisor", "dynamic_supervisor", "registry", "Supervisor.supervisor"]
+      "is_port" -> head == "port"
+      "is_struct" -> built_struct?(c, head)
+      "is_exception" -> exception?(c, typ) or typ == "Kernel.Raised"
+      _ -> false
+    end
+  end
+  # The test of a value that may be nil and is else one of several types: a
+  # function of the value that is there, which asks for each variant that
+  # passes. "" where a variant does not say by itself.
+  def variants_tested(c: Ctx, n: string, inner: string): string do
+    case Map.get(c.types, elem(split(inner), 0)) do
+      none -> ""
+      some(d) ->
+        said = Enum.map(Enum.with_index(d.variants), fn {v, i} ->
+          if v.fields == [] do (if n == "is_atom" or (n == "is_boolean" and v.tag in ["true", "false"]) do "yes" else "no" end) else
+            if v.tag != "" do (if n == "is_tuple" do "yes" else "no" end) else
+              case field_types(c, inner, i) do
+                some({_, [only]}) ->
+                  {head, _} = split(only)
+                  open = tvar?(only) or only == "JSON" or only == "Binary.switch" or head == "option" or head == "stream" or (only == "atom" and n == "is_boolean") or (case Map.get(c.types, head) do
+                    some(o) -> o.tagged
+                    none -> false
+                  end)
+                  if open do "" else (if tests_true?(c, n, only) do "yes" else "no" end) end
+                _ -> ""
+              end
+            end
+          end
+        end)
+        if not d.tagged or "" in said do "" else
+          arms = Enum.flat_map(Enum.zip(Enum.with_index(d.variants), said), fn {{v, i}, s} -> if s == "yes" do [written_constructor(c, d, i) <> (if v.fields == [] do "" else "(" <> Enum.join(Enum.map(v.fields, fn _ -> "_" end), ", ") <> ")" end) <> " -> true"] else [] end end)
+          rest = if length(arms) == length(d.variants) do [] else ["_ -> false"] end
+          "fn(x__: \u{18}" <> inner <> "\u{18}): \u{18}boolean\u{18} do case x__ do " <> Enum.join(arms ++ rest, "; ") <> " end end"
+        end
     end
   end
   # A test of a value that may be nil: is_nil whether it is nil, the test
@@ -14959,28 +15244,33 @@ defmodule AlchemTyping do
       none -> ""
     end
     {head, _} = split(inner)
-    own = case n do
-      "is_integer" -> inner == "integer"
-      "is_float" -> inner == "float"
-      "is_number" -> inner == "integer" or inner == "float"
-      "is_binary" -> inner == "string"
-      "is_bitstring" -> inner == "string"
-      "is_atom" -> inner == "atom" or inner == "boolean"
-      "is_boolean" -> inner == "boolean"
-      "is_list" -> head == "list"
-      "is_map" -> head == "map" or struct_type?(c, head)
-      "is_tuple" -> head == "tuple"
-      "is_function" -> head == "fn"
-      "is_struct" -> struct_type?(c, head)
-      "is_exception" -> exception?(c, inner) or inner == "Kernel.Raised"
-      _ -> false
-    end
+    own = tests_true?(c, n, inner)
     # (A value of nils only, [nil] or %{k: nil}, holds the atom: nil where
     # it is there too, _absent_atom.)
     # (is_boolean of an atom that may be nil: whether it is true or false.)
     made = if n == "is_nil" and inner == "atom" do "Kernel._absent_atom" else if n == "is_nil" do "Kernel._absent" else if n == "is_atom" do (if own do "Kernel._always" else "Kernel._absent" end) else if n == "is_boolean" and inner == "atom" do "Kernel._atom_boolean_held" else if own do "Kernel._given" else "" end end end end end
+    decoded = if inner == "JSON" and json_test?(n) do "Kernel._json_held_" <> n else if inner == "Binary.switch" and n in ["is_integer", "is_float", "is_binary", "is_bitstring", "is_boolean", "is_atom", "is_number"] do "Kernel._switch_held_" <> n else "" end end
+    # (One of several types: which it holds is its variant's, but for nil,
+    # which is no variant of its own there.)
+    union = decoded == "" and n != "is_nil" and (case Map.get(c.types, head) do
+      some(d) -> d.tagged
+      none -> false
+    end)
+    asked = if union do variants_tested(c, n, inner) else "" end
+    if asked != "" do
+      note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Kernel._held_" <> (if n == "is_atom" do "or_nil" else "tested" end), -4))
+      present(c, hd(its(e, "Args")), "\u{1A}, " <> asked)
+      typed("boolean", f)
+    else
+    if union do fail(e, n <> " of an " <> typ <> " depends on its variant; test it in a case: x when " <> n <> "(x) -> ...") else
+    if stream_test?(n, head) do fail(e, stream_tested(n, head)) else
+    if decoded != "" and said_ok(c, e, decoded) do typed("boolean", f) else
     if made == "" do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "false", -10)) else note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), made, -4)) end
     typed("boolean", f)
+    end
+    end
+    end
+    end
   end
   def elem_or(o: option[list[Variant]]): list[Variant] do
     case o do
@@ -16015,7 +16305,7 @@ defmodule AlchemTyping do
                       ok({false, nil_named(s, bound_calendar(c, s, typ, scope, bound, f)), next})
                   end
                 "output" -> printed(c, s, typ, scope, next)
-                "assert" -> if bare_noted(c, s) and typ != "boolean" and not (typ == "option[boolean]" and present(c, e, "Kernel._nil_false")) do error(at(s, "assert requires boolean or comparison")) else ok({false, scope, next}) end
+                "assert" -> if bare_noted(c, s) and typ != "boolean" and not (typ == "option[boolean]" and present(c, e, "Kernel._nil_false")) and not (typ == "Binary.switch" and present(c, e, "Kernel._switch_truthy")) do error(at(s, "assert requires boolean or comparison")) else ok({false, scope, next}) end
                 "call" ->
                   final = final_kind(c, e, scope)
                   if last and final == "literal" do left_value(c, e, scope, next) else
@@ -16578,7 +16868,7 @@ defmodule AlchemTyping do
             end
           end
           ordered = Enum.filter(all, fn k -> holds_pid.(k) == sends_to end) ++ Enum.filter(all, fn k -> holds_pid.(k) != sends_to end)
-          fits = Enum.find(ordered, fn k ->
+          fitting = Enum.filter(ordered, fn k ->
             scratch = held(Agent.start(fn -> nothing end))
             quiet = %Ctx{c | notes: scratch}
             trial = Map.put(scope, "variant@" <> spot(pj), Integer.to_string(k))
@@ -16590,7 +16880,7 @@ defmodule AlchemTyping do
                   ok(_) -> true
                   error(_) -> false
                 end)
-                guarded and (case block(quiet, its(arm, "Body"), branch, result, flow) do
+                guarded and not guard_refused?(c, guard, branch) and (case block(quiet, its(arm, "Body"), branch, result, flow) do
                   ok(_) -> true
                   error(stop) -> undetermined?(stop)
                 end)
@@ -16598,11 +16888,40 @@ defmodule AlchemTyping do
             Agent.stop(scratch)
             taken
           end)
-          case fits do
-            some(k) -> Map.put(scope, "variant@" <> spot(pj), Integer.to_string(k))
-            none -> scope
+          case fitting do
+            [k | others] ->
+              chosen = Map.put(scope, "variant@" <> spot(pj), Integer.to_string(k))
+              # (Two it may take alike: the arm would leave the other's
+              # messages waiting, where Elixir's takes both.)
+              case Enum.find(others, fn o -> holds_pid.(o) == holds_pid.(k) end) do
+                some(o) -> Map.put(chosen, "either@" <> spot(pj), "{:" <> tag <> ", " <> held_shown(c, typ, k) <> "} and {:" <> tag <> ", " <> held_shown(c, typ, o) <> "}")
+                none -> chosen
+              end
+            [] -> scope
           end
         end
+    end
+  end
+  def held_shown(c: Ctx, typ: string, k: integer): string do
+    case field_types(c, typ, k) do
+      some({_, types}) -> Enum.join(types, ", ")
+      none -> "_"
+    end
+  end
+  # Whether a guard's type test of a name fails for the type the name has:
+  # is_integer(x), and with others after and, of an x that is a string.
+  def guard_refused?(c: Ctx, guard: AlchemJson.J, branch: map[string, string]): boolean do
+    if AlchemJson.null?(guard) do false else
+      if tx(guard, "Kind") == "binary" and tx(guard, "Op") == "and" do guard_refused?(c, g(guard, "Left"), branch) or guard_refused?(c, g(guard, "Right"), branch) else
+        name = tx(hd(its(guard, "Args") ++ [nojson()]), "Name")
+        typ = Map.get(branch, name, "")
+        tested = tx(guard, "Kind") == "call" and (tested_type(tx(guard, "Name")) != "" or tested_head(tx(guard, "Name")) != "")
+        known = typ != "" and typ != "JSON" and typ != "Binary.switch" and not tvar?(typ) and (case Map.get(c.types, elem(split(typ), 0)) do
+          some(d) -> not d.tagged
+          none -> elem(split(typ), 0) != "option"
+        end)
+        tested and known and not tests_true?(c, tx(guard, "Name"), typ)
+      end
     end
   end
   # A receive with an arm that takes any message whose after gives an atom
@@ -16665,15 +16984,23 @@ defmodule AlchemTyping do
                   note(c, Note.tagged(current_source(c), num(pj, "Line"), num(pj, "Column"), "", -85))
                   ok({done, covered, all, flow, deferred})
                 else
+                # (The arm a with's clause is given for a value it does not
+                # match, where the checker finds that it matches every one:
+                # %{x: x} of a struct.)
+                if covered and String.starts_with?(tx(pj, "Name"), "with$") do ok({done, covered, all, flow, deferred}) else
                 if (covered or subsumed) and not timed_arm?(s, pj) do error(mark(at(pj, "unreachable case branch"), flow)) else
                   # (A name after an arm of nil, over a value that may be
                   # nil: the value there is, as Elixir's, some(name).)
                   arm_in = nil_scope(nil_passed(done, pj), arm_scope(c, arm, typ, scope, result, flow))
+                  either = Map.get(arm_in, "either@" <> spot(pj), "")
+                  if either != "" and not c.gathering do error(mark(at(pj, "the program sends " <> either <> ", and this arm would take one of the two alone: say which with a guard, when is_integer(x), or give each a tag of its own"), flow)) else
                   case pattern(c, pj, typ, arm_in, scope) do
                     # A receive's arm of a shape the program sends no message
-                    # of takes none, as Elixir's: left out (-42).
+                    # of takes none, as Elixir's: left out (-42). (One that a
+                    # message may be is not left out for a pattern the
+                    # checker does not know.)
                     error(stop) ->
-                      if tx(s, "Name") == "receive" and typ == message_type() do
+                      if tx(s, "Name") == "receive" and typ == message_type() and never_matched?(c, pj, typ) do
                         note(c, Note.tagged(current_source(c), num(pj, "Line"), num(pj, "Column"), "", -42))
                         ok({done, covered, all, flow, deferred})
                       else error(mark(stop, flow)) end
@@ -16705,6 +17032,8 @@ defmodule AlchemTyping do
                           end
                       end
                   end
+                end
+                end
                 end
                 end
             end

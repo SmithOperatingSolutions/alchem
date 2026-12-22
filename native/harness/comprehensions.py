@@ -1586,8 +1586,9 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:5:9: division by zero\n  at M.main <closure> (<stdin>:5)\n  at M.main <closure> (<stdin>:6)\n  at M.main <c'
-  b'losure> (<stdin>:8)\n  at M.main <closure> (<stdin>:5)\n  at M.main (<stdin>:12)\n'),
+  b'<stdin>:5:9: bad argument in arithmetic expression\n  at M.main <closure> (<stdin>:5)\n  at M.main <cl'
+  b'osure> (<stdin>:6)\n  at M.main <closure> (<stdin>:8)\n  at M.main <closure> (<stdin>:5)\n  at M.main ('
+  b'<stdin>:12)\n'),
  ('defmodule M do\n  def main() do\nfor x <- [1, 2], do: inspect(x)\nIO.puts("done")\n  end\nend\n', 0, b'done\n', b''),
  ('defmodule M do\n'
   '  def main() do\n'

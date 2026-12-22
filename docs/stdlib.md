@@ -9,7 +9,7 @@ Functions here give Elixir's values: `{:ok, value}`, `:error` or `{:error, reaso
 | Function | Result |
 | --- | --- |
 | `String.length(text)` | `integer`: number of characters; a letter and the marks on it are one |
-| `String.slice(text, start, count)` | `string` of up to `count` characters from zero-based `start`; shorter or empty when the string ends first; a negative `start` counts from the end, and a negative `count` fails with `slice bounds must be nonnegative`. `String.slice(text, first..last)` takes a range of positions |
+| `String.slice(text, start, count)` | `string` of up to `count` characters from zero-based `start`; shorter or empty when the string ends first; a negative `start` counts from the end, and a negative `count` fails with Elixir's `FunctionClauseError`. `String.slice(text, first..last)` takes a range of positions |
 | `String.contains?(text, part)`, `String.starts_with?(text, prefix)`, `String.ends_with?(text, suffix)` | `boolean` |
 | `String.split(text, separator)` | `list[string]`, including empty pieces; at the empty separator, between the characters with an empty text at each end, as Elixir's |
 | `Enum.join(parts, separator)` | `string` |
@@ -161,7 +161,7 @@ File.stream!("access.log")
 - **Negative counts.** `take` and `drop` with a negative count work from the end, which needs the whole source and so never finishes on an infinite stream.
 - **Ordering and equality.** `sort`, `min`, `max` and their `_by` forms need integers, floats, strings, booleans, atoms, or tuples and lists of them; a date or time is sorted with a function, as below. `uniq`, `dedup`, `member?`, `frequencies` and `group_by` need equality or key types as the reference notes. `Enum.sort/2` and `sort_by/3` take a function saying whether its first argument may come before its second.
 - **Empty input.** `Enum.min`, `max`, `reduce/2` and `random` fail on an empty enumerable with `empty error`, and `fetch!` with `out of bounds error`, as Elixir raises.
-- **Random functions.** `Enum.random`, `shuffle` and `take_random` draw from a source that is seeded afresh in each run: setting `ALCHEM_SEED`, as `alchem test --seed` does, does not repeat their values.
+- **Random functions.** `Enum.random`, `shuffle` and `take_random` draw from a source that is seeded afresh in each run, or from the number in `ALCHEM_SEED` where it is set: a run then draws the same values each time. `alchem test --seed` sets it, and each test draws the values of the seed and its own name, whichever tests run beside it.
 
 ## Other modules
 
@@ -288,7 +288,7 @@ Servers are started by the process that calls `Server.start` or `Server.start_su
 A handler sees only its server's request type, so what Elixir delivers to `handle_info` arrives here as a request, and there is a request for continued work too:
 
 - `Server.self()` is the running server, annotated with its types: `me: server[Request, integer] = Server.self()`.
-- `Server.send_after(server, request, ms)` casts a request later; a handler schedules periodic work for itself with `Server.send_after(Server.self(), Request.tick, 1000)`. `Process.send_after(pid, message, ms)` does the same for a process mailbox, and `Process.cancel_timer(reference)` cancels either.
+- `Server.send_after(server, request, ms)` casts a request later; a handler schedules periodic work for itself with `Server.send_after(Server.self(), Request.tick, 1000)`. `Process.send_after(pid, message, ms)` does the same for a process mailbox, and `Process.cancel_timer(reference)` cancels either and gives the milliseconds it had left, or `false` when it is over, as `Process.read_timer(reference)` does without cancelling it.
 - `Server.monitor(server, pid, fn reason -> Request.down(reason) end)` queues a request when the process ends. The function runs inside the server.
 - `Server.register(server, :name)` names a server and `Server.whereis(:name)` finds it, as `option[server[Request, Reply]]`; names are shared with `Process.register`, and a supervised server keeps its name across restarts.
 - `Server.mailbox(server, fn message -> Request.event(message) end)` gives the server a `pid[Message]` that any process, port or socket can send to; each message becomes a request, made inside the server, as `handle_info` receives it in Elixir. The mailbox ends with the server and outlives a supervised server's restarts.

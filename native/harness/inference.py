@@ -84,7 +84,7 @@ ACCEPTED=[
     # is it), the element before it in a list, the other operand of an operator,
     # a part of an annotated list or tuple, the arm of a rescue.
     ('IO.puts(try do inspect(String.duplicate(hd([]), 3)) rescue m when true -> "failed: " <> m end)\nIO.puts(try do inspect(Float.round(Enum.sum([]), 1)) rescue m when true -> "failed: " <> m end)\nIO.puts(try do inspect(Integer.to_string(Enum.product([]))) rescue m when true -> "failed: " <> m end)\nIO.puts(try do inspect(String.pad_leading(hd([]), Enum.max([]))) rescue m when true -> "failed: " <> m end)\nIO.puts(try do inspect(String.length((hd([])))) rescue m when true -> "failed: " <> m end)\nIO.puts(try do inspect([false, Enum.max([])]) rescue m when true -> "failed: " <> m end)\nIO.puts(try do inspect([1.5, Enum.sum([])]) rescue m when true -> "failed: " <> m end)\nIO.puts(try do inspect(1.5 + Enum.product([])) rescue m when true -> "failed: " <> m end)\nIO.puts(try do inspect(1 + Enum.max([])) rescue m when true -> "failed: " <> m end)\nIO.puts(try do inspect("a" <> hd([])) rescue m when true -> "failed: " <> m end)\nIO.puts(try do inspect(1.5 < Enum.sum([])) rescue m when true -> "failed: " <> m end)\nIO.puts(try do inspect(1.5 + Enum.sum([]) + 2.5) rescue m when true -> "failed: " <> m end)\nIO.puts(try do inspect(try do Enum.sum([]) rescue _ -> 1.5 end) rescue m when true -> "failed: " <> m end)\nx: list[float] = [Enum.sum([])]\ny: tuple[float, integer] = {Enum.sum([]), 1}\nIO.puts(inspect(x) <> " " <> inspect(y))',
-     b'failed: the list is empty\n0.0\n"1"\nfailed: the list is empty\nfailed: the list is empty\nfailed: empty error\n[1.5, 0.0]\n2.5\nfailed: empty error\nfailed: the list is empty\nfalse\n4.0\n0.0\n[0.0] {0.0, 1}\n'),
+     b'failed: errors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n\n0.0\n"1"\nfailed: errors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n\nfailed: errors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n\nfailed: empty error\n[1.5, 0.0]\n2.5\nfailed: empty error\nfailed: errors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n\nfalse\n4.0\n0.0\n[0.0] {0.0, 1}\n'),
     # Found by the search of seed 2026-11-29: a call that holds a lambda (the
     # function a generic call is given, fetched out of a keyword list) as an
     # element after the first of a list, the tail of one, the right operand of ++.
@@ -104,11 +104,11 @@ ACCEPTED=[
     # a type only where an argument before it or what is expected of the
     # call settles the variable.
     ('IO.puts(try do\n  x: integer = abs(hd([]))\n  inspect(x)\nrescue\n  m when true -> m\nend)\nIO.puts(try do inspect(min(1, hd([]))) rescue m when true -> m end)',
-     b'the list is empty\nthe list is empty\n'),
+     b'errors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n\nerrors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n\n'),
     # A pipe in parentheses piped into a function the compiler builds in: the
     # stage inside takes the parameter's type.
     ('IO.puts(try do inspect(([] |> List.first!()) |> Float.from_integer()) rescue m when true -> m end)',
-     b'the list is empty\n'),
+     b'errors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n\n'),
     # A struct or a variant is a pattern for a lambda's parameter, as in Elixir.
     ('IO.puts(Enum.join(Enum.map([mk("a")], fn %Account{owner: o} -> o end), ","))',b'a\n'),
     ('IO.puts(Enum.join(Enum.map([{mk("a"), 1}], fn {%Account{owner: o}, n} -> o end), ","))',b'a\n'),

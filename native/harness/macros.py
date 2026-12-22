@@ -2083,8 +2083,8 @@ RUNS=[({'main.alc': 'defmodule T do\n'
                'end\n'},
   2,
   b'<div><ul><i>1</i><i>2</i></ul></div>\n<b>a &lt; b</b>\n["<b>", "</b>"]\n',
-  b'@/main.alc:42:20: division by zero\n  at T.main <closure> (@/main.alc:42)\n  at T.main (@/main.alc:41)'
-  b'\n'),
+  b'@/main.alc:42:20: bad argument in arithmetic expression\n  at T.main <closure> (@/main.alc:42)\n  at T'
+  b'.main (@/main.alc:41)\n'),
  ({'main.alc': 'defmodule T do\n'
                '  defmacro square(value) do\n'
                '    quote do\n'
@@ -2826,7 +2826,7 @@ RUNS=[({'main.alc': 'defmodule T do\n'
                'end\n'},
   2,
   b'',
-  b'@/main.alc:117:12: division by zero\n  at T.main (@/main.alc:117)\n'),
+  b'@/main.alc:117:12: bad argument in arithmetic expression\n  at T.main (@/main.alc:117)\n'),
  ({'main.alc': 'defmodule T do\n'
                '  defmacro twice2(v) do\n'
                '    quote do\n'
@@ -3569,7 +3569,7 @@ RUNS=[({'main.alc': 'defmodule T do\n'
                'end\n'},
   2,
   b'',
-  b'@/main.alc:117:15: division by zero\n  at T.main (@/main.alc:117)\n'),
+  b'@/main.alc:117:15: bad argument in arithmetic expression\n  at T.main (@/main.alc:117)\n'),
  ({'main.alc': 'defmodule T do\n'
                '  defmacro square(value) do\n'
                '    quote do\n'
@@ -3693,7 +3693,7 @@ RUNS=[({'main.alc': 'defmodule T do\n'
                'end\n'},
   2,
   b'before\n1\n',
-  b'@/main.alc:118:18: the list is empty\n  at T.main (@/main.alc:118)\n'),
+  b'@/main.alc:118:18: errors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n\n  at T.main (@/main.alc:118)\n'),
  ({'main.alc': 'defmodule T do\n'
                '  defmacro square(value) do\n'
                '    quote do\n'
@@ -4059,8 +4059,8 @@ RUNS=[({'main.alc': 'defmodule T do\n'
                'end\n'},
   2,
   b'a\n',
-  b'@/main.alc:119:7: the list is empty\n  at T.main <closure> (@/main.alc:118)\n  at T.main (@/main.alc:1'
-  b'18)\n'),
+  b'@/main.alc:119:7: errors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n\n'
+  b'  at T.main <closure> (@/main.alc:118)\n  at T.main (@/main.alc:118)\n'),
  ({'main.alc': 'defmodule T do\n'
                '  defmacro square(value) do\n'
                '    quote do\n'
@@ -4185,8 +4185,8 @@ RUNS=[({'main.alc': 'defmodule T do\n'
                'end\n'},
   2,
   b'',
-  b'@/main.alc:118:7: the list is empty\n  at T.main <closure> (@/main.alc:117)\n  at T.main (@/main.alc:1'
-  b'17)\n'),
+  b'@/main.alc:118:7: errors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n\n'
+  b'  at T.main <closure> (@/main.alc:117)\n  at T.main (@/main.alc:117)\n'),
  ({'main.alc': 'defmodule T do\n'
                '  defmacro square(value) do\n'
                '    quote do\n'
@@ -5169,8 +5169,8 @@ RUNS=[({'main.alc': 'defmodule T do\n'
                 'end\n'},
   2,
   b'2\n',
-  b'@/tools.alc:22:22: division by zero\n  at Tools.stamp (@/tools.alc:22)\n  at Main.shout (@/main.alc:16'
-  b')\n  at Main.main (@/main.alc:15)\n'),
+  b'@/tools.alc:22:22: bad argument in arithmetic expression\n  at Tools.stamp (@/tools.alc:22)\n  at Main'
+  b'.shout (@/main.alc:16)\n  at Main.main (@/main.alc:15)\n'),
  ({'main.alc': 'defmodule Main do\n'
                '  import "tools.alc"\n'
                '  use Tools, prefix: "hi", count: 3\n'
@@ -5429,7 +5429,7 @@ RUNS=[({'main.alc': 'defmodule T do\n'
                 'end\n'},
   2,
   b'',
-  b'@/main.alc:3:37: division by zero\n  at Main.greet (@/main.alc:30)\n  at Main.main (@/main.alc:5)\n'),
+  b'@/main.alc:3:37: bad argument in arithmetic expression\n  at Main.greet (@/main.alc:30)\n  at Main.main (@/main.alc:5)\n'),
  ({'main.alc': 'defmodule Main do\n'
                '  import "tools.alc"\n'
                '  defmacro double(v) do\n'
@@ -5682,8 +5682,8 @@ RUNS=[({'main.alc': 'defmodule T do\n'
                 'end\n'},
   2,
   b'1 100\n2 100\n101\n5 100\n7 100\n3\n',
-  b'@/main.alc:7:5: the list is empty\n  at Main.main <closure> (@/main.alc:7)\n  at Main.main (@/main.alc'
-  b':7)\n'),
+  b'@/main.alc:7:5: errors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n\n  '
+  b'at Main.main <closure> (@/main.alc:7)\n  at Main.main (@/main.alc:7)\n'),
  ({'main.alc': 'defmodule T do\n'
                '  defmacro square(value) do\n'
                '    quote do\n'
@@ -5912,7 +5912,7 @@ RUNS=[({'main.alc': 'defmodule T do\n'
                'end\n'},
   2,
   b'',
-  b'@/main.alc:28:26: division by zero\n  at T.main (@/main.alc:28)\n'),
+  b'@/main.alc:28:26: bad argument in arithmetic expression\n  at T.main (@/main.alc:28)\n'),
  ({'main.alc': 'defmodule T do\n'
                '  defprotocol Count do\n'
                '    def down(value, acc: integer): integer\n'
@@ -5969,7 +5969,7 @@ RUNS=[({'main.alc': 'defmodule T do\n'
                'end\n'},
   2,
   b'300000\n10\n1000\n',
-  b'@/main.alc:42:10: division by zero\n  at T.mloop (@/main.alc:42)\n  at T.main (@/main.alc:52)\n'),
+  b'@/main.alc:42:10: bad argument in arithmetic expression\n  at T.mloop (@/main.alc:42)\n  at T.main (@/main.alc:52)\n'),
  ({'main.alc': 'defmodule Main do\n'
                '  import "tools.alc"\n'
                '  use Tools, start: 0\n'
@@ -6002,7 +6002,7 @@ RUNS=[({'main.alc': 'defmodule T do\n'
                 'end\n'},
   2,
   b'300000\n',
-  b'@/main.alc:14:14: division by zero\n  at Main.fail (@/main.alc:14)\n  at Main.main (@/main.alc:7)\n')]
+  b'@/main.alc:14:14: bad argument in arithmetic expression\n  at Main.fail (@/main.alc:14)\n  at Main.main (@/main.alc:7)\n')]
 
 # Programs the pinned compiler rejects.
 REJECTS=[{'main.alc': 'defmodule T do\n'

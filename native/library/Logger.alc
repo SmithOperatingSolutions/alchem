@@ -112,13 +112,26 @@
       Logger.setting(o, i + 1)
     end
   end
-# A key given again takes its new value and the last place.
-#: metadata/1 needs Enum.reject/2 keep/2 mine/1 rec/0
+# A key given again takes its new value. The pairs are kept in the order of
+# their keys, as a map's are (Elixir keeps them in one).
+#: metadata/1 needs keep/2 merged/2 mine/1 rec/0
   def metadata(m: list[tuple[atom, string]]): tuple[] do
     r = Logger.rec()
     held: list[tuple[atom, string]] = Logger.__cast(Logger.mine(r))
-    Logger.keep(r, Logger.__word(Enum.reduce(m, held, fn e, all -> Enum.reject(all, fn p -> elem(p, 0) == elem(e, 0) end) ++ [e] end)))
+    Logger.keep(r, Logger.__word(Logger.merged(held, m)))
     {}
+  end
+#: merged/2 needs merged/2 placed/2
+  def merged(held: list[tuple[atom, string]], m: list[tuple[atom, string]]): list[tuple[atom, string]] do
+    if m == [] do held else Logger.merged(Logger.placed(held, hd(m)), tl(m)) end
+  end
+#: placed/2 needs placed/2
+  def placed(held: list[tuple[atom, string]], e: tuple[atom, string]): list[tuple[atom, string]] do
+    if held == [] do [e] else
+      had = "#{elem(hd(held), 0)}"
+      given = "#{elem(e, 0)}"
+      if had == given do [e | tl(held)] else if given < had do [e | held] else [hd(held) | Logger.placed(tl(held), e)] end end
+    end
   end
 # Each process has metadata of its own. The main process's is word 48 of
 # the page; any other's hangs from word 144, a chain of three words: the
@@ -199,36 +212,35 @@
       Enum.any?(hs, fn h -> elem(h, 0) == n end)
     end
   end
-#: log/2 needs emit/3 index/1
+#: log/2 needs emit/2 index/1
   def log(l: atom, t: string): tuple[] do
     i = Logger.index(to_string(l))
     if i < 0 or i == 8 do raise("the log level is :debug, :info, :notice, :warning, :error, :critical, :alert or :emergency, not :#{l}") end
-    Logger.emit(i, t, 1)
+    Logger.emit(i, t)
   end
-# A message at level l: to the handlers, then to the console. own 1 puts
-# the metadata of Logger.metadata before what came with the message; the
-# functions of one text leave it out, as the pinned runtime does. The empty
-# list and the {} that is given back are the record's own (128 and 136):
-# one written here would be made anew for every message.
-#: emit/3 needs rec/0 send/5
-  def emit(l: integer, t: string, own: integer): tuple[] do
+# A message at level l, with the metadata of the process and what came with
+# the message: to the handlers, then to the console. The empty list and the
+# {} that is given back are the record's own (128 and 136): one written
+# here would be made anew for every message.
+#: emit/2 needs rec/0 send/4
+  def emit(l: integer, t: string): tuple[] do
     r = Logger.rec()
     empty: list[tuple[atom, string]] = Logger.__cast(Sys.peek(r + 128))
     unit: tuple[] = Logger.__cast(Sys.peek(r + 136))
-    if l >= Sys.peek(r + 8) do Logger.send(r, l, t, own, empty) end
+    if l >= Sys.peek(r + 8) do Logger.send(r, l, t, empty) end
     unit
   end
-#: emit/4 needs rec/0 send/5
-  def emit(l: integer, t: string, own: integer, extra: list[tuple[atom, string]]): tuple[] do
+#: emit/3 needs rec/0 send/4
+  def emit(l: integer, t: string, extra: list[tuple[atom, string]]): tuple[] do
     r = Logger.rec()
     unit: tuple[] = Logger.__cast(Sys.peek(r + 136))
-    if l >= Sys.peek(r + 8) do Logger.send(r, l, t, own, extra) end
+    if l >= Sys.peek(r + 8) do Logger.send(r, l, t, extra) end
     unit
   end
-#: send/5 needs handle/5 line/4 mine/1
-  def send(r: integer, l: integer, t: string, own: integer, extra: list[tuple[atom, string]]): integer do
+#: send/4 needs handle/5 line/4 merged/2 mine/1
+  def send(r: integer, l: integer, t: string, extra: list[tuple[atom, string]]): integer do
     held: list[tuple[atom, string]] = Logger.__cast(Logger.mine(r))
-    meta = if own == 1 and length(held) > 0 do held ++ extra else extra end
+    meta = if extra == [] do held else Logger.merged(held, extra) end
     hs = Sys.peek(r + 40)
     if Sys.peek(hs) > 0 do Logger.handle(hs, 0, l, t, meta) end
     if Sys.peek(r + 16) == 0 do Logger.line(r, l, t, Logger.__word(meta)) else 0 end
@@ -343,13 +355,19 @@
       Enum.at(z, 1, 0)
     end
   end
-# key=value of each piece of metadata whose key is among those to show (or
-# when all is among them), a space between and a space after the last.
-#: pairs/1 needs Sys.push/2 every/2 pair/5
+# key=value of each piece of metadata whose key is among those to show, in
+# the order these are in (or of each, when all is among them), a space
+# between and a space after the last.
+#: pairs/1 needs Sys.push/2 every/2 pair/4 shown_pairs/4
   def pairs(r: integer): integer do
     m = Sys.peek(r + 120)
     shown = Sys.peek(r + 32)
-    if Logger.pair(m, 0, shown, Logger.every(shown, 0), 0) > 0 do Sys.push(32, 1) else 0 end
+    said = if Logger.every(shown, 0) == 1 do Logger.pair(m, 0, 0, 0) else Logger.shown_pairs(m, shown, 0, 0) end
+    if said > 0 do Sys.push(32, 1) else 0 end
+  end
+#: shown_pairs/4 needs pair/4 shown_pairs/4
+  def shown_pairs(m: integer, shown: integer, i: integer, done: integer): integer do
+    if i >= Sys.peek(shown) do done else Logger.shown_pairs(m, shown, i + 1, Logger.pair(m, 0, Sys.peek(shown + 8 + 16 * i), done)) end
   end
 # 1 when all is among the keys to show.
 #: every/2 needs every/2
@@ -357,91 +375,87 @@
     t = if i < Sys.peek(shown) do Sys.peek(shown + 8 + 16 * i) else 0 end
     if i >= Sys.peek(shown) do 0 else if Sys.peek(t) == 3 and rem(Sys.peek(t + 8), 16777216) == 7105633 do 1 else Logger.every(shown, i + 1) end end
   end
-#: pair/5 needs Sys.keep/2 Sys.push/2 among/4 pair/5
-  def pair(m: integer, i: integer, shown: integer, all: integer, done: integer): integer do
+# The pairs of m from i on whose key is the text w, or every pair (0).
+#: pair/4 needs Sys.keep/2 Sys.push/2 pair/4
+  def pair(m: integer, i: integer, w: integer, done: integer): integer do
     e = Sys.peek(m + 8 + 16 * (if i < Sys.peek(m) do i else 0 end))
     k = if i < Sys.peek(m) do Sys.peek(e + 8) else 0 end
     v = if i < Sys.peek(m) do Sys.peek(e + 16) else 0 end
     if i >= Sys.peek(m) do done else
-      if all == 1 or Logger.among(shown, 0, k + 8, Sys.peek(k)) == 1 do
+      taken = if w == 0 do true else if Sys.peek(w) != Sys.peek(k) do false else Sys.same(w + 8, k + 8, Sys.peek(k)) == 1 end end
+      if taken do
         if done > 0 do Sys.push(32, 1) end
         Sys.keep(k + 8, Sys.peek(k))
         Sys.push(61, 1)
         Sys.keep(v + 8, Sys.peek(v))
-        Logger.pair(m, i + 1, shown, all, done + 1)
-      else Logger.pair(m, i + 1, shown, all, done) end
+        Logger.pair(m, i + 1, w, done + 1)
+      else Logger.pair(m, i + 1, w, done) end
     end
   end
-# 1 when one of the texts of the list from i on is the n bytes at a.
-#: among/4 needs among/4
-  def among(shown: integer, i: integer, a: integer, n: integer): integer do
-    t = if i < Sys.peek(shown) do Sys.peek(shown + 8 + 16 * i) else 0 end
-    if i >= Sys.peek(shown) do 0 else if Sys.peek(t) == n and Sys.same(t + 8, a, n) == 1 do 1 else Logger.among(shown, i + 1, a, n) end end
-  end
-#: debug/1 needs emit/3
-  def debug(t: string): tuple[] do Logger.emit(0, t, 0) end
-#: debug/1 form 2 needs emit/3 rec/0
+#: debug/1 needs emit/2
+  def debug(t: string): tuple[] do Logger.emit(0, t) end
+#: debug/1 form 2 needs emit/2 rec/0
   def debug(f: fn[string]): tuple[] do
-    if Sys.peek(Logger.rec() + 8) <= 0 do Logger.emit(0, f.(), 1) else Logger.emit(-1, "", 0) end
+    if Sys.peek(Logger.rec() + 8) <= 0 do Logger.emit(0, f.()) else Logger.emit(-1, "") end
   end
-#: debug/2 needs emit/4
-  def debug(t: string, m: list[tuple[atom, string]]): tuple[] do Logger.emit(0, t, 1, m) end
-#: info/1 needs emit/3
-  def info(t: string): tuple[] do Logger.emit(1, t, 0) end
-#: info/1 form 2 needs emit/3 rec/0
+#: debug/2 needs emit/3
+  def debug(t: string, m: list[tuple[atom, string]]): tuple[] do Logger.emit(0, t, m) end
+#: info/1 needs emit/2
+  def info(t: string): tuple[] do Logger.emit(1, t) end
+#: info/1 form 2 needs emit/2 rec/0
   def info(f: fn[string]): tuple[] do
-    if Sys.peek(Logger.rec() + 8) <= 1 do Logger.emit(1, f.(), 1) else Logger.emit(-1, "", 0) end
+    if Sys.peek(Logger.rec() + 8) <= 1 do Logger.emit(1, f.()) else Logger.emit(-1, "") end
   end
-#: info/2 needs emit/4
-  def info(t: string, m: list[tuple[atom, string]]): tuple[] do Logger.emit(1, t, 1, m) end
-#: warning/1 needs emit/3
-  def warning(t: string): tuple[] do Logger.emit(3, t, 0) end
-#: warning/1 form 2 needs emit/3 rec/0
+#: info/2 needs emit/3
+  def info(t: string, m: list[tuple[atom, string]]): tuple[] do Logger.emit(1, t, m) end
+#: warning/1 needs emit/2
+  def warning(t: string): tuple[] do Logger.emit(3, t) end
+#: warning/1 form 2 needs emit/2 rec/0
   def warning(f: fn[string]): tuple[] do
-    if Sys.peek(Logger.rec() + 8) <= 3 do Logger.emit(3, f.(), 1) else Logger.emit(-1, "", 0) end
+    if Sys.peek(Logger.rec() + 8) <= 3 do Logger.emit(3, f.()) else Logger.emit(-1, "") end
   end
-#: warning/2 needs emit/4
-  def warning(t: string, m: list[tuple[atom, string]]): tuple[] do Logger.emit(3, t, 1, m) end
-#: error/1 needs emit/3
-  def error(t: string): tuple[] do Logger.emit(4, t, 0) end
-#: error/1 form 2 needs emit/3 rec/0
+#: warning/2 needs emit/3
+  def warning(t: string, m: list[tuple[atom, string]]): tuple[] do Logger.emit(3, t, m) end
+#: error/1 needs emit/2
+  def error(t: string): tuple[] do Logger.emit(4, t) end
+#: error/1 form 2 needs emit/2 rec/0
   def error(f: fn[string]): tuple[] do
-    if Sys.peek(Logger.rec() + 8) <= 4 do Logger.emit(4, f.(), 1) else Logger.emit(-1, "", 0) end
+    if Sys.peek(Logger.rec() + 8) <= 4 do Logger.emit(4, f.()) else Logger.emit(-1, "") end
   end
-#: error/2 needs emit/4
-  def error(t: string, m: list[tuple[atom, string]]): tuple[] do Logger.emit(4, t, 1, m) end
-#: notice/1 needs emit/3
-  def notice(t: string): tuple[] do Logger.emit(2, t, 0) end
-#: notice/1 form 2 needs emit/3 rec/0
+#: error/2 needs emit/3
+  def error(t: string, m: list[tuple[atom, string]]): tuple[] do Logger.emit(4, t, m) end
+#: notice/1 needs emit/2
+  def notice(t: string): tuple[] do Logger.emit(2, t) end
+#: notice/1 form 2 needs emit/2 rec/0
   def notice(f: fn[string]): tuple[] do
-    if Sys.peek(Logger.rec() + 8) <= 2 do Logger.emit(2, f.(), 1) else Logger.emit(-1, "", 0) end
+    if Sys.peek(Logger.rec() + 8) <= 2 do Logger.emit(2, f.()) else Logger.emit(-1, "") end
   end
-#: notice/2 needs emit/4
-  def notice(t: string, m: list[tuple[atom, string]]): tuple[] do Logger.emit(2, t, 1, m) end
-#: critical/1 needs emit/3
-  def critical(t: string): tuple[] do Logger.emit(5, t, 0) end
-#: critical/1 form 2 needs emit/3 rec/0
+#: notice/2 needs emit/3
+  def notice(t: string, m: list[tuple[atom, string]]): tuple[] do Logger.emit(2, t, m) end
+#: critical/1 needs emit/2
+  def critical(t: string): tuple[] do Logger.emit(5, t) end
+#: critical/1 form 2 needs emit/2 rec/0
   def critical(f: fn[string]): tuple[] do
-    if Sys.peek(Logger.rec() + 8) <= 5 do Logger.emit(5, f.(), 1) else Logger.emit(-1, "", 0) end
+    if Sys.peek(Logger.rec() + 8) <= 5 do Logger.emit(5, f.()) else Logger.emit(-1, "") end
   end
-#: critical/2 needs emit/4
-  def critical(t: string, m: list[tuple[atom, string]]): tuple[] do Logger.emit(5, t, 1, m) end
-#: alert/1 needs emit/3
-  def alert(t: string): tuple[] do Logger.emit(6, t, 0) end
-#: alert/1 form 2 needs emit/3 rec/0
+#: critical/2 needs emit/3
+  def critical(t: string, m: list[tuple[atom, string]]): tuple[] do Logger.emit(5, t, m) end
+#: alert/1 needs emit/2
+  def alert(t: string): tuple[] do Logger.emit(6, t) end
+#: alert/1 form 2 needs emit/2 rec/0
   def alert(f: fn[string]): tuple[] do
-    if Sys.peek(Logger.rec() + 8) <= 6 do Logger.emit(6, f.(), 1) else Logger.emit(-1, "", 0) end
+    if Sys.peek(Logger.rec() + 8) <= 6 do Logger.emit(6, f.()) else Logger.emit(-1, "") end
   end
-#: alert/2 needs emit/4
-  def alert(t: string, m: list[tuple[atom, string]]): tuple[] do Logger.emit(6, t, 1, m) end
-#: emergency/1 needs emit/3
-  def emergency(t: string): tuple[] do Logger.emit(7, t, 0) end
-#: emergency/1 form 2 needs emit/3 rec/0
+#: alert/2 needs emit/3
+  def alert(t: string, m: list[tuple[atom, string]]): tuple[] do Logger.emit(6, t, m) end
+#: emergency/1 needs emit/2
+  def emergency(t: string): tuple[] do Logger.emit(7, t) end
+#: emergency/1 form 2 needs emit/2 rec/0
   def emergency(f: fn[string]): tuple[] do
-    if Sys.peek(Logger.rec() + 8) <= 7 do Logger.emit(7, f.(), 1) else Logger.emit(-1, "", 0) end
+    if Sys.peek(Logger.rec() + 8) <= 7 do Logger.emit(7, f.()) else Logger.emit(-1, "") end
   end
-#: emergency/2 needs emit/4
-  def emergency(t: string, m: list[tuple[atom, string]]): tuple[] do Logger.emit(7, t, 1, m) end
+#: emergency/2 needs emit/3
+  def emergency(t: string, m: list[tuple[atom, string]]): tuple[] do Logger.emit(7, t, m) end
 # Elixir's levels of a log message, from :debug up.
 #: compare_levels/2
   def compare_levels(a: atom, b: atom): atom do

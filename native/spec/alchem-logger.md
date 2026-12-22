@@ -42,13 +42,14 @@ the text and all the metadata, in the order they were added; then, unless
 tried in that order at each `$` as Go's `strings.Replacer` tries them,
 line breaks at the end taken off and one put after. The line is gathered
 in the library's pad and written with one call. A message of one text
-costs nothing of the arena; one with metadata costs the joined list, and
-a handler what it does.
+costs nothing of the arena; one with metadata of its own costs the merged
+list, and a handler what it does.
 
-`Logger.info(text)` and its three siblings do not show the metadata of
-`Logger.metadata`; `Logger.info(text, [])`, the lazy form and `Logger.log`
-do. That is the pinned runtime's own behaviour (the one-text functions
-pass no process), kept as it is.
+Every message has the metadata of the process, as Elixir's: that of
+`Logger.metadata`, with what came with the message in place of a pair of
+the same key. The pairs are kept in the order of their keys, as a map's
+are, and `$metadata` shows the configured keys in the order they were
+configured in.
 
 `$time` (`15:04:05.000`) and `$date` (`2006-01-02`) are local time as Go's
 `time.Local` has it: the zone file `$TZ` names (a path from the root, or a

@@ -19,8 +19,10 @@ pattern; `call depth exceeded`, when calls nest more than 100000 deep below
 position is a loop and no call, and the library's functions written in
 Alchem are none either: `alchem-tail-calls.md`); `exit status must be between 0 and 255`,
 naming the `System.halt`; and those of `alchem-operators.md`: `integer
-overflow`, `division by zero`, `integer power needs a nonnegative exponent`,
-`assertion failed`, `the list is empty` and `no cond clause matched`; those
+overflow`, `bad argument in arithmetic expression`, `assertion failed`,
+`hd` and `tl` of an empty list and `no cond clause evaluated to a truthy
+value`; the texts are those of Elixir's exceptions, so that a failure prints
+what `Exception.message` gives where it is rescued; those
 of `alchem-comprehensions.md`: `no case branch matched` and `no with clause
 matched`; those of `alchem-sigils.md`: `list index out of bounds` and `map
 key not found`, naming the bracket; and the message of a `raise(message)`,

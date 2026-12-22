@@ -81,7 +81,7 @@ def verify(compiler):
             assert (r.returncode,r.stdout)==(65,b''),(body,r.returncode,r.stderr)
         helpers='def grow(v: list[integer],n: integer): list[integer] do if n == 0 do v else grow(Enum.concat(v,v),n-1) end end def text(n: integer): string do String.duplicate("x",1024) end '
         verify_program('defmodule M do '+helpers+'def main() do value=Enum.map(grow([1],12),&text)\nSystem.halt(0) end end',compiler,root,'callback allocation exhaustion',71)
-        verify_program('defmodule M do def main() do value=Enum.slice([1000],0,-1)\nSystem.halt(0) end end',compiler,root,'generic slice negative count',(2,b'slice needs a nonnegative amount'))
+        verify_program('defmodule M do def main() do value=Enum.slice([1000],0,-1)\nSystem.halt(0) end end',compiler,root,'generic slice negative count',(2,b'no function clause matching in Enum.slice/3'))
     print(f'PASS {len(valid)} general collection programs and {len(bad)} rejections')
 
 

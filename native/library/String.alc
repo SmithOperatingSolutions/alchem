@@ -8,23 +8,51 @@
   def contains?(text: string, parts: list[string]): boolean do
     Enum.reduce(parts, false, fn part, found -> found or String.contains?(text, part) end)
   end
-# String.split(text, [a, b]): split at any of them, as Elixir's.
-#: split_any/2 needs split_all/2 Kernel._carrying/2
+# String.split(text, [a, b]): split at any of them, as Elixir's: at the
+# first that stands, and at the longest of those that stand at one place.
+#: split_any/2 needs split_on/4
   def split_any(text: string, parts: list[string]): list[string] do
-    if "" in parts do raise(Kernel._carrying("ArgumentError", "errors were found at the given arguments:\n\n  * 2nd argument: not a valid pattern\n")) end
-    String.split_all([text], parts)
+    String.split_on(text, parts, -1, false)
   end
-#: split_all/2 needs split_all/2 Enum.flat_map/2
-  def split_all(pieces: list[string], parts: list[string]): list[string] do
-    case parts do
-      [] -> pieces
-      [part | rest] -> String.split_all(Enum.flat_map(pieces, fn piece -> String.split(piece, part) end), rest)
+# At most n pieces (-1: any number), the last one what is left, and with
+# trim no empty ones, which count for none.
+#: split_on/4 needs Kernel._carrying/2
+  def split_on(text: string, parts: list[string], n: integer, trim: boolean): list[string] do
+    if "" in parts do raise(Kernel._carrying("ArgumentError", "errors were found at the given arguments:\n\n  * " <> (if n < 0 or (n == 2 and not trim) do "2nd" else "1st" end) <> " argument: not a valid pattern\n")) end
+    z: list[string] = []
+    turned(cuts(text, parts, 0, n, trim, z), z)
+  end
+  defp turned(l: list[string], done: list[string]): list[string] do
+    case l do
+      [] -> done
+      [x | rest] -> turned(rest, [x | done])
     end
   end
-# The atom of a text, as Elixir's String.to_existing_atom gives an atom the
-# program has; an atom here is its text, so every text has one.
-#: to_existing_atom/1
+  defp cuts(text: string, parts: list[string], at: integer, left: integer, trim: boolean, done: list[string]): list[string] do
+    a = Sys.addr(text)
+    m = if left == 1 do -1 else marked(a, at, byte_size(text), parts) end
+    stop = if m < 0 do byte_size(text) else div(m, 4294967296) end
+    more = if trim and stop == at do done else [Sys.text(a + at, stop - at) | done] end
+    if m < 0 do more else cuts(text, parts, stop + rem(m, 4294967296), if trim and stop == at do left else left - 1 end, trim, more) end
+  end
+  # Where the next of the parts stands from i on, times 4294967296, and how
+  # long the longest there is; -1 for nowhere.
+  defp marked(a: integer, i: integer, n: integer, parts: list[string]): integer do
+    k = if i < n do longest(a + i, n - i, parts, 0) else 0 end
+    if i >= n do -1 else if k > 0 do i * 4294967296 + k else marked(a, i + 1, n, parts) end end
+  end
+  defp longest(p: integer, room: integer, parts: list[string], best: integer): integer do
+    case parts do
+      [] -> best
+      [x | rest] ->
+        k = byte_size(x)
+        longest(p, room, rest, if k > best and k <= room and Sys.same(p, Sys.addr(x), k) == 1 do k else best end)
+    end
+  end
+# The atom of a text the program has an atom of (Kernel._atom_known).
+#: to_existing_atom/1 needs Kernel._carrying/2 Kernel._atom_known/1
   def to_existing_atom(text: string): atom do
+    if not Kernel._atom_known(text) do raise(Kernel._carrying("ArgumentError", "errors were found at the given arguments:\n\n  * 1st argument: not an already existing atom\n")) end
     String.to_atom(text)
   end
 # String.replace(text, pattern, replacement, global: false): the first
@@ -54,7 +82,7 @@
 # past the end ends there, where the runtime's routine gives nothing or
 # fails.
   def slice_counted(text: string, start: integer, count: integer): string do
-    if count < 0 do raise("slice bounds must be nonnegative") end
+    if count < 0 do raise("no function clause matching in String.slice/3") end
     n = if start < 0 or count > byte_size(text) do String.length(text) else 0 end
     s = if start < 0 do max(start + n, 0) else start end
     String.slice(text, s, min(count, byte_size(text)))
@@ -341,22 +369,10 @@
       error(message) -> message == "\"" <> String.replace(String.replace(plain, "\\", "\\\\"), "\"", "\\\"") <> "\" is not an integer"
     end
   end
-#: splitter/2 needs Stream.__of/1 Kernel._carrying/2
+#: splitter/2 needs split_on/4 Stream.__of/1 Kernel._carrying/2
   def splitter(text: string, patterns: list[string]): stream[string] do
     if "" in patterns do raise(Kernel._carrying("ArgumentError", "errors were found at the given arguments:\n\n  * 1st argument: not a valid pattern\n")) end
-    Stream.__of(pieced(text, patterns, []))
-  end
-  defp pieced(text: string, patterns: list[string], done: list[string]): list[string] do
-    best = Enum.reduce(patterns, {-1, ""}, fn pattern, acc ->
-      if String.contains?(text, pattern) do
-        at = byte_size(hd(String.split(text, pattern)))
-        if elem(acc, 0) < 0 or at < elem(acc, 0) do {at, pattern} else acc end
-      else acc end
-    end)
-    if elem(best, 0) < 0 do Enum.o_turn([text | done]) else
-      pieces = String.split(text, elem(best, 1))
-      pieced(Enum.join(tl(pieces), elem(best, 1)), patterns, [hd(pieces) | done])
-    end
+    Stream.__of(String.split_on(text, patterns, -1, false))
   end
 #: splitter/2 form 2 needs Stream.__of/1 split_places/2
   def splitter(text: string, pattern: string): stream[string] do
@@ -384,24 +400,75 @@
         elem(p, 1)
     end
   end
-#: split_trim/1
+#: split_trim/1 needs split_flag/2
   def split_trim(o: list[tuple[atom, boolean]]): boolean do
-    case Enum.filter(o, fn p -> elem(p, 0) == :trim end) do
+    String.split_flag(o, :trim)
+  end
+#: split_flag/2
+  def split_flag(o: list[tuple[atom, boolean]], key: atom): boolean do
+    case Enum.filter(o, fn p -> elem(p, 0) == key end) do
       [] -> false
       [p | _] -> elem(p, 1)
     end
   end
-#: split/3 needs split_parts/2 split_places/2
-  def split(t: string, sep: string, o: list[tuple[atom, integer]]): list[string] do
-    n = String.split_parts(o, "String")
-    a = String.split_places(t, sep)
-    if n < 0 or length(a) <= n do a else Enum.take(a, n - 1) ++ [Enum.join(Enum.drop(a, n - 1), sep)] end
+# The options of several types: parts: a number or :infinity, and trim: and
+# include_captures: true or false.
+#: mixed_parts/2 needs split_parts/2
+  def mixed_parts(o: list[tuple[atom, Binary.Switch__tagged]], home: string): integer do
+    case Enum.filter(o, fn p -> elem(p, 0) == :parts end) do
+      [] -> -1
+      [p | _] ->
+        case elem(p, 1) do
+          Binary.Switch__tagged.__integer__1(n) -> String.split_parts([{:parts, n}], home)
+          Binary.Switch__tagged.__atom__1(a) -> if a == :infinity do -1 else String.split_parts([{:parts, 0}], home) end
+          _ -> String.split_parts([{:parts, 0}], home)
+        end
+    end
   end
-#: split/3 form 2 needs split_trim/1 split_places/2
+#: mixed_flag/2 needs Atom.to_string/1
+  def mixed_flag(o: list[tuple[atom, Binary.Switch__tagged]], key: atom): boolean do
+    case Enum.filter(o, fn p -> elem(p, 0) == key end) do
+      [] -> false
+      [p | _] ->
+        case elem(p, 1) do
+          Binary.Switch__tagged.__boolean__1(b) -> b
+          _ -> raise("the " <> Atom.to_string(key) <> ": option is true or false")
+        end
+    end
+  end
+# At most n pieces (-1: any number), and with trim no empty ones, split at
+# one separator, which may be "": between the graphemes.
+#: split_by/4 needs graphemes/1 split_on/4 split_places/2
+  def split_by(t: string, sep: string, n: integer, trim: boolean): list[string] do
+    if trim and n > 0 and sep != "" do String.split_on(t, [sep], n, true) else
+      a = String.split_places(t, sep)
+      b = if trim do Enum.filter(a, fn x -> x != "" end) else a end
+      if n < 0 or length(b) <= n do b else Enum.take(b, n - 1) ++ [Enum.join(Enum.drop(b, n - 1), sep)] end
+    end
+  end
+#: split/3 needs split_parts/2 split_by/4
+  def split(t: string, sep: string, o: list[tuple[atom, integer]]): list[string] do
+    String.split_by(t, sep, String.split_parts(o, "String"), false)
+  end
+#: split/3 form 2 needs split_trim/1 split_by/4
   def split(t: string, sep: string, o: list[tuple[atom, boolean]]): list[string] do
-    trim = String.split_trim(o)
-    a = String.split_places(t, sep)
-    if trim do Enum.filter(a, fn x -> x != "" end) else a end
+    String.split_by(t, sep, -1, String.split_trim(o))
+  end
+#: split/3 form 3 needs mixed_parts/2 mixed_flag/2 split_by/4
+  def split(t: string, sep: string, o: list[tuple[atom, Binary.Switch__tagged]]): list[string] do
+    String.split_by(t, sep, String.mixed_parts(o, "String"), String.mixed_flag(o, :trim))
+  end
+#: split/3 form 4 needs split_parts/2 split_on/4
+  def split(t: string, seps: list[string], o: list[tuple[atom, integer]]): list[string] do
+    String.split_on(t, seps, String.split_parts(o, "String"), false)
+  end
+#: split/3 form 5 needs split_trim/1 split_on/4
+  def split(t: string, seps: list[string], o: list[tuple[atom, boolean]]): list[string] do
+    String.split_on(t, seps, -1, String.split_trim(o))
+  end
+#: split/3 form 6 needs mixed_parts/2 mixed_flag/2 split_on/4
+  def split(t: string, seps: list[string], o: list[tuple[atom, Binary.Switch__tagged]]): list[string] do
+    String.split_on(t, seps, String.mixed_parts(o, "String"), String.mixed_flag(o, :trim))
   end
 # The case functions with a mode: :default, :ascii (a to z alone), :turkic
 # (dotted and dotless i) or :greek (the final sigma, told by the letters that
@@ -496,16 +563,17 @@
   def split(text: string, pattern: regex): list[string] do
     Regex.split(pattern, text)
   end
-#: split/3 form 15 needs Regex.rx_split/2 split_parts/2
+#: split/3 form 14 needs Regex.split/3
   def split(t: string, pattern: regex, o: list[tuple[atom, integer]]): list[string] do
-    n = String.split_parts(o, "Regex")
-    Regex.rx_split(rx_ab(pattern), {rx_ab(t), n})
+    Regex.split(pattern, t, o)
   end
-#: split/3 form 16 needs Regex.split/2 split_trim/1
+#: split/3 form 15 needs Regex.split/3
   def split(t: string, pattern: regex, o: list[tuple[atom, boolean]]): list[string] do
-    trim = String.split_trim(o)
-    a = Regex.split(pattern, t)
-    if trim do Enum.filter(a, fn x -> x != "" end) else a end
+    Regex.split(pattern, t, o)
+  end
+#: split/3 form 16 needs Regex.split/3
+  def split(t: string, pattern: regex, o: list[tuple[atom, Binary.Switch__tagged]]): list[string] do
+    Regex.split(pattern, t, o)
   end
 # The rest of Elixir's String.
 # bag_distance: one less the larger count of graphemes either string has
@@ -560,7 +628,7 @@
 #: chunk/2 needs printable?/1 Sys.rune/2
   def chunk(s: string, t: atom): list[string] do
     # (Of the empty text Elixir gives no chunk before it looks at the trait.)
-    if s != "" and t != :valid and t != :printable do raise("String.chunk takes :valid or :printable, not :#{t}") end
+    if s != "" and t != :valid and t != :printable do raise("no function clause matching in String.chunk/2") end
     start: list[string] = []
     Enum.reverse(ch_run(Sys.addr(s), byte_size(s), 0, 0, -1, t == :printable, start))
   end
@@ -640,7 +708,7 @@
 # String.normalize: generated by scripts/generate-normalization.py from the pinned runtime's tables (Unicode 17.0.0); do not edit below.
 #: normalize/2 needs Sys.rune/2 Sys.pad/0 Sys.push/2 Sys.got/0 Enum.sort_by/2 Enum.reverse/1
   def normalize(text: string, form: atom): string do
-    mode = if form == :nfd do 0 else if form == :nfc do 1 else if form == :nfkd do 2 else if form == :nfkc do 3 else raise("String.normalize takes :nfc, :nfd, :nfkc or :nfkd") end end end end
+    mode = if form == :nfd do 0 else if form == :nfc do 1 else if form == :nfkd do 2 else if form == :nfkc do 3 else raise("no function clause matching in String.normalize/2") end end end end
     if nm_simple(Sys.addr(text), byte_size(text)) do text else
       none: list[integer] = []
       runes = nm_ordered(nm_runes(Sys.addr(text), byte_size(text), mode / 2, none))

@@ -14,6 +14,7 @@
     string(value: string)
     list(items: list[JSON])
     object(fields: map[string, JSON])
+    bigint(value: BigInt)
   end
 # Elixir's reason JSON.decode gives for text that is not JSON
 # (JSON.decode_error_reason): {:unexpected_end, offset},
@@ -390,13 +391,13 @@
     if p < n and Sys.byte(a + p) >= 48 and Sys.byte(a + p) <= 57 do if k == 0 do 0 - p - 1 else JSON.digk(a, n, p + 1, k - 1) end else p end
   end
 # A number without fraction or exponent (w -2) is an integer, refused past
-# the 310 digits Elixir's JSON reads (one that does not fit 64 bits is the
-# nearest float). Any other is read as the token Erlang's binary_to_float
+# the 310 digits Elixir's JSON reads; one that does not fit 64 bits is a
+# BigInt (JSON.bigint, never one that fits them). Any other is read as the token Erlang's binary_to_float
 # is given: the text with a fraction (w -1), else the integer part, ".0e"
 # and the exponent, the integer part a bare 0 when it is a zero (so -0e5 is
 # 0.0, as in Elixir); w is where the integer part ends. A token too large
 # for a float is a sequence that is not a number.
-#: numv/4 needs Kernel.binary_part/3 digits/3 got/2 stop/4 us/3
+#: numv/4 needs Kernel.binary_part/3 digits/3 got/2 stop/4 us/3 BigInt.from_string/1
   def numv(s: integer, i: integer, q: integer, w: integer): integer do
     a = Sys.peek(s) + i
     Sys.poke(s + 16, q)
@@ -411,10 +412,7 @@
         if w == -2 do
           case Integer.parse(t) do
             ok(v) -> JSON.got(s, JSON.__word(JSON.integer(v)))
-            error(_) -> JSON.got(s, JSON.__word(JSON.float(case Float.parse(t) do
-              ok(x) -> x
-              error(_) -> 0.0
-            end)))
+            error(_) -> JSON.got(s, JSON.__word(JSON.bigint(BigInt.from_string(t))))
           end
         else
           case Float.parse(token) do
@@ -1113,6 +1111,7 @@
       JSON.null -> "null"
       JSON.boolean(_) -> "a boolean"
       JSON.integer(_) -> "an integer"
+      JSON.bigint(_) -> "an integer outside 64 bits"
       JSON.float(_) -> "a float"
       JSON.string(_) -> "a string"
       JSON.list(_) -> "a list"
@@ -1168,10 +1167,12 @@
     Sys.poke(e + 16, b)
     r
   end
-#: scalar/3 needs unfit/3
+#: scalar/3 needs unfit/3 BigInt.to_float/1
   def scalar(e: integer, v: JSON, t: integer): integer do
     case v do
       JSON.integer(n) -> if t == 0 do n else if t == 24 do JSON.__word(Float.from_integer(n)) else JSON.unfit(e, if t == 3 do "a boolean" else "a string" end, v) end end
+      # (The nearest float.)
+      JSON.bigint(x) -> if t == 24 do JSON.__word(BigInt.to_float(x)) else JSON.unfit(e, if t == 0 do "an integer" else if t == 3 do "a boolean" else "a string" end end, v) end
       JSON.float(x) -> if t == 24 do JSON.__word(x) else JSON.unfit(e, if t == 0 do "an integer" else if t == 3 do "a boolean" else "a string" end end, v) end
       JSON.boolean(b) -> if t == 3 do JSON.__word(b) else JSON.unfit(e, if t == 0 do "an integer" else if t == 24 do "a float" else "a string" end end, v) end
       JSON.string(x) -> if t == 2 or t == 22 do JSON.__word(x) else JSON.unfit(e, if t == 0 do "an integer" else if t == 24 do "a float" else "a boolean" end end, v) end
@@ -1409,12 +1410,21 @@
     k = Sys.peek(p + (if n > 0 do n - 1 else 0 end) * 16)
     if n == 0 do -1 else if Sys.peek(k) == l and Sys.same(k + 8, a, l) == 1 do n - 1 else JSON.look(p, n - 1, a, l) end end
   end
+# A BigInt from an integer of any size.
+#: large/2 needs unfit/3
+  def large(e: integer, v: JSON): integer do
+    case v do
+      JSON.integer(n) -> JSON.__word(BigInt.small(n))
+      JSON.bigint(b) -> JSON.__word(b)
+      _ -> JSON.unfit(e, "an integer", v)
+    end
+  end
 # A variant from its name, or from {"name": [fields]}. A result (t 6) is
 # the variants ok and error of one field each.
-#: variantof/4 needs at/1 cnt/1 cx/1 names/2 pick/5 under/2 unfit/3
+#: variantof/4 needs at/1 big_type/1 cnt/1 cx/1 large/2 names/2 pick/5 under/2 unfit/3
   def variantof(e: integer, v: JSON, k: integer, t: integer): integer do
     l = if t == 14 do JSON.cnt(JSON.at(k)) else 0 end
-    if t == 14 and l == 4 and rem(Sys.peek(JSON.cx(JSON.at(k))), 4294967296) == 1313821514 do JSON.__word(v) else
+    if t == 14 and JSON.big_type(k) do JSON.large(e, v) else if t == 14 and l == 4 and rem(Sys.peek(JSON.cx(JSON.at(k))), 4294967296) == 1313821514 do JSON.__word(v) else
       case v do
         JSON.string(name) ->
           el: list[JSON] = []
@@ -1433,7 +1443,7 @@
           end
         _ -> JSON.unfit(e, "one of " <> JSON.names(k, t), v)
       end
-    end
+    end end
   end
 # Where a sum type whose node is at k has its variant count.
 #: vars/1 needs at/1 cnt/1 cx/1

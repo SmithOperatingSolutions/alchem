@@ -35,12 +35,12 @@
 #      function returned, 360 left by a stop, 368 among those that wait for
 #      a time, 376 over.
 # A cell is four words: the next cell, then three of whatever the list holds.
-#: struct pid also Process Agent Task Server Supervisor Registry Port _receive _self exit _send _spawn TCP UDP HTTP WebSocket DiskStore Node Stream.publish TLS
+#: struct pid also Process Agent Task Server Supervisor Registry Port _receive _self exit _send _spawn _trapping TCP UDP HTTP WebSocket DiskStore Node Stream.publish TLS
   struct pid[t] do
     at: integer
     k: option[fn[t, t]] = none
   end
-#: struct Process.Exit also Process Agent Task Server Supervisor Registry Port _receive _self exit _send _spawn TCP UDP HTTP WebSocket DiskStore Node Stream.publish TLS _nif_callback _nif_dirty
+#: struct Process.Exit also Process Agent Task Server Supervisor Registry Port _receive _self exit _send _spawn _trapping TCP UDP HTTP WebSocket DiskStore Node Stream.publish TLS _nif_callback _nif_dirty
   struct Process.Exit do
     r: integer
   end
@@ -144,7 +144,7 @@
   end
 #: _new/2 needs _take/2
   def _new(g: integer, h: integer): integer do
-    p = Process._take(g, 400)
+    p = Process._take(g, 408)
     if h == 0 do
       n = Sys.peek(g + 24) + 1
       Sys.poke(g + 24, n)
@@ -444,7 +444,7 @@
   end
 # The links of p: one that traps exits gets an event, another is stopped
 # when p did not end well.
-#: _fl/4 needs _fells/1 _cancel/4 _event/5 _lcut/2
+#: _fl/4 needs _fells/1 _cancel/4 _linked_end/4 _lcut/2
   def _fl(g: integer, p: integer, r: integer, f: integer): integer do
     x = Sys.peek(p + 224)
     if x == 0 do 0 else
@@ -452,7 +452,7 @@
       Process._lcut(g, Sys.peek(x + 16))
       Process._lcut(g, x)
       if Sys.peek(o + 376) == 0 do
-        if Sys.peek(o + 312) == 1 do Process._event(g, o, 0, Sys.peek(p + 40), r) else
+        if Sys.peek(o + 312) == 1 do Process._linked_end(g, o, p, r) else
           if Process._fells(r) == 1 do
             s: string = Process.__any(r)
             Process._cancel(g, o, Process.__word("linked: " <> s), f)
@@ -461,6 +461,25 @@
       end
       Process._fl(g, p, r, f)
     end
+  end
+# Process o, which traps exits, is linked to p, which ended for the reason r:
+# a message where o's word 400 holds the function that makes it one of the
+# program's (Elixir's {:EXIT, pid, reason}, Kernel._trapping), however many
+# wait already; else an event.
+#: _linked_end/4 needs _cause/1 _deliver/3 _event/5
+  def _linked_end(g: integer, o: integer, p: integer, r: integer): integer do
+    m = Sys.peek(o + 400)
+    if m == 0 do Process._event(g, o, 0, Sys.peek(p + 40), r) else
+      make: fn[integer, string, integer] = Process.__any(m)
+      Process._deliver(g, o, make(p, Process._cause(Process.__any(r))))
+    end
+  end
+# The reason Elixir gives a process that ended through a link: the one of
+# the process it was linked to ("linked: shutdown", :shutdown).
+#: _cause/1 needs _cause/1 String.replace_prefix/3
+  def _cause(why: string): string do
+    rest = String.replace_prefix(why, "linked: ", "")
+    if rest == why do why else Process._cause(rest) end
   end
 # Process p is over, with the reason r and the failure text f (0: none).
 #: _finish/4 needs _cancel/4 _clear/2 _drop/3 _fd/3 _fl/4 _fm/2 _fw/3 _orphan/2 _release/2 _stir/2 _stopall/2 _wake/2
@@ -562,7 +581,7 @@
     d = Process._due(g, if ms < 0 do 0 else ms end)
     v: fn[integer] = fn(): integer do Process._timer(n, d, q, w) end
     p = Process._go(g, Process.__word(v))
-    Process._push(g, g + 248, n, p, 0)
+    Process._push(g, g + 248, n, p, d)
     n
   end
 #: _timer/4 needs _drop/3 _g/0 _push/5 _tick/4
@@ -741,12 +760,12 @@
       if ms == 0 do 0 else Process._join(g, Sys.peek(g), q, Process._due(g, ms)) end
     end
   end
-#: _link/3 needs _fells/1 _cancel/4 _event/5 _lhas/4 _pair/3
+#: _link/3 needs _fells/1 _cancel/4 _linked_end/4 _lhas/4 _pair/3
   def _link(g: integer, c: integer, q: integer): integer do
     if q == c do 0 else
       if Sys.peek(q + 376) == 1 do
         r = Sys.peek(q + 160)
-        if Sys.peek(c + 312) == 1 do Process._event(g, c, 0, Sys.peek(q + 40), r) else
+        if Sys.peek(c + 312) == 1 do Process._linked_end(g, c, q, r) else
           if Process._fells(r) == 1 do
             s: string = Process.__any(r)
             Process._cancel(g, c, Process.__word("linked: " <> s), Sys.peek(q + 168))
@@ -1083,6 +1102,18 @@
     Process._cancel(g, q, Process.__word("shutdown"), 0)
     ok
   end
+# The same for the reason why, which reaches a caller that traps exits
+# through their link, as any end of a process linked to it does.
+#: _halt_as/2 needs _cancel/4 _check/1 _g/0 _halt/1
+  def _halt_as(q: integer, why: string): boolean do
+    g = Process._g()
+    Process._check(g)
+    if Sys.peek(Sys.peek(g) + 312) != 1 do Process._halt(q) else
+      ok = Sys.peek(q + 56) + Sys.peek(q + 376) == 0
+      Process._cancel(g, q, Process.__word(why), 0)
+      ok
+    end
+  end
 #: _reason/1
   def _reason(q: integer): string do
     Process.__any(Sys.peek(q + 160))
@@ -1362,7 +1393,7 @@
   def sleep(ms: integer): integer do
     g = Process._g()
     Process._check(g)
-    if ms < 0 do raise("sleep duration must be nonnegative") end
+    if ms < 0 do raise("no function clause matching in Process.sleep/1") end
     if ms == 0 do Process._yield(g) else Process._sleep(g, Process._due(g, ms)) end
     Process._check(g)
   end
@@ -1375,11 +1406,11 @@
     if h.at == Sys.peek(g) do raise("cannot await self") end
     if Process._joined(g, h.at, ms) == 1 do {true, Process.__any(Sys.peek(h.at + 160))} else {false, ""} end
   end
-#: stop/1 needs _halt/1 _home/1
+#: stop/1 needs _halt_as/2 _home/1
   def stop(h: pid[t]): boolean do
     if Process.__word(h) == 0 or h.at == 0 do raise("invalid or foreign PID") end
     Process._home(h.at)
-    Process._halt(h.at)
+    Process._halt_as(h.at, "shutdown")
   end
 #: crash/1
   def crash(r: string): integer do
@@ -1399,6 +1430,19 @@
         Process._push(g, c + 216, n, q, 0)
       end
       n
+    end
+  end
+# The caller's monitor of the reference n, whatever it watches, is let go:
+# no event comes of it (one that came already stays).
+#: _unwatch/1 needs _drop/3 _g/0 _has/2
+  def _unwatch(n: integer): integer do
+    g = Process._g()
+    c = Sys.peek(g)
+    x = Process._has(c + 216, n)
+    if x == 0 do 0 else
+      q = Sys.peek(x + 16)
+      Process._drop(g, c + 216, n)
+      Process._drop(g, q + 208, n)
     end
   end
 #: demonitor/2 needs _check/1 _drop/3 _far/3 _g/0 _has/2 _unevent/5
@@ -1538,6 +1582,18 @@
         if (if Sys.peek(x) != 0 and f != 0 do kind == Sys.text(Process._f0(f) + 2, Sys.byte(Process._f0(f)) + 256 * Sys.byte(Process._f0(f) + 1)) else Process._same(Sys.peek(x + 16), t) == 1 end) do Process._some(Sys.peek(x + 24)) else none end
       end
     end
+  end
+# How many milliseconds are left of the timer n; -1 for one that is over.
+#: _timer_left/1 needs _g/0 _has/2 _now/1
+  def _timer_left(n: integer): integer do
+    g = Process._g()
+    x = Process._has(g + 248, n)
+    if x == 0 do -1 else max(div(Sys.peek(x + 24) - Process._now(g) + 999999, 1000000), 0) end
+  end
+# Whether a timer is still to come.
+#: read_timer/1 needs _timer_left/1
+  def read_timer(n: integer): boolean do
+    Process._timer_left(n) >= 0
   end
 #: cancel_timer/1 needs _drop/3 _g/0 _has/2 _ready/2
   def cancel_timer(n: integer): boolean do

@@ -50,7 +50,7 @@
   end
 #: _new/2 needs Process._g/0 Process._take/2
   def _new(u: integer, n: integer): integer do
-    b = Process._take(Process._g(), 88)
+    b = Process._take(Process._g(), 96)
     e: list[integer] = []
     Sys.poke(b, Process.__word(e))
     Sys.poke(b + 8, u)
@@ -85,13 +85,20 @@
   end
 # Elixir's {:ok, pid}: the registry, under the name given with name:, held
 # while the process that started it runs.
-#: start_link/1 needs Atom.to_string/1 Process._g/0 Process._lookup/2 Process._name/6 _new/2 _options/1
+#: start_link/1 needs Process._g/0 _held/2
   def start_link(o: list[tuple[atom, Supervisor.Option__tagged]]): GenServer.On_start__tagged[registry[k, v]] do
+    Registry._held(o, Sys.peek(Process._g()))
+  end
+# The same, its name held while the process by runs: the registry's own
+# where it is a supervisor's child (_kept), which its word 88 then holds.
+#: _held/2 needs Atom.to_string/1 Process._g/0 Process._lookup/2 Process._name/6 _new/2 _options/1
+  def _held(o: list[tuple[atom, Supervisor.Option__tagged]], by: integer): GenServer.On_start__tagged[registry[k, v]] do
     {u, n, name} = Registry._options(o)
     r: registry[k, v] = %registry{at: Registry._new(u, n)}
+    if by != Sys.peek(Process._g()) do Sys.poke(r.at + 88, by) end
     if name == :"" do GenServer.On_start__tagged.ok__1(r) else
       g = Process._g()
-      if Process._name(g, Atom.to_string(name), Sys.peek(g), 3, 0, r.at) == 1 do GenServer.On_start__tagged.ok__1(r) else
+      if Process._name(g, Atom.to_string(name), by, 3, 0, r.at) == 1 do GenServer.On_start__tagged.ok__1(r) else
         x = Process._lookup(g, Atom.to_string(name))
         if x != 0 and Sys.peek(x + 8) == 3 do
           other: registry[k, v] = %registry{at: Sys.peek(x + 24)}
@@ -100,17 +107,32 @@
       end
     end
   end
+# The process of a registry that is a supervisor's child: it waits until it
+# is asked to stop, and its end ends the registry. (The supervisor itself
+# stood for it: to stop the child it asked itself to stop, and waited for
+# its own end.)
+#: _kept/0 needs Process._check/1 Process._g/0 Process._wait/2 _kept/0
+  def _kept(): integer do
+    g = Process._g()
+    Process._check(g)
+    Process._wait(g, 0)
+    Registry._kept()
+  end
 # The child spec of {Registry, options} in a supervisor's children.
-#: child_spec/1 needs Process._g/0 Supervisor._sup_atom/3 Supervisor._sup_pid/1 Supervisor.sup_child/3 start_link/1
+#: child_spec/1 needs Kernel._spawned/2 Process._halt/1 Supervisor._sup_atom/3 Supervisor.sup_child/3 _held/2 _kept/0
   def child_spec(o: list[tuple[atom, Supervisor.Option__tagged]]): Supervisor.child_spec do
     start: fn[GenServer.On_start__tagged[pid[tuple[]]]] = fn(): GenServer.On_start__tagged[pid[tuple[]]] do
-      made: GenServer.On_start__tagged[registry[integer, integer]] = Registry.start_link(o)
+      p = Kernel._spawned(fn(): integer do Registry._kept() end, true)
+      made: GenServer.On_start__tagged[registry[integer, integer]] = Registry._held(o, p.at)
       case made do
-        GenServer.On_start__tagged.ok__1(_) -> GenServer.On_start__tagged.ok__1(Supervisor._sup_pid(Sys.peek(Process._g())))
-        _ -> GenServer.On_start__tagged.error__1(GenServer.Start_error__tagged.__atom__1(:already_started))
+        GenServer.On_start__tagged.ok__1(_) -> GenServer.On_start__tagged.ok__1(p)
+        _ ->
+          Process._halt(p.at)
+          GenServer.On_start__tagged.error__1(GenServer.Start_error__tagged.__atom__1(:already_started))
       end
     end
-    Supervisor.sup_child(Supervisor._sup_atom(o, :name, :"Elixir.Registry"), start, :supervisor)
+    spec = Supervisor.sup_child(Supervisor._sup_atom(o, :name, :"Elixir.Registry"), start, :supervisor)
+    %Supervisor.child_spec{id: spec.id, start: spec.start, restart: spec.restart, shutdown: spec.shutdown, type: spec.type, modules: [:"Elixir.Registry"]}
   end
 # The servers started with name: {:via, Registry, {registry, key}}, at 40
 # of the block: {key, the server's block, its process}.
@@ -153,7 +175,7 @@
   def _living(p: integer): boolean do
     Sys.peek(p + 56) + Sys.peek(p + 376) == 0
   end
-#: register/3 needs Enum.any?/2 Enum.filter/2 Enum.find/2 Process._check/1 Process._g/0 Process._onend/3 _all/1 _living/1 _pid/1 _set/2 _told/4
+#: register/3 needs Enum.any?/2 Enum.filter/2 Enum.find/2 Process._check/1 Process._g/0 Process._link/3 Process._onend/3 _all/1 _living/1 _pid/1 _set/2 _told/4
   def register(r: registry[k, v], key: k, value: v): Registry.Registered__tagged do
     g = Process._g()
     Process._check(g)
@@ -168,6 +190,9 @@
         Registry._set(r, all ++ [{key, c, value, n}])
         f: fn[string, integer] = fn(why: string): integer do Registry._set(r, Enum.filter(Registry._all(r), fn e -> elem(e, 1) != c end)) end
         Process._onend(g, c, Process.__word(f))
+        # (Linked to the registry's process, as Elixir links them: a
+        # registry that is stopped stops those registered in it.)
+        if Sys.peek(r.at + 88) != 0 do Process._link(g, c, Sys.peek(r.at + 88)) end
         Registry._told(r, key, c, value)
         Registry.Registered__tagged.ok__1(Registry._pid(c))
     end
@@ -235,7 +260,7 @@
     Registry.register(r, key, value)
   end
 # The caller's entries under key whose value f takes are removed: :ok.
-#: unregister_match/3 needs Enum.any?/2 Enum.filter/2 Enum.map/2 Process._g/0 _all/1 _set/2 _dropped/3
+#: unregister_match/3 needs Enum.any?/2 Enum.filter/2 Enum.map/2 Process._g/0 _all/1 _set/2 _dropped/3 _apart/2
   def unregister_match(r: registry[k, v], key: k, f: fn[v, boolean]): atom do
     c = Sys.peek(Process._g())
     all = Registry._all(r)
@@ -244,7 +269,19 @@
     Registry._set(r, Enum.filter(Registry._all(r), fn e -> not (elem(e, 3) in serials) end))
     # Its listeners are told once the caller holds nothing under key.
     if not Enum.any?(Registry._all(r), fn e -> elem(e, 0) == key and elem(e, 1) == c end) do Registry._dropped(r, key, c) end
+    if Sys.peek(r.at + 88) != 0 and not Enum.any?(Registry._all(r), fn e -> elem(e, 1) == c end) do Registry._apart(Sys.peek(r.at + 88), c) end
     :ok
+  end
+# The process c, which holds nothing in the registry any more, is no
+# longer linked to the registry's process p.
+#: _apart/2 needs Process._g/0 Process._lcut/2 Process._lhas/4
+  def _apart(p: integer, c: integer): integer do
+    g = Process._g()
+    x = Process._lhas(Sys.peek(c + 224), p, Sys.peek(p + 224), c)
+    if x == 0 do 0 else
+      Process._lcut(g, Sys.peek(x + 16))
+      Process._lcut(g, x)
+    end
   end
 #: unregister_match/3 form 2 needs _named/1 unregister_match/3
   def unregister_match(n: atom, key: k, f: fn[v, boolean]): atom do

@@ -18,14 +18,16 @@ defmodule NativeOperators do
     first = nc_join(b[72,133,192,121,19],nz_fail(table,pos,5),b[72,137,194,184,1,0,0,0,72,133,210,116,60,246,194,1,116,25,72,15,175,193,113,19])
     nc_join(first,nz_fail(table,pos,3),Enum.concat(b[72,209,234,116,25,72,15,175,201,113,210],nz_fail(table,pos,3)))
   end
-  # ** binds tightest and to the right.
+  # ** binds tightest, and to the left as Elixir's does.
   def nk_power(source: bytes, pos: integer, env: bytes, table: bytes, depth: integer): bytes do
-    left = nc_unary(source,pos,env,table,depth)
+    nk_power_tail(source,nc_unary(source,pos,env,table,depth),env,table,depth,1024)
+  end
+  def nk_power_tail(source: bytes, left: bytes, env: bytes, table: bytes, depth: integer, budget: integer): bytes do
     if nc_pos(left) < 0 do b[] else
       op = nc_start(source,nc_pos(left))
       if nc_word(source,op,b[42,42]) == 0 do left else
-        right = nk_power(source,nc_end(source,op),env,table,depth+1)
-        if nc_pos(right) < 0 do b[] else if nc_tag(left) == 24 do ne_arith(source,table,left,right,op) else nc_binary(left,right,nk_raise(table,op)) end end
+        right = if budget == 0 do b[] else nc_unary(source,nc_end(source,op),env,table,depth+1) end
+        if nc_pos(right) < 0 do b[] else nk_power_tail(source,if nc_tag(left) == 24 do ne_arith(source,table,left,right,op) else nc_binary(left,right,nk_raise(table,op)) end,env,table,depth,budget-1) end
       end
     end
   end
@@ -80,6 +82,14 @@ defmodule NativeOperators do
       end
     end
   end
+  # 1 when what follows the right side of the ++ or -- at op groups with it:
+  # they group from the right as Elixir's do, a -- b -- c being
+  # a -- (b -- c). Of ++ alone the value is the same either way, and those
+  # are joined from the left.
+  def nk_regroups(source: bytes, op: integer, pos: integer): integer do
+    next = if pos < 0 do -1 else nc_start(source,pos) end
+    if next < 0 do 0 else if nc_word(source,next,b[45,45]) == 1 do 1 else nc_word(source,op,b[45,45])*nc_word(source,next,b[43,43]) end end
+  end
   # <> joins strings, ++ joins lists and -- takes from the left list the
   # first element equal to each element of the right one; they bind looser
   # than + and -.
@@ -95,7 +105,8 @@ defmodule NativeOperators do
             # expected to give the left one's, once the left has one with no
             # part unknown.
             listed = if byte_at(source,nc_start(source,nc_end(source,op))) != 91 do env else nw_expect(env,nc_start(source,nc_end(source,op)),nc_kind(left)) end
-            right = if nc_pos(plain) >= 0 do plain else if nt_tag(nc_kind(left)) != 7 do plain else if nu_holes(nc_kind(left),0) == 1 do plain else nc_sum(source,nc_end(source,op),nf_called_late(source,listed,nc_end(source,op),nc_kind(left)),table,depth) end end end
+            alone = if nc_pos(plain) >= 0 do plain else if nt_tag(nc_kind(left)) != 7 do plain else if nu_holes(nc_kind(left),0) == 1 do plain else nc_sum(source,nc_end(source,op),nf_called_late(source,listed,nc_end(source,op),nc_kind(left)),table,depth) end end end
+            right = if nk_regroups(source,op,nc_pos(alone)) == 0 do alone else nk_join_tail(source,alone,env,table,depth,budget-1) end
             joined = if nc_pos(right) < 0 do b[] else nk_lists(source,table,Enum.concat(left,nc_u32(Enum.count(left))),right,Enum.concat(b[byte_at(source,op)],nu_vars(env,3))) end
             nk_join_tail(source,joined,env,table,depth,budget-1)
           end
@@ -190,6 +201,11 @@ defmodule NativeOperators do
     start = nc_start(source,pos)
     value = byte_at(source,start)
     if start < 0 do 0 else if nk_tripled(source,start) == 0 do 0 else if (value-Enum.at(which,0,0))*(value-Enum.at(which,1,0)) == 0 do value else 0 end end end
+  end
+  # What a pipe, a shift or a comparison joins: value in collection binds
+  # tighter than they do, and looser than ^^^.
+  def nk_operand(source: bytes, pos: integer, env: bytes, table: bytes, depth: integer): bytes do
+    nb_in_tail(source,nk_xor(source,pos,env,table,depth),env,table,depth,1024)
   end
   # What ^^^ joins: a sum, or sums joined by <>, ++, -- or .. (nk_join_tail).
   def nk_xor(source: bytes, pos: integer, env: bytes, table: bytes, depth: integer): bytes do

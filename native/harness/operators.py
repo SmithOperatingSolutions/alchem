@@ -13,11 +13,11 @@ from elixir_forms import ended
 RUNS=[('defmodule M do\n  def main() do\nz = Enum.count(System.argv())\nIO.puts(Integer.to_string(7 / z))\n  end\nend\n',
   2,
   b'',
-  b'<stdin>:4:29: division by zero\n  at M.main (<stdin>:4)\n'),
+  b'<stdin>:4:29: bad argument in arithmetic expression\n  at M.main (<stdin>:4)\n'),
  ('defmodule M do\n  def main() do\nz = Enum.count(System.argv())\nIO.puts(Integer.to_string(7 % z))\n  end\nend\n',
   2,
   b'',
-  b'<stdin>:4:29: division by zero\n  at M.main (<stdin>:4)\n'),
+  b'<stdin>:4:29: bad argument in arithmetic expression\n  at M.main (<stdin>:4)\n'),
  ('defmodule M do\n'
   '  def main() do\n'
   'z = Enum.count(System.argv())\n'
@@ -66,7 +66,7 @@ RUNS=[('defmodule M do\n  def main() do\nz = Enum.count(System.argv())\nIO.puts(
   '  end\n'
   'end\n',
   0,
-  b'4611686018427387904\n-8\n512\n4\n-9223372036854775808\n6\n',
+  b'4611686018427387904\n-8\n64\n4\n-9223372036854775808\n6\n',
   b''),
  ('defmodule M do\n  def main() do\nz = Enum.count(System.argv())\nx = z + 3\nIO.puts(Integer.to_string(-x ** 2))\n  end\nend\n', 0, b'9\n', b''),
  ('defmodule M do\n  def main() do\nz = Enum.count(System.argv())\nIO.puts(Integer.to_string(2 ** (z+63)))\n  end\nend\n',
@@ -80,7 +80,7 @@ RUNS=[('defmodule M do\n  def main() do\nz = Enum.count(System.argv())\nIO.puts(
  ('defmodule M do\n  def main() do\nz = Enum.count(System.argv())\nIO.puts(Integer.to_string(2 ** (z-1)))\n  end\nend\n',
   2,
   b'',
-  b'<stdin>:4:29: integer power needs a nonnegative exponent\n  at M.main (<stdin>:4)\n'),
+  b'<stdin>:4:29: bad argument in arithmetic expression\n  at M.main (<stdin>:4)\n'),
  ('defmodule M do\n'
   '  def main() do\n'
   'z = Enum.count(System.argv())\n'
@@ -121,7 +121,7 @@ RUNS=[('defmodule M do\n  def main() do\nz = Enum.count(System.argv())\nIO.puts(
  ('defmodule M do\n  def main() do\nz = Enum.count(System.argv())\nx = cond do\n  z == 1 -> "a"\n  z == 2 -> "b"\nend\nIO.puts(x)\n  end\nend\n',
   2,
   b'',
-  b'<stdin>:4:5: no cond clause matched\n  at M.main <closure> (<stdin>:4)\n  at M.main (<stdin>:4)\n'),
+  b'<stdin>:4:5: no cond clause evaluated to a truthy value\n  at M.main <closure> (<stdin>:4)\n  at M.main (<stdin>:4)\n'),
  ('defmodule M do\n'
   '  def main() do\n'
   'z = Enum.count(System.argv())\n'
@@ -134,7 +134,7 @@ RUNS=[('defmodule M do\n  def main() do\nz = Enum.count(System.argv())\nIO.puts(
   'end\n',
   2,
   b'',
-  b'<stdin>:4:1: no cond clause matched\n  at M.main (<stdin>:4)\n'),
+  b'<stdin>:4:1: no cond clause evaluated to a truthy value\n  at M.main (<stdin>:4)\n'),
  ('defmodule M do\n'
   '  def main() do\n'
   'z = Enum.count(System.argv())\n'
@@ -214,11 +214,11 @@ RUNS=[('defmodule M do\n  def main() do\nz = Enum.count(System.argv())\nIO.puts(
  ('defmodule M do\n  def main() do\nx: list[integer] = []\nIO.puts(to_string(hd(x)))\n  end\nend\n',
   2,
   b'',
-  b'<stdin>:4:19: the list is empty\n  at M.main (<stdin>:4)\n'),
+  b'<stdin>:4:19: errors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n\n  at M.main (<stdin>:4)\n'),
  ('defmodule M do\n  def main() do\nx: list[integer] = []\nIO.puts(to_string(length(tl(x))))\n  end\nend\n',
   2,
   b'',
-  b'<stdin>:4:26: the list is empty\n  at M.main (<stdin>:4)\n'),
+  b'<stdin>:4:26: errors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n\n  at M.main (<stdin>:4)\n'),
  ('defmodule M do\n  def main() do\nIO.puts(to_string(5) <> to_string("s") <> to_string(false) <> to_string(-9223372036854775808))\n  end\nend\n',
   0,
   b'5sfalse-9223372036854775808\n',
@@ -234,11 +234,11 @@ RUNS=[('defmodule M do\n  def main() do\nz = Enum.count(System.argv())\nIO.puts(
  ('defmodule M do\n  def main() do\nz = Enum.count(System.argv())\nIO.puts(to_string(rem(7, z)))\n  end\nend\n',
   2,
   b'',
-  b'<stdin>:4:19: division by zero\n  at M.main (<stdin>:4)\n'),
+  b'<stdin>:4:19: bad argument in arithmetic expression\n  at M.main (<stdin>:4)\n'),
  ('defmodule M do\n  def main() do\nz = Enum.count(System.argv())\nIO.puts(to_string(div(7, z)))\n  end\nend\n',
   2,
   b'',
-  b'<stdin>:4:19: division by zero\n  at M.main (<stdin>:4)\n'),
+  b'<stdin>:4:19: bad argument in arithmetic expression\n  at M.main (<stdin>:4)\n'),
  ('defmodule M do\n  def main() do\nz = Enum.count(System.argv())\nx = -9223372036854775807 - 1 + z\nIO.puts(to_string(abs(x)))\n  end\nend\n',
   2,
   b'',
@@ -289,7 +289,7 @@ RUNS=[('defmodule M do\n  def main() do\nz = Enum.count(System.argv())\nIO.puts(
   b''),
  ('defmodule M do\n  def main() do\nIO.puts(Enum.join(["a", "b", "a"] -- ["a"], ","))\n  end\nend\n', 0, b'b,a\n', b''),
  ('defmodule M do\n  def main() do\nx = [{1, "a"}, {2, "b"}] -- [{1, "a"}]\nIO.puts(to_string(length(x)))\n  end\nend\n', 0, b'1\n', b''),
- ('defmodule M do\n  def main() do\nIO.puts(Enum.join(Enum.map([1] ++ [2, 3] -- [2] ++ [9], &Integer.to_string/1), ","))\n  end\nend\n', 0, b'1,3,9\n', b''),
+ ('defmodule M do\n  def main() do\nIO.puts(Enum.join(Enum.map([1] ++ [2, 3] -- [2] ++ [9], &Integer.to_string/1), ","))\n  end\nend\n', 0, b'1,3\n', b''),
  ('defmodule M do\n'
   '  def main() do\n'
   'z = Enum.count(System.argv())\n'

@@ -541,16 +541,16 @@ tr_reasons:
  .ascii "exit status must be between 0 and 255"
  .quad 71
  .ascii "integer overflow: use a BigInt operand for results outside 64-bit range"
- .quad 16
- .ascii "division by zero"
- .quad 42
- .ascii "integer power needs a nonnegative exponent"
+ .quad 37
+ .ascii "bad argument in arithmetic expression"
+ .quad 37
+ .ascii "bad argument in arithmetic expression"
  .quad 16
  .ascii "assertion failed"
- .quad 17
- .ascii "the list is empty"
- .quad 22
- .ascii "no cond clause matched"
+ .quad 81
+ .ascii "errors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n"
+ .quad 42
+ .ascii "no cond clause evaluated to a truthy value"
  .quad 14
  .ascii "uncaught throw"
 # 10 to 12 are the exception, the raise again and the passing on above,

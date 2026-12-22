@@ -72,16 +72,23 @@
     exit__1(e1: GenServer.Reason__tagged)
     nil__0
   end
-# The reason a process ended with: the atoms Elixir gives as atoms, any
-# other text as it is.
-#: _exit/1
-  def _exit(r: string): GenServer.Reason__tagged do
-    case r do
-      "normal" -> GenServer.Reason__tagged.__atom__1(:normal)
-      "shutdown" -> GenServer.Reason__tagged.__atom__1(:shutdown)
-      "killed" -> GenServer.Reason__tagged.__atom__1(:killed)
-      "noproc" -> GenServer.Reason__tagged.__atom__1(:noproc)
-      _ -> GenServer.Reason__tagged.__string__1(r)
+# The reason the process q ended with, as Elixir's: the atom exit was
+# given, the text it was given, {:shutdown, atom}; a failure's is its
+# message, and of any other term its text, as inspect writes it.
+#: _exit/1 needs Process._cause/1 Process._reason/1 _written/1
+  def _exit(q: integer): GenServer.Reason__tagged do
+    r = Process._cause(Process._reason(q))
+    # (A failure has the text written of it, at 168; exit has none.)
+    if Sys.peek(q + 168) != 0 and r != "shutdown" and r != "killed" do GenServer.Reason__tagged.__string__1(r) else Task._written(r) end
+  end
+#: _written/1 needs String.starts_with?/2 _written/1
+  def _written(r: string): GenServer.Reason__tagged do
+    if String.starts_with?(r, "{:shutdown, :") do GenServer.Reason__tagged.shutdown__1(Task._written(String.slice(r, 13, String.length(r) - 14))) else
+      if String.starts_with?(r, "\"") do GenServer.Reason__tagged.__string__1(String.slice(r, 1, String.length(r) - 2)) else
+        first = if r == "" do 97 else Sys.byte(Sys.addr(r)) end
+        # (A tuple starts with a brace, an integer with a digit or a minus.)
+        if first == 123 or first == 45 or (first >= 48 and first <= 57) do GenServer.Reason__tagged.__string__1(r) else GenServer.Reason__tagged.__atom__1(String.to_atom(r)) end
+      end
     end
   end
 #: yield/2 needs _yield/2 _yielded/2
@@ -95,7 +102,7 @@
 # What _yield's answer k says of the task t.
 #: _yielded/2 needs Process._reason/1 _exit/1
   def _yielded(t: task[a], k: integer): Task.Yield_result__tagged[a] do
-    if k == 0 do Task.Yield_result__tagged.nil__0 else if k == 2 do Task.Yield_result__tagged.exit__1(Task._exit(Process._reason(t.at))) else Task.Yield_result__tagged.ok__1(Process.__any(Sys.peek(t.at + 304))) end end
+    if k == 0 do Task.Yield_result__tagged.nil__0 else if k == 2 do Task.Yield_result__tagged.exit__1(Task._exit(t.at)) else Task.Yield_result__tagged.ok__1(Process.__any(Sys.peek(t.at + 304))) end end
   end
 # Elixir's: the result of a task that is over ({:ok, value} or {:exit,
 # reason}), or nil for one still running, which is stopped.
@@ -116,10 +123,13 @@
     if how != :brutal_kill do raise("Task.shutdown takes a timeout or :brutal_kill") end
     Task.shutdown(t)
   end
-# A task whose result is the value, as Elixir's Task.completed.
-#: completed/1 needs _start/1
+# A task whose result is the value, as Elixir's Task.completed: one that is
+# over when it is given.
+#: completed/1 needs _start/1 _yield/2
   def completed(v: a): task[a] do
-    Task._start(fn -> v end)
+    t = Task._start(fn -> v end)
+    Task._yield(t.at, 5000)
+    t
   end
 # The task goes on unlinked from the caller, whose result nobody awaits:
 # its result if it is over, else nil.
@@ -210,7 +220,7 @@
     if k == 0 do Stream.__fail(elem(nw, 1), "async_stream: a task timed out") end
     if k == 2 and elem(nw, 3) do Stream.__fail(elem(nw, 1), "task failed: " <> Process._reason(first.at)) end
     v = Stream.__put(elem(cells, 0), rest)
-    if k == 2 do some(Task.Yield_result__tagged.exit__1(Task._exit(Process._reason(first.at)))) else
+    if k == 2 do some(Task.Yield_result__tagged.exit__1(Task._exit(first.at))) else
       some(Task.Yield_result__tagged.ok__1(Process.__any(Sys.peek(first.at + 304))))
     end
   end

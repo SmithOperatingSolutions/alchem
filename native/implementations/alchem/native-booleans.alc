@@ -21,7 +21,7 @@ defmodule NativeBooleans do
     no = nc_word(source,pos,b[102,97,108,115,101])
     if yes+no > 0 do nc_value(nc_end(source,pos),b[184,yes,0,0,0],b[3]) else
       if nc_word(source,pos,b[110,111,116])+nc_word(source,pos,b[33]) == 1 do
-        value = nc_unary(source,nc_end(source,pos),env,table,depth+1)
+        value = nb_denied(source,pos,nc_unary(source,nc_end(source,pos),env,table,depth+1),env,table,depth)
         if nc_pos(value) < 0 do b[] else
           if nc_tag(value) != 3 do b[] else nc_value(nc_pos(value),Enum.concat(nc_code(value),b[72,131,240,1]),b[3]) end
         end
@@ -30,26 +30,65 @@ defmodule NativeBooleans do
       end
     end
   end
+  # not a in b and !a in b are the negation of a in b, as Elixir reads them:
+  # what the not at pos denies, whose operand is value. Of not not a in b it
+  # is the first.
+  def nb_denied(source: bytes, pos: integer, value: bytes, env: bytes, table: bytes, depth: integer): bytes do
+    if nc_pos(value) < 0 do b[] else if nc_word(source,nc_start(source,nc_pos(value)),b[105,110]) == 0 do value else
+      stop = nz_before(source,nc_start(source,pos)-1)+1
+      outer = if byte_at(source,stop-1) == 33 do 1 else nc_word_at(source,stop-3,b[110,111,116],0)*(1-is_identifier_continue(byte_at(source,stop-4))) end
+      if outer == 1 do value else nb_in(source,value,env,table,depth) end
+    end end
+  end
+  # a < b < c is (a < b) < c, and == != and =~ bind looser than < and the
+  # like: a == b < c is a == (b < c).
   def nb_compare(source: bytes, left: bytes, env: bytes, table: bytes, depth: integer): bytes do
+    nb_equal_tail(source,nb_order_tail(source,left,env,table,depth,1024),env,table,depth,1024)
+  end
+  def nb_order_tail(source: bytes, left: bytes, env: bytes, table: bytes, depth: integer, budget: integer): bytes do
+    if nc_pos(left) < 0 do b[] else
+      cc = nb_operator(source,nc_start(source,nc_pos(left)))
+      if cc < 150 do left else if budget == 0 do b[] else nb_order_tail(source,nb_compared(source,left,env,table,depth),env,table,depth,budget-1) end end
+    end
+  end
+  def nb_equal_tail(source: bytes, left: bytes, env: bytes, table: bytes, depth: integer, budget: integer): bytes do
+    if nc_pos(left) < 0 do b[] else
+      op = nc_start(source,nc_pos(left))
+      cc = nb_operator(source,op)
+      if (cc-148)*(cc-149)*(1-nc_word(source,op,b[61,126])) != 0 do left else if budget == 0 do b[] else nb_equal_tail(source,nb_compared(source,left,env,table,depth),env,table,depth,budget-1) end end
+    end
+  end
+  # left and the one comparison that follows it.
+  def nb_compared(source: bytes, left: bytes, env: bytes, table: bytes, depth: integer): bytes do
     if nc_pos(left) < 0 do b[] else
       op = nc_start(source,nc_pos(left))
       value = byte_at(source,op)
       candidate = if value == 61 do 1 else if value == 33 do 1 else if value == 60 do 1 else if value == 62 do 1 else 0 end end end end
       cc = if candidate == 0 do 0 else nb_operator(source,op) end
-      if (value-105)*(value-110) == 0 do nb_in(source,left,env,table,depth) else if cc == 0 do if nc_word(source,op,b[61,126]) == 1 do sg_match(source,left,env,table,depth) else left end else
+      if cc == 0 do if nc_word(source,op,b[61,126]) == 1 do sg_match(source,left,env,table,depth) else left end else
         plain = nc_math(source,nc_end(source,op),env,table,depth)
         # The left operand takes no type from the comparison; the right takes
         # the left's, and a right that is one call is expected to give it.
         asked = if nw_open_operand(left) == 1 do b[] else nf_operand(source,nc_end(source,op),env,left,plain) end
         paren = if Enum.count(asked) > 0 do -1 else if nc_pos(plain) >= 0 do -1 else if nw_open_operand(left) == 1 do -1 else nw_last_call(source,nc_end(source,op)) end end end
-        right = if Enum.count(asked) > 0 do nc_math(source,nc_end(source,op),asked,table,depth) else if paren < 0 do plain else nc_math(source,nc_end(source,op),nw_expect(env,paren,nc_kind(left)),table,depth) end end
+        alone = if Enum.count(asked) > 0 do nc_math(source,nc_end(source,op),asked,table,depth) else if paren < 0 do plain else nc_math(source,nc_end(source,op),nw_expect(env,paren,nc_kind(left)),table,depth) end end
+        right = if (cc-148)*(cc-149) == 0 do nb_order_tail(source,alone,env,table,depth,1024) else alone end
         if nc_pos(right) < 0 do b[] else if nw_open_operand(left) == 1 do b[] else
           # Compound values use the structural equality or order of their type.
           if nt_tag(nt_merge(nc_kind(left),nc_kind(right))) < 4 do nb_comparison(left,right,cc) else if nc_tag(left) == 24 do ne_compare(left,right,cc) else if nt_tag(nt_merge(nc_kind(left),nc_kind(right))) == 22 do nb_string_equal(left,right,if (cc-148)*(cc-149) == 0 do 1 else 0 end,cc) else
             if (cc-148)*(cc-149) != 0 do od_compare(source,table,left,right,Enum.concat(b[cc],env)) else nq_compare(source,table,left,right,Enum.concat(b[cc],nu_vars(env,3))) end
           end end end
         end end
-      end end
+      end
+    end
+  end
+  # Each in after left: a in b in c is (a in b) in c.
+  def nb_in_tail(source: bytes, left: bytes, env: bytes, table: bytes, depth: integer, budget: integer): bytes do
+    if nc_pos(left) < 0 do b[] else
+      op = nc_start(source,nc_pos(left))
+      value = byte_at(source,op)
+      member = if (value-105)*(value-110) != 0 do left else nb_in(source,left,env,table,depth) end
+      if nc_pos(member) == nc_pos(left) do left else if budget == 0 do b[] else nb_in_tail(source,member,env,table,depth,budget-1) end end
     end
   end
   # value in collection, and value not in collection, its negation.
@@ -58,7 +97,7 @@ defmodule NativeBooleans do
     negated = nc_word(source,op,b[110,111,116])*nc_word(source,nc_end(source,op),b[105,110])
     after = if negated == 1 do nc_end(source,nc_end(source,op)) else nc_end(source,op) end
     if nc_word(source,op,b[105,110])+negated == 0 do left else
-      right = nc_math(source,after,env,table,depth)
+      right = nk_xor(source,after,env,table,depth)
       member = if nc_pos(right) < 0 do b[] else nk_member(source,table,left,right,nu_vars(env,3)) end
       if negated == 0 do member else if nc_pos(member) < 0 do b[] else nc_value(nc_pos(member),Enum.concat(nc_code(member),b[72,131,240,1]),b[3]) end end
     end

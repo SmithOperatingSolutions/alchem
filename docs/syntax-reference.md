@@ -131,8 +131,9 @@ See also: alchem syntax patterns, alchem syntax values
 Arithmetic, comparison, boolean, string, list and bitwise operators.
 
 - Arithmetic: + - * on numbers, an integer with a float giving a float; / always gives a float, as Elixir's; div is the integer quotient; % and rem are integer remainder; ** is power.
-- ** groups from the right, 2 ** 3 ** 2 being 2 ** 9, where Elixir groups it from the left: write the parentheses.
-- Comparison: == != < <= > >=, and === and !==, which tell 1 from 1.0. == compares lists, tuples, maps, structs and sum types structurally. The two sides of < <= > >= are numbers, or values of one type.
+- ** groups from the left, as Elixir's: 2 ** 3 ** 2 is 64.
+- Operators bind as Elixir's do: ** tightest, then * and /, + and -, the group of ++, --, <> and .., which groups from the right, in, the pipe and the shifts, < and the like, == and the like, and, and or.
+- Comparison: == != < <= > >=, and === and !==, which tell 1 from 1.0. == compares lists, tuples, maps, structs and sum types structurally. The two sides of < <= > >= are numbers, or values of one type. They may be chained, 1 < 2 == true being (1 < 2) == true.
 - and, or and not take a boolean on the left, as Elixir's do, and raise BadBooleanError for another value.
 - &&, || and ! take any value, as Elixir's do: nil and false count as false and every other value as true. a || b is a when a counts as true, else b; a && b is a when a counts as false, else b. if, unless and cond test their conditions the same way.
 - Strings: <> concatenates; text =~ ~r/pattern/ tests a regular expression, and text =~ "part" tests whether the text contains a part.
@@ -563,7 +564,7 @@ See also: alchem syntax patterns, alchem syntax sum-types, alchem syntax option-
 Runs the first branch whose condition is true.
 
 - Arms are condition -> body; the first whose condition is neither nil nor false runs. End with true -> for the default.
-- Without a default, a cond in which nothing is true fails with no cond clause matched.
+- Without a default, a cond in which nothing is true fails with no cond clause evaluated to a truthy value.
 
 Example: cond as a value
 
@@ -1615,6 +1616,7 @@ See also: alchem syntax processes, alchem doc Node, alchem doc Process
 Lightweight processes that exchange messages, as Elixir's do, or with typed mailboxes.
 
 - spawn(fn -> ... end) starts a process and gives its pid, self() is the current process, send(pid, message) delivers a message, and receive do pattern -> ... after milliseconds -> ... end takes one, as in Elixir.
+- receive takes the first message one of its arms matches, whatever kind of value it is. A tag sent with values of two types, {:v, 1} and {:v, "a"}, is refused where an arm may take either: a guard says which, when is_integer(x).
 - pid[T] is a process whose mailbox carries T. Process.spawn(function, capacity) starts one; the function receives its own pid and returns an exit status.
 - Process.self(capacity) is the current process; annotate it to fix the message type.
 - Process.send(pid, message, timeout_ms) and Process.receive(self, timeout_ms) -> {arrived, message}.

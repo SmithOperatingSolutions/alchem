@@ -83,9 +83,24 @@ def nil_uses():
     return out
 
 
+def atoms():
+    """The atoms a program has besides its own (AlchemAtoms): the library's
+    modules and functions, and the words that are atoms once Elixir starts
+    a script (spec/elixir-atoms.txt)."""
+    found = set((ROOT / 'spec/elixir-atoms.txt').read_text().split())
+    for line in (ROOT / 'spec/check-data.tsv').read_text().split('\n'):
+        fields = line.split('\t')
+        if fields[0] == 'L':
+            *modules, name = fields[2].split('.')
+            found.add(name)
+            if modules and modules[0][:1].isupper():
+                found |= {'Elixir.' + '.'.join(modules[:n + 1]) for n in range(len(modules))}
+    return ' '.join(sorted(found))
+
+
 def main():
     lines = records() + nil_uses()
-    text = HEADER + '  def records(): string do\n    ' + guide.literal('\n'.join(lines)) + '\n  end\nend\n'
+    text = HEADER + '  def records(): string do\n    ' + guide.literal('\n'.join(lines)) + '\n  end\n  def atoms(): string do\n    ' + guide.literal(atoms()) + '\n  end\nend\n'
     (ROOT / 'tools/alchem-check-data.alc').write_text(text)
     print(f'wrote tools/alchem-check-data.alc: {len(lines)} records')
 

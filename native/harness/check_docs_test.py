@@ -180,7 +180,7 @@ def claims(alchem):
     pages = listed[0]['pages']
     assert has(found({'claim': 'refused', 'pages': pages, 'program': 'x = 1\n', 'refused': 'never'}), 'is to be refused')
     assert has(found({'claim': 'fails', 'pages': pages, 'program': 'x = 1\n', 'fails': 'never'}), 'is to fail')
-    assert found({'claim': 'fails', 'pages': pages, 'program': 'x = div(1, 0)\n', 'fails': 'division by zero'}) == []
+    assert found({'claim': 'fails', 'pages': pages, 'program': 'x = div(1, 0)\n', 'fails': 'bad argument in arithmetic expression'}) == []
 
     # A sentence no claim touches and the list does not hold: a new one, or
     # one whose words changed, beside a claimed one, in the description of

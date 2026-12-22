@@ -376,13 +376,11 @@ defmodule AlchemFormat do
       "capture" -> captured(g(e, "Left"), n)
       "range" ->
         args = its(e, "Args")
-        step = if length(args) == 1 do "//" <> within(first(args), n, precedence("+")) else "" end
-        dots = precedence("..")
-        within(g(e, "Left"), n, dots) <> ".." <> within(g(e, "Right"), n, if truth(e, "GroupEnd") do 100 else dots + 1 end) <> step
+        step = if length(args) == 1 do "//" <> within(first(args), n, if truth(e, "ScriptOps") and operator_of(first(args)) != "" do 100 else precedence("+") end) else "" end
+        within(g(e, "Left"), n, side_least(e, g(e, "Left"), false)) <> ".." <> within(g(e, "Right"), n, side_least(e, g(e, "Right"), true)) <> step
       "in" ->
-        compare = precedence("in")
         operator = if tx(e, "Op") == "not" do " not in " else " in " end
-        within(g(e, "Left"), n, if truth(g(e, "Left"), "Bitwise") do 100 else compare + 1 end) <> operator <> within(g(e, "Right"), n, compare + 1)
+        within(g(e, "Left"), n, side_least(e, g(e, "Left"), false)) <> operator <> within(g(e, "Right"), n, side_least(e, g(e, "Right"), true))
       "matched" ->
         chosen = first(its(e, "Body"))
         arm = first(its(chosen, "Arms"))
@@ -442,7 +440,7 @@ defmodule AlchemFormat do
     if truth(e, "Pipe") and args != [] do
       if pipe_remarked?(e) or pipe_broken?(e) do pipeline(e, n) else
         rest = AlchemParse.added(e, [{"Args", AlchemJson.J.list(tl(args))}, {"Pipe", AlchemJson.J.truth(false)}])
-        within(first(args), n, if truth(first(args), "Bitwise") or truth(e, "GroupInput") do 100 else precedence("|>") end) <> " |> " <> call_expr(rest, n)
+        within(first(args), n, if truth(e, "GroupInput") do 100 else side_least(e, first(args), false) end) <> " |> " <> call_expr(rest, n)
       end
     else
       if truth(e, "Broken") and tx(e, "Op") != "do" do broken_call(e, n) else
@@ -870,28 +868,62 @@ defmodule AlchemFormat do
     if not pipe_broken?(e) and not pipe_remarked?(e) and fits?(flat, used) and not many_lines?(flat) do flat else pipeline(e, n) end
   end
   def binary_least(e: AlchemJson.J): tuple[integer, integer] do
-    op = tx(e, "Op")
-    prec = precedence(op)
-    logical = op == "or" or op == "and"
-    left0 = if logical and mixed?(g(e, "Left"), op) do 100 else prec end
-    right0 = if logical and mixed?(g(e, "Right"), op) do 100 else AlchemParse.right_precedence(op, prec) end
-    if truth(e, "Bitwise") do
-      left = g(e, "Left")
-      right = g(e, "Right")
-      if op in ["|||", "&&&"] do
-        {if tx(left, "Op") in ["|||", "&&&"] and tx(left, "Op") != op do 100 else left0 end,
-         if tx(right, "Op") in ["|||", "&&&"] do 100 else right0 end}
-      else
-      {if (tx(left, "Kind") == "binary" and tx(left, "Op") != op) or piped?(left) do 100 else left0 end,
-       if tx(right, "Kind") == "binary" or piped?(right) do 100 else right0 end}
-      end
-    else
-      # Preserve explicit grouping where the languages associate in
-      # opposite directions. Never add a group to an ungrouped chain.
-      left_group = prec == precedence("..") and truth(g(e, "Left"), "Grouped")
-      right_group = op == "**" and truth(g(e, "Right"), "Grouped")
-      {if left_group or op == "**" or prec == precedence("==") do prec + 1 else left0 end,
-       if right_group do prec + 1 else right0 end}
+    {side_least(e, g(e, "Left"), false), side_least(e, g(e, "Right"), true)}
+  end
+  # The operator an expression is, "" for any other expression.
+  def operator_of(e: AlchemJson.J): string do
+    kind = tx(e, "Kind")
+    cond do
+      kind == "binary" -> tx(e, "Op")
+      kind == "in" -> "in"
+      kind == "range" -> ".."
+      kind == "call" and tx(e, "Op") == "=~" -> "=~"
+      piped?(e) -> "|>"
+      true -> ""
+    end
+  end
+  # How tightly a side of the operator e must hold together to stand there
+  # without brackets: 100 where an operator there is in brackets, 1 where
+  # it is not (a block's value, which binds 0, is in both). In a script as
+  # mix format has it, which also puts in brackets what precedence tells
+  # apart; in a typed file only what precedence needs, and the brackets
+  # that were written around a comparison or an in beside another.
+  def side_least(e: AlchemJson.J, side: AlchemJson.J, right: boolean): integer do
+    op = operator_of(e)
+    under = operator_of(side)
+    grouped = truth(side, "Bracketed")
+    apart = if under == "" do op == "in" and not right and tx(side, "Kind") == "unary" and truth(side, "Grouped") else
+      if truth(e, "ScriptOps") do script_brackets?(e, op, side, under, right, grouped) else typed_brackets?(op, side, under, right, grouped) end
+    end
+    if apart do 100 else 1 end
+  end
+  def typed_brackets?(op: string, side: AlchemJson.J, under: string, right: boolean, grouped: boolean): boolean do
+    mine = precedence(op)
+    its_own = precedence(under)
+    cond do
+      its_own < mine or ((op == "or" or op == "and") and mixed?(side, op)) -> true
+      its_own > mine -> grouped and mine >= precedence("==") and its_own <= precedence("in") and under != "|>" and not bitwise?(under)
+      # (a <> b <> c and a ++ b ++ c are held from the left.)
+      AlchemParse.groups_right?(op) -> if right do grouped else not (under == op and op in ["<>", "++"]) end
+      right -> true
+      true -> grouped and mine <= precedence("in") and mine >= precedence("==") and op != "|>" and not bitwise?(op)
+    end
+  end
+  def bitwise?(op: string): boolean do op in ["<<<", ">>>", "^^^", "|||", "&&&"] end
+  # Code.Formatter's rule for an operator beside another.
+  def script_brackets?(e: AlchemJson.J, op: string, side: AlchemJson.J, under: string, right: boolean, grouped: boolean): boolean do
+    mine = precedence(op)
+    its_own = precedence(under)
+    held = AlchemParse.groups_right?(op) == right
+    logical = ["or", "and", "|||", "&&&"]
+    cond do
+      # (not in is a not to Code.Formatter, of which no operator but in
+      # puts brackets around it; precedence still needs them.)
+      under == "in" and tx(side, "Op") == "not" -> its_own < mine or op == "in" or (right and its_own == mine)
+      under == op and (op == "in" or written_op(e) == written_op(side)) and op != "--" and (held or (op in ["<>", "++"] and not grouped)) -> false
+      op in ["<<<", ">>>", "|>", "in", "^^^", "++", "--", "<>", ".."] and under != ".." -> true
+      op in logical and under in logical -> true
+      true -> its_own < mine or (its_own == mine and not held)
     end
   end
   # The operands of a chain of one right-associative operator, as the
@@ -899,7 +931,7 @@ defmodule AlchemFormat do
   # Flatten only links that can be emitted with the very same operator.
   # In particular, && and and have different runtime semantics.
   def chain_link?(e: AlchemJson.J, op: string): boolean do
-    tx(e, "Kind") == "binary" and written_op(e) == op and not truth(e, "Grouped")
+    tx(e, "Kind") == "binary" and written_op(e) == op and not truth(e, "Grouped") and not (truth(e, "ScriptOps") and truth(e, "Bracketed"))
   end
   def chained(e: AlchemJson.J, op: string): list[AlchemJson.J] do
     if chain_link?(e, op) do chained(g(e, "Left"), op) ++ [g(e, "Right")] else [e] end
@@ -909,20 +941,17 @@ defmodule AlchemFormat do
   # further operand below where that does not fit either.
   def fit_right(e: AlchemJson.J, n: integer, used: integer): string do
     op = tx(e, "Op")
-    least = precedence(op) + 1
     parts = chained(e, op)
-    rest = Enum.map(tl(parts), fn part -> within(part, n + 1, least) end)
+    rest = Enum.map(tl(parts), fn part -> within(part, n + 1, side_least(e, part, true)) end)
     shown = written_op(e)
     flat_rest = join(rest, " " <> shown <> " ")
     tail = cond do
       fits?(flat_rest, 2 * n + 2) -> flat_rest
-      truth(e, "ScriptChain") -> chain_tail(rest, shown, n + 1)
+      truth(e, "ScriptOps") and op == "<>" -> chain_tail(rest, shown, n + 1)
       true -> join(rest, " " <> shown <> "\n" <> indent(n + 1))
     end
     # A different operator of equal precedence may start the chain.
-    # Keep an explicit group, without creating one on an ungrouped head.
-    left = if truth(hd(parts), "Grouped") do least else precedence(op) end
-    fit_left(hd(parts), n, used, left) <> " " <> shown <> "\n" <> indent(n + 1) <> tail
+    fit_left(hd(parts), n, used, side_least(e, hd(parts), false)) <> " " <> shown <> "\n" <> indent(n + 1) <> tail
   end
   # Stop breaking a right-associative chain as soon as the suffix fits.
   def chain_tail(items: list[string], op: string, n: integer): string do
@@ -949,14 +978,15 @@ defmodule AlchemFormat do
   def fill(e: AlchemJson.J, n: integer, used: integer): string do
     op = tx(e, "Op")
     shown = written_op(e)
-    {lp, rp} = binary_least(e)
+    {lp, _} = binary_least(e)
     # A line break must never flatten a group needed on the left.
     # Keep such a node as two operands for fit_left.
-    grouped = lp > precedence(op) or not chain_link?(e, shown)
+    grouped = (lp == 100 and tx(g(e, "Left"), "Kind") == "binary") or not chain_link?(e, shown)
     parts = if grouped do [g(e, "Left"), g(e, "Right")] else chained(e, shown) end
     breaks = if grouped do [truth(e, "Broken")] else chain_breaks(e, shown) end
-    first_text = fit_left(hd(parts), n, used, lp)
+    first_text = fit_left(hd(parts), n, used, side_least(e, hd(parts), false))
     {text, _} = Enum.reduce(Enum.zip(tl(parts), breaks), {first_text, column_after(first_text, used)}, fn {part, broke}, {sofar, col} ->
+      rp = side_least(e, part, true)
       one = within(part, n + 1, rp)
       kept = if last_breaks?(part) and not broke do last_broken(part, n) else "" end
       if not broke and not many_lines?(one) and col + String.length(shown) + 2 + String.length(one) <= 98 do {sofar <> " " <> shown <> " " <> one, col + String.length(shown) + 2 + String.length(one)} else
@@ -993,7 +1023,7 @@ defmodule AlchemFormat do
         rest = AlchemParse.added(stage, [{"Args", AlchemJson.J.list(tl(its(stage, "Args")))}, {"Pipe", AlchemJson.J.truth(false)}])
         "\n" <> remarks(lines_of(stage, "Comments"), n) <> indent(n) <> "|> " <> fit(rest, n, 2 * n + 3)
       end)
-      fit_within(head, n, 2 * n, precedence("|>")) <> join(lines, "")
+      fit_within(head, n, 2 * n, side_least(e, head, false)) <> join(lines, "")
     end
   end
 
@@ -1490,9 +1520,26 @@ defmodule AlchemFormat do
       end
     end
   end
+  # An operator of a script is written with the brackets Elixir's formatter
+  # gives it (script_brackets?).
+  def script_form(j: AlchemJson.J, lines: list[string]): AlchemJson.J do
+    shaped = script_shape(j, lines)
+    if operator_of(shaped) == "" do shaped else AlchemParse.added(joined_left(shaped), [{"ScriptOps", AlchemJson.bool(true)}]) end
+  end
+  # a <> (b <> c), which Elixir's formatter writes without its brackets, as
+  # the parser holds a <> b <> c: from the left.
+  def joined_left(e: AlchemJson.J): AlchemJson.J do
+    right = g(e, "Right")
+    if tx(e, "Kind") == "binary" and tx(e, "Op") in ["<>", "++"] and tx(right, "Kind") == "binary" and tx(right, "Op") == tx(e, "Op") do under_first(e, right) else e end
+  end
+  def under_first(e: AlchemJson.J, right: AlchemJson.J): AlchemJson.J do
+    left = g(right, "Left")
+    plain = AlchemJson.put_all(right, [{"Bracketed", AlchemJson.bool(false)}, {"Grouped", AlchemJson.bool(false)}])
+    if chain_link?(left, tx(e, "Op")) do AlchemJson.put(plain, "Left", under_first(e, left)) else AlchemJson.put(plain, "Left", AlchemJson.put(e, "Right", left)) end
+  end
   # Group decimal integers of six digits or more. A spelling the parser
   # retained (a character, a base or explicit separators) takes precedence.
-  def script_form(j: AlchemJson.J, lines: list[string]): AlchemJson.J do
+  def script_shape(j: AlchemJson.J, lines: list[string]): AlchemJson.J do
     kind = tx(j, "Kind")
     if kind == "integer" and tx(j, "Text") == "" do
       number = number_text(g(j, "Integer"))
@@ -1524,7 +1571,7 @@ defmodule AlchemFormat do
             end
           tx(j, "PatternSigil") != "" -> script_sigil(j, lines)
           kind == "invoke" and tx(g(j, "Left"), "Kind") == "value" -> AlchemParse.added(j, [{"ScriptInvoke", AlchemJson.bool(true)}])
-          kind == "unary" and tx(j, "Op") == "not" and tx(g(j, "Left"), "Kind") == "in" and tx(g(j, "Left"), "Op") != "not" ->
+          kind == "unary" and tx(j, "Op") == "not" and written_op(j) == "not" and tx(g(j, "Left"), "Kind") == "in" and tx(g(j, "Left"), "Op") != "not" ->
             AlchemParse.added(g(j, "Left"), [{"Op", AlchemJson.str("not")}])
           kind == "literal" -> script_literal(j, lines)
           kind == "bind" and tx(g(j, "Expr"), "Kind") in ["list", "bits"] -> AlchemParse.added(j, [{"FitBinding", AlchemJson.bool(true)}])
@@ -1533,7 +1580,6 @@ defmodule AlchemFormat do
             AlchemJson.put_all(j, [{"Kind", AlchemJson.str("call")}, {"Expr", piped}])
           kind == "list" and Enum.any?(its(j, "Args"), fn a -> tx(a, "Kind") in ["try", "call"] and many_lines?(expr(a, 0)) and (tx(a, "Kind") == "try" or String.contains?(expr(a, 0), "fn ")) end) ->
             AlchemParse.added(j, [{"Broken", AlchemJson.bool(true)}])
-          kind == "binary" and tx(j, "Op") == "<>" -> AlchemParse.added(j, [{"ScriptChain", AlchemJson.bool(true)}])
           kind == "float" and tx(j, "Spelling") == "" ->
             digits = format_float(number_text(g(j, "Float")))
             case String.split(digits, ".") do
@@ -1554,9 +1600,6 @@ defmodule AlchemFormat do
           kind == "capture" -> AlchemJson.put(j, "Left", capture_groups(g(j, "Left")))
           kind == "case" and tx(g(j, "Expr"), "Kind") == "call" and tx(List.last(its(g(j, "Expr"), "Args"), AlchemJson.J.null), "Kind") == "map" -> AlchemParse.added(j, [{"ScriptCase", AlchemJson.bool(true)}])
           kind == "for" -> AlchemParse.added(j, [{"ScriptFor", AlchemJson.bool(true)}])
-          kind == "binary" and tx(j, "Op") in ["<<<", ">>>", "^^^", "|||", "&&&"] ->
-            AlchemParse.added(j, [{"Bitwise", AlchemJson.bool(true)}])
-          kind == "range" and tx(g(j, "Right"), "Kind") == "binary" -> AlchemParse.added(j, [{"GroupEnd", AlchemJson.bool(true)}])
           kind == "field" and tx(j, "Name") in ["else", "when"] -> AlchemJson.put(j, "Quoted", AlchemJson.bool(false))
           kind == "unary" and tx(j, "Op") == "-" and tx(g(g(j, "Left"), "Value"), "Kind") == "float" and not String.starts_with?(literal(g(g(j, "Left"), "Value")), "-") ->
             AlchemParse.added(j, [{"PlainMinus", AlchemJson.bool(true)}])

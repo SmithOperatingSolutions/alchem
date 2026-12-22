@@ -285,7 +285,7 @@ RUNS=[('defmodule Example do\n'
  ('defmodule Example do\n  def main() do\nProcess.sleep(-1)\n  end\nend\n',
   2,
   b'',
-  b'<stdin>:3:1: sleep duration must be nonnegative\n  at Example.main (<stdin>:3)\n'),
+  b'<stdin>:3:1: no function clause matching in Process.sleep/1\n  at Example.main (<stdin>:3)\n'),
  ('defmodule Example do\n'
   '  def main() do\n'
   'me: pid[integer] = Process.self(1)\n'
@@ -437,7 +437,7 @@ RUNS=[('defmodule Example do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:4:17: task failed: division by zero\n  at Example.main (<stdin>:4)\n'),
+  b'<stdin>:4:17: task failed: bad argument in arithmetic expression\n  at Example.main (<stdin>:4)\n'),
  ('defmodule Example do\n'
   '  def main() do\n'
   'Process.trap_exits(true)\n'
@@ -447,7 +447,7 @@ RUNS=[('defmodule Example do\n'
   '  end\n'
   'end\n',
   0,
-  b'{:exit, "division by zero"}\n{true, 0, 2, "division by zero"}\n',
+  b'{:exit, "bad argument in arithmetic expression"}\n{true, 0, 2, "bad argument in arithmetic expression"}\n',
   b''),
  ('defmodule Example do\n'
   '  def main() do\n'
@@ -457,7 +457,7 @@ RUNS=[('defmodule Example do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:4:17: task failed: division by zero\n  at Example.main (<stdin>:4)\n'),
+  b'<stdin>:4:17: task failed: bad argument in arithmetic expression\n  at Example.main (<stdin>:4)\n'),
  ('defmodule Example do\n'
   '  def main() do\n'
   'task = Task.start(fn -> Process.sleep(500) end)\n'
@@ -514,7 +514,7 @@ RUNS=[('defmodule Example do\n'
   'end\n',
   2,
   b'made\n',
-  b'<stdin>:4:5: task failed: division by zero\n  at Example.main (<stdin>:6)\n'),
+  b'<stdin>:4:5: task failed: bad argument in arithmetic expression\n  at Example.main (<stdin>:6)\n'),
  ('defmodule Example do\n'
   '  def main() do\n'
   'x = 20\n'
@@ -577,7 +577,7 @@ RUNS=[('defmodule Example do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:4:17: agent stopped: division by zero\n  at Example.main (<stdin>:4)\n'),
+  b'<stdin>:4:17: agent stopped: bad argument in arithmetic expression\n  at Example.main (<stdin>:4)\n'),
  ('defmodule Example do\n'
   '  def main() do\n'
   'Process.trap_exits(true)\n'
@@ -593,7 +593,7 @@ RUNS=[('defmodule Example do\n'
   '  end\n'
   'end\n',
   0,
-  b'agent stopped: division by zero\n-1\n:ok\n',
+  b'agent stopped: bad argument in arithmetic expression\n-1\n:ok\n',
   b''),
  ('defmodule Example do\n'
   '  def main() do\n'
@@ -647,7 +647,7 @@ RUNS=[('defmodule Example do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:4:17: agent stopped: division by zero\n  at Example.main (<stdin>:4)\n'),
+  b'<stdin>:4:17: agent stopped: bad argument in arithmetic expression\n  at Example.main (<stdin>:4)\n'),
  ('defmodule Example do\n'
   '  def main() do\n'
   'a = Agent.start(fn -> 0 end)\n'
@@ -668,8 +668,8 @@ RUNS=[('defmodule Example do\n'
   '  end\n'
   'end\n',
   0,
-  b'ok(5)\nerror("server stopped: division by zero")\nerror("server is not running")\n{true, "division by z'
-  b'ero"}\n',
+  b'ok(5)\nerror("server stopped: bad argument in arithmetic expression")\nerror("server is not running")\n'
+  b'{true, "bad argument in arithmetic expression"}\n',
   b''),
  ('defmodule Example do\n'
   '  def main() do\n'
@@ -699,9 +699,10 @@ RUNS=[('defmodule Example do\n'
   '  end\n'
   'end\n',
   0,
-  b'ok(5)\nerror("server stopped: division by zero")\nok(2)\n1\nerror("server stopped: division by zero")\ner'
-  b'ror("server stopped: division by zero")\nerror("server stopped: division by zero")\n{true, "restart_in'
-  b'tensity"}\nerror("server is not running")\n3\n',
+  b'ok(5)\nerror("server stopped: bad argument in arithmetic expression")\nok(2)\n1\nerror("server stopped: '
+  b'bad argument in arithmetic expression")\nerror("server stopped: bad argument in arithmetic expression'
+  b'")\nerror("server stopped: bad argument in arithmetic expression")\n{true, "restart_intensity"}\nerror('
+  b'"server is not running")\n3\n',
   b''),
  ('defmodule Example do\n  def main() do\nme: server[integer, integer] = Server.self()\n  end\nend\n',
   2,
@@ -853,7 +854,7 @@ RUNS=[('defmodule Example do\n'
   '  end\n'
   'end\n',
   0,
-  b'ok(2)\nerror("server stopped: division by zero")\nok(5)\n[1, 4]\ntrue\n1\n',
+  b'ok(2)\nerror("server stopped: bad argument in arithmetic expression")\nok(5)\n[1, 4]\ntrue\n1\n',
   b''),
  ('defmodule Example do\n'
   '  def main() do\n'
@@ -897,7 +898,7 @@ RUNS=[('defmodule Example do\n'
   '  end\n'
   'end\n',
   0,
-  b'[ok(2), error("server stopped: division by zero"), ok(5)]\n[1, 1, 4]\ntrue\n[0, 2]\n',
+  b'[ok(2), error("server stopped: bad argument in arithmetic expression"), ok(5)]\n[1, 1, 4]\ntrue\n[0, 2]\n',
   b''),
  ('defmodule Example do\n'
   '  def main() do\n'
@@ -917,7 +918,7 @@ RUNS=[('defmodule Example do\n'
   '  end\n'
   'end\n',
   2,
-  b'42\n{:exit, "division by zero"}\n1\n[:ok, {:error, :not_found}]\n[]\n{:error, :max_children}\n:ok\n',
+  b'42\n{:exit, "bad argument in arithmetic expression"}\n1\n[:ok, {:error, :not_found}]\n[]\n{:error, :max_children}\n:ok\n',
   b'<stdin>:15:5: Supervisor: no supervisor is running there\n  at Example.main (<stdin>:15)\n'),
  ('defmodule Example do\n'
   '  def main() do\n'
@@ -929,7 +930,7 @@ RUNS=[('defmodule Example do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:4:40: division by zero\n  at Example.main <closure> (<stdin>:4)\n'),
+  b'<stdin>:4:40: bad argument in arithmetic expression\n  at Example.main <closure> (<stdin>:4)\n'),
  ('defmodule Example do\n'
   '  def main() do\n'
   'r: GenServer.On_start__tagged[registry[string, integer]] = Registry.start_link([{:keys, Supervisor.Option__tagged.__atom__1(:some)}])\n'

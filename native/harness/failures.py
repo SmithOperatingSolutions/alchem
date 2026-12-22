@@ -325,15 +325,19 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   0,
-  b'no failure\nranges (first..last//step) expect both sides to be integers and the step to be a non-zero integer, got: 1..5//0\ninteger power needs a nonne'
-  b'gative exponent\nout of bounds error\nexpected limit to be greater than 0, got: 0\nexpected limit to be greater than 0, got: 0\nempty error\nempty error\nem'
-  b'pty error\nempty error\nempty error\nreverse_slice needs a nonnegative start and count\nreverse_slice needs a nonnegative start and count\nslice needs a no'
-  b'nnegative amount\nslice needs a nonnegative amount\nslice needs a nonnegative amount\nslice needs a nonnegative amount\nno failure\nprotocol Enumerable not'
-  b' implemented for Atom\n\nGot value:\n\n    :other\n\nfunction :other.compare/2 is undefined (module :other is not available)\nfunction :other.compare/2 is un'
-  b'defined (module :other is not available)\nno function clause matching in Stream.take_every/2\nno function clause matching in Enum.take_every/2\nno functi'
-  b'on clause matching in Enum.drop_every/2\nno function clause matching in Stream.drop_every/2\nno function clause matching in Stream.chunk_every/4\nno func'
-  b'tion clause matching in Stream.chunk_every/4\nno function clause matching in Enum.chunk_every/4\nno function clause matching in Enum.chunk_every/4\nno fu'
-  b'nction clause matching in Enum.chunk_every/4\n',
+  b'no failure\nranges (first..last//step) expect both sides to be integers and the step to be a non-zero'
+  b' integer, got: 1..5//0\nbad argument in arithmetic expression\nout of bounds error\nexpected limit to b'
+  b'e greater than 0, got: 0\nexpected limit to be greater than 0, got: 0\nempty error\nempty error\nempty e'
+  b'rror\nempty error\nempty error\nno function clause matching in Enum.reverse_slice/3\nno function clause '
+  b'matching in Enum.reverse_slice/3\nno function clause matching in Enum.slice/3\nno function clause matc'
+  b'hing in Enum.slice/3\nno function clause matching in Enum.slice/3\nno function clause matching in Enum'
+  b'.slice/3\nno failure\nprotocol Enumerable not implemented for Atom\n\nGot value:\n\n    :other\n\nfunctio'
+  b'n :other.compare/2 is undefined (module :other is not available)\nfunction :other.compare/2 is undefi'
+  b'ned (module :other is not available)\nno function clause matching in Stream.take_every/2\nno function '
+  b'clause matching in Enum.take_every/2\nno function clause matching in Enum.drop_every/2\nno function cl'
+  b'ause matching in Stream.drop_every/2\nno function clause matching in Stream.chunk_every/4\nno function'
+  b' clause matching in Stream.chunk_every/4\nno function clause matching in Enum.chunk_every/4\nno functi'
+  b'on clause matching in Enum.chunk_every/4\nno function clause matching in Enum.chunk_every/4\n',
   b''),
  ('defmodule P do\n'
   '  def p0(): integer do\n'
@@ -640,16 +644,29 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   0,
-  b'cannot cycle over an empty enumerable\nthe list is empty\nthe list is empty\nthe list is empty\nthe list is empty\nduplicate needs a count between 0 and 67'
-  b'108864\nString.normalize takes :nfc, :nfd, :nfkc or :nfkd\nerrors were found at the given arguments:\n\n  * 1st argument: not a valid pattern\n\nno failure\n'
-  b'no function clause matching in String.upcase/2\nno function clause matching in String.downcase/2\nduplicate needs a nonnegative count and a result under'
-  b' 1 GiB\nerrors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n\nerrors were found at the given arguments'
-  b':\n\n  * 2nd argument: not an integer in the range 2 through 36\n\n"zz" is not an integer\n"zz" is not an integer\n"" is not an integer\n"9223372036854775808'
-  b'" is not an integer\n"a\\tb\xc3\xa9\\"" is not an integer\n"x" is not a float\nno failure\nerrors were found at the given arguments:\n\n  * 2nd argument: not an int'
-  b'eger in the range 2 through 36\n\nerrors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n\nerrors were fou'
-  b'nd at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n\nerrors were found at the given arguments:\n\n  * 2nd argument: n'
-  b'ot an integer in the range 2 through 36\n\nno function clause matching in Integer.digits/2\nno function clause matching in Integer.undigits/2\ndigit out o'
-  b'f range for the base\ndigit out of range for the base\ninteger overflow: use a BigInt operand for results outside 64-bit range\n',
+  b'cannot cycle over an empty enumerable\nerrors were found at the given arguments:\n\n  * 1st argument: n'
+  b'ot a nonempty list\n\nerrors were found at the given arguments:\n\n  * 1st argument: not a nonempty list'
+  b'\n\nerrors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n\nerrors were fou'
+  b'nd at the given arguments:\n\n  * 1st argument: not a nonempty list\n\nduplicate needs a count between 0'
+  b' and 67108864\nno function clause matching in String.normalize/2\nerrors were found at the given argum'
+  b'ents:\n\n  * 1st argument: not a valid pattern\n\nno failure\nno function clause matching in String.upcas'
+  b'e/2\nno function clause matching in String.downcase/2\nduplicate needs a nonnegative count and a resul'
+  b't under 1 GiB\nerrors were found at the given arguments:\n\n  * 2nd argument: not an integer in the ran'
+  b'ge 2 through 36\n\nerrors were found at the given arguments:\n\n  * 2nd argument: not an integer in the '
+  b'range 2 through 36\n\nerrors were found at the given arguments:\n\n  * 1st argument: not a textual repre'
+  b'sentation of an integer\n\nerrors were found at the given arguments:\n\n  * 1st argument: not a textual '
+  b'representation of an integer\n\nerrors were found at the given arguments:\n\n  * 1st argument: not a tex'
+  b'tual representation of an integer\n\nerrors were found at the given arguments:\n\n  * 1st argument: not '
+  b'a textual representation of an integer\n\nerrors were found at the given arguments:\n\n  * 1st argument:'
+  b' not a textual representation of an integer\n\nerrors were found at the given arguments:\n\n  * 1st argu'
+  b'ment: not a textual representation of a float\n\nno failure\nerrors were found at the given arguments:\n'
+  b'\n  * 2nd argument: not an integer in the range 2 through 36\n\nerrors were found at the given argument'
+  b's:\n\n  * 2nd argument: not an integer in the range 2 through 36\n\nerrors were found at the given argum'
+  b'ents:\n\n  * 2nd argument: not an integer in the range 2 through 36\n\nerrors were found at the given ar'
+  b'guments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n\nno function clause matching in'
+  b' Integer.digits/2\nno function clause matching in Integer.undigits/2\ndigit out of range for the base\n'
+  b'digit out of range for the base\ninteger overflow: use a BigInt operand for results outside 64-bit ra'
+  b'nge\n',
   b''),
  ('defmodule P do\n'
   '  def p0(): integer do\n'
@@ -956,7 +973,7 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   0,
-  b'precision must be between 0 and 15\nprecision must be between 0 and 15\nprecision must be between 0 and 15\nprecision must be between 0 and 15\nincorrect padding\nnon-alphabet character found: "z" (byte 122)\nincorrect padding\nincorrect padding\nno case clause matching:\n\n    :other\n\nno failure\nno case clause matching:\n\n    :other\n\nFloat.ratio: the fraction does not fit in 64-bit integers\nbinary_part: the part is outside the string\nbinary_part: the part is outside the string\nbinary_part: the part is outside the string\nno function clause matching in Path.join/1\nmalformed wildcard pattern\nthe time units are :second, :millisecond, :microsecond, :nanosecond or :native\nthe time units are :second, :millisecond, :microsecond, :nanosecond or :native\nIO.puts writes to :stdio or :stderr, not :other\nerror parsing regexp: missing closing ): `(`\nno failure\nexpected a function, got: [other: true]\nunexpected end of JSON binary at position (byte offset) 1\nunexpected end of JSON binary at position (byte offset) 0\ninvalid byte 93 at position (byte offset) 3\nrefute failed: the expression is true\nassertion failed\n     left:  1.0\n     right: 2.0\n     delta: 0.1\noh\nexpected a failure containing "zzz", got "integer power needs a nonnegative exponent"\n',
+  b'precision must be between 0 and 15\nprecision must be between 0 and 15\nprecision must be between 0 and 15\nprecision must be between 0 and 15\nincorrect padding\nnon-alphabet character found: "z" (byte 122)\nincorrect padding\nincorrect padding\nno case clause matching:\n\n    :other\n\nno failure\nno case clause matching:\n\n    :other\n\nFloat.ratio: the fraction does not fit in 64-bit integers\nbinary_part: the part is outside the string\nbinary_part: the part is outside the string\nbinary_part: the part is outside the string\nno function clause matching in Path.join/1\nmalformed wildcard pattern\nthe time units are :second, :millisecond, :microsecond, :nanosecond or :native\nthe time units are :second, :millisecond, :microsecond, :nanosecond or :native\nIO.puts writes to :stdio or :stderr, not :other\nerror parsing regexp: missing closing ): `(`\nno failure\nexpected a function, got: [other: true]\nunexpected end of JSON binary at position (byte offset) 1\nunexpected end of JSON binary at position (byte offset) 0\ninvalid byte 93 at position (byte offset) 3\nrefute failed: the expression is true\nassertion failed\n     left:  1.0\n     right: 2.0\n     delta: 0.1\noh\nexpected a failure containing "zzz", got "bad argument in arithmetic expression"\n',
   b''),
  ('defmodule P do\n'
   '  def p0(): integer do\n'
@@ -1263,18 +1280,24 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   0,
-  b'expected a failure containing "zzz", but the function returned\nassertion failed\nassertion failed\nassertion failed\nassertion failed\nassertion failed\nno'
-  b' failure\nno failure\nno failure\nunsupported time unit. Expected :day, :hour, :minute, :second, :millisecond, :microsecond, :nanosecond, or a positive i'
-  b'nteger, got :other\nunsupported time unit. Expected :hour, :minute, :second, :millisecond, :microsecond, :nanosecond, or a positive integer, got :other'
-  b'\nunsupported time unit. Expected :day, :hour, :minute, :second, :millisecond, :microsecond, :nanosecond, or a positive integer, got :other\nunsupported'
-  b' time unit. Expected :day, :hour, :minute, :second, :millisecond, :microsecond, :nanosecond, or a positive integer, got :other\ntruncate takes :second,'
-  b' :millisecond or :microsecond\ntruncate takes :second, :millisecond or :microsecond\nboth dates must have matching calendar and the step must be a non-z'
-  b'ero integer, got: ~D[2026-01-01], ~D[2026-01-02], 0\na week starts on :monday, :tuesday, :wednesday, :thursday, :friday, :saturday or :sunday\na week st'
-  b'arts on :monday, :tuesday, :wednesday, :thursday, :friday, :saturday or :sunday\nunknown unit :other. Expected :year, :month, :week, :day, :hour, :minu'
-  b'te, :second, :microsecond\ncannot build date, reason: :invalid_date\ncannot build time, reason: :invalid_time\ncannot build naive datetime, reason: :inva'
-  b'lid_date\ncannot parse "x" as date, reason: :invalid_format\ncannot parse "x" as time, reason: :invalid_format\ncannot parse "x" as naive datetime, reaso'
-  b'n: :invalid_format\ninvalid Unix time 999999999999999\ncannot shift ~U[2026-01-01 00:00:00Z] to "Mars/Olympus" time zone, reason: :utc_only_time_zone_da'
-  b'tabase\ninvalid strftime format: %\nkey :hour not found in:\n\n    ~D[2026-01-01]\n\nkey :year not found in:\n\n    ~T[00:00:00]\n\n',
+  b'expected a failure containing "zzz", but the function returned\nassertion failed\nassertion failed\nass'
+  b'ertion failed\nassertion failed\nassertion failed\nno failure\nno failure\nno failure\nunsupported time u'
+  b'nit. Expected :day, :hour, :minute, :second, :millisecond, :microsecond, :nanosecond, or a positive '
+  b'integer, got :other\nunsupported time unit. Expected :hour, :minute, :second, :millisecond, :microsec'
+  b'ond, :nanosecond, or a positive integer, got :other\nunsupported time unit. Expected :day, :hour, :mi'
+  b'nute, :second, :millisecond, :microsecond, :nanosecond, or a positive integer, got :other\nunsupporte'
+  b'd time unit. Expected :day, :hour, :minute, :second, :millisecond, :microsecond, :nanosecond, or a p'
+  b'ositive integer, got :other\nno function clause matching in Calendar.truncate/2\nno function clause ma'
+  b'tching in Calendar.truncate/2\nboth dates must have matching calendar and the step must be a non-zero'
+  b' integer, got: ~D[2026-01-01], ~D[2026-01-02], 0\nno function clause matching in Calendar.ISO.day_of_'
+  b'week_offset/1\nno function clause matching in Calendar.ISO.day_of_week_offset/1\nunknown unit :other. '
+  b'Expected :year, :month, :week, :day, :hour, :minute, :second, :microsecond\ncannot build date, reason'
+  b': :invalid_date\ncannot build time, reason: :invalid_time\ncannot build naive datetime, reason: :inval'
+  b'id_date\ncannot parse "x" as date, reason: :invalid_format\ncannot parse "x" as time, reason: :invalid'
+  b'_format\ncannot parse "x" as naive datetime, reason: :invalid_format\ninvalid Unix time 99999999999999'
+  b'9\ncannot shift ~U[2026-01-01 00:00:00Z] to "Mars/Olympus" time zone, reason: :utc_only_time_zone_dat'
+  b'abase\ninvalid strftime format: %\nkey :hour not found in:\n\n    ~D[2026-01-01]\n\nkey :year not found i'
+  b'n:\n\n    ~T[00:00:00]\n\n',
   b''),
  ('defmodule P do\n'
   '  def p0(): integer do\n'
@@ -1581,15 +1604,18 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   0,
-  b'invalid strftime format: %Q\ncannot shift date by time scale unit. Expected :year, :month, :week, :day\ncannot shift time by date scale unit. Expected :'
-  b'hour, :minute, :second, :microsecond\nno failure\nno failure\nno failure\ninvalid version: "x"\ninvalid requirement: "x"\ninvalid requirement: "~> x"\ninvali'
-  b'd requirement: ">= 1.0.0 and"\ninvalid requirement: "== 1.x"\ninvalid version: "x"\nno failure\ninvalid version: "x"\ninvalid version: "y"\npath must start '
-  b'with "/", got: "c"\nno failure\nOptionParser.parse takes strict: or switches:, not both\nthe type of :a is :boolean, :string, :integer, :float, :count or'
-  b' :keep\nOptionParser.parse takes strict:, switches: and aliases:\nkey :b not found\nunknown option :other; DynamicSupervisor.start_link takes max_restart'
-  b's:, max_seconds: and max_children:\nmax_children: cannot be negative\nCrypto.hash: the algorithms are :md5, :sha1, :sha224, :sha256, :sha384 and :sha512'
-  b', not :other\nCrypto.hmac: the algorithms are :md5, :sha1, :sha224, :sha256, :sha384 and :sha512, not :other\nCrypto.pbkdf2 takes from 1 to 100000000 it'
-  b'erations\nCrypto.pbkdf2 gives a key of 1 to 1024 bytes\nCrypto.pbkdf2 gives a key of 1 to 1024 bytes\nCrypto.pbkdf2: the algorithms are :md5, :sha1, :sha'
-  b'224, :sha256, :sha384 and :sha512, not :other\nno failure\n',
+  b'invalid strftime format: %Q\ncannot shift date by time scale unit. Expected :year, :month, :week, :da'
+  b'y\ncannot shift time by date scale unit. Expected :hour, :minute, :second, :microsecond\nno failure\nno'
+  b' failure\nno failure\ninvalid version: "x"\ninvalid requirement: "x"\ninvalid requirement: "~> x"\ninvali'
+  b'd requirement: ">= 1.0.0 and"\ninvalid requirement: "== 1.x"\ninvalid version: "x"\nno failure\ninvalid '
+  b'version: "x"\ninvalid version: "y"\npath must start with "/", got: "c"\nno failure\n:switches and :stric'
+  b't cannot be given together\ninvalid switch types/modifiers: :other\nno failure\nkey :b not found\nunknow'
+  b'n option :other; DynamicSupervisor.start_link takes max_restarts:, max_seconds: and max_children:\nma'
+  b'x_children: cannot be negative\nCrypto.hash: the algorithms are :md5, :sha1, :sha224, :sha256, :sha38'
+  b'4 and :sha512, not :other\nCrypto.hmac: the algorithms are :md5, :sha1, :sha224, :sha256, :sha384 and'
+  b' :sha512, not :other\nCrypto.pbkdf2 takes from 1 to 100000000 iterations\nCrypto.pbkdf2 gives a key of'
+  b' 1 to 1024 bytes\nCrypto.pbkdf2 gives a key of 1 to 1024 bytes\nCrypto.pbkdf2: the algorithms are :md5'
+  b', :sha1, :sha224, :sha256, :sha384 and :sha512, not :other\nno failure\n',
   b''),
  ('defmodule P do\n'
   '  def p0(): integer do\n'
@@ -1896,11 +1922,17 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   0,
-  b'no function clause matching in String.parts_to_index/1\nno failure\nno failure\nseparator must not be empty\nslice bounds mus'
-  b't be nonnegative\nslice bounds must be nonnegative\nslice bounds must be nonnegative\nno failure\nmap key not found\ndivision by zero\ndivisio'
-  b'n by zero\ndivision by zero\ninteger overflow: use a BigInt operand for results outside 64-bit range\ninteger overflow: use a BigInt operand for results outside 64-bit range\nfloat out of integer range\nfloat out of integer range\nfloat out of integer '
-  b'range\nfloat out of integer range\ndivision by zero\ndivision by zero\ninteger overflow: use a BigInt operand for results outside 64-bit range\ninteger overflow: use a BigInt operand for results outside 64-bit range\ninteger overflow: use a BigInt operand for results outside 64-bit range\ninteger overflow: use a BigInt operand for results outside 64-bit range\nb'
-  b'oom\nno failure\nno failure\nno failure\nno failure\nno failure\n',
+  b'no function clause matching in String.parts_to_index/1\nno failure\nno failure\nseparator must not be e'
+  b'mpty\nno function clause matching in String.slice/3\nno function clause matching in String.slice/3\nno '
+  b'function clause matching in String.slice/3\nno failure\nmap key not found\nbad argument in arithmetic e'
+  b'xpression\nbad argument in arithmetic expression\nbad argument in arithmetic expression\ninteger overfl'
+  b'ow: use a BigInt operand for results outside 64-bit range\ninteger overflow: use a BigInt operand for'
+  b' results outside 64-bit range\nfloat out of integer range\nfloat out of integer range\nfloat out of int'
+  b'eger range\nfloat out of integer range\nbad argument in arithmetic expression\nbad argument in arithmet'
+  b'ic expression\ninteger overflow: use a BigInt operand for results outside 64-bit range\ninteger overfl'
+  b'ow: use a BigInt operand for results outside 64-bit range\ninteger overflow: use a BigInt operand for'
+  b' results outside 64-bit range\ninteger overflow: use a BigInt operand for results outside 64-bit rang'
+  b'e\nboom\nno failure\nno failure\nno failure\nno failure\nno failure\n',
   b''),
  ('defmodule P do\n'
   '  def p0(): integer do\n'
@@ -2207,8 +2239,10 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   2,
-  b'no failure\nno failure\nno failure\nmap key not found\nmap key not found\nno failure\nno failure\nno failure\n"1-2" is not an integer\n"a b" is n'
-  b'ot an integer\n',
+  b'no failure\nno failure\nno failure\nmap key not found\nmap key not found\nno failure\nno failure\nno fail'
+  b'ure\nerrors were found at the given arguments:\n\n  * 1st argument: not a textual representation of an '
+  b'integer\n\nerrors were found at the given arguments:\n\n  * 1st argument: not a textual representation o'
+  b'f an integer\n\n',
   b'<stdin>:94:7: uncaught throw\n'),
  ('defmodule P do\n'
   '  def p0(): integer do\n'
@@ -2515,15 +2549,24 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   0,
-  b'float out of integer range\nfloat out of integer range\nfloat out of integer range\nbinary_part: the part is outside the string\ndivision by zer'
-  b'o\ndivision by zero\ndivision by zero\ndivision by zero\ndivision by zero\n{1, 1, 0}\nslice needs a nonnegative amount\nslice needs a nonnegative a'
-  b'mount\nslice needs a nonnegative amount\nslice bounds must be nonnegative\nduplicate needs a nonnegative count and a result under 1 GiB\nseparat'
-  b'or must not be empty\nerrors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n\nno function clau'
-  b'se matching in Integer.digits/2\nno function clause matching in Integer.undigits/2\nerrors were found at the given arguments:\n\n  * 2nd argumen'
-  b't: not an integer in the range 2 through 36\n\nerrors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 thro'
-  b'ugh 36\n\n"zzz" is not an integer\nduplicate needs a nonnegative count and a result under 1 GiB\nslice needs a nonnegative amount\nslice needs a '
-  b'nonnegative amount\n"q" is not an integer\nerrors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through '
-  b'36\n\n"1x" is not an integer\n"x" is not an integer\n"x1" is not an integer\n',
+  b'float out of integer range\nfloat out of integer range\nfloat out of integer range\nbinary_part: the pa'
+  b'rt is outside the string\nbad argument in arithmetic expression\nbad argument in arithmetic expression'
+  b'\nbad argument in arithmetic expression\nbad argument in arithmetic expression\nbad argument in arithme'
+  b'tic expression\n{1, 1, 0}\nno function clause matching in Enum.slice/3\nno function clause matching in '
+  b'Enum.slice/3\nno function clause matching in Enum.slice/3\nno function clause matching in String.slice'
+  b'/3\nduplicate needs a nonnegative count and a result under 1 GiB\nseparator must not be empty\nerrors w'
+  b'ere found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n\nno fu'
+  b'nction clause matching in Integer.digits/2\nno function clause matching in Integer.undigits/2\nerrors '
+  b'were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n\nerro'
+  b'rs were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n\ne'
+  b'rrors were found at the given arguments:\n\n  * 1st argument: not a textual representation of an integ'
+  b'er\n\nduplicate needs a nonnegative count and a result under 1 GiB\nno function clause matching in Enum'
+  b'.slice/3\nno function clause matching in Enum.slice/3\nerrors were found at the given arguments:\n\n  * '
+  b'1st argument: not a textual representation of an integer\n\nerrors were found at the given arguments:\n'
+  b'\n  * 2nd argument: not an integer in the range 2 through 36\n\nerrors were found at the given argument'
+  b's:\n\n  * 1st argument: not a textual representation of an integer\n\nerrors were found at the given arg'
+  b'uments:\n\n  * 1st argument: not a textual representation of an integer\n\nerrors were found at the give'
+  b'n arguments:\n\n  * 1st argument: not a textual representation of an integer\n\n',
   b''),
  ('defmodule P do\n'
   '  def p0(): integer do\n'
@@ -2830,12 +2873,20 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   0,
-  b'"y" is not an integer\nslice needs a nonnegative amount\n""\npanic: strings: Repeat output length overflow\n[1, 2, 3, 4, 5]\n[2]\n1.0\n"1e999" '
-  b'is not a float\n"nan" is not a float\n"inf" is not a float\n" 1.0" is not a float\n"1.0 " is not a float\n8.0\n10.0\nerror("\\"1e999\\" is not a '
-  b'float")\nerror("\\"x\\" is not a float")\nerror("\\"1.5abc\\" is not a float")\nerror("\\"\\" is not an integer")\nerror("\\"+\\" is not an inte'
-  b'ger")\nok(0)\nerror("\\"12abc\\" is not an integer")\nerror("\\" 12\\" is not an integer")\nerror("\\"9223372036854775808\\" is not an integer'
-  b'")\nok(-9223372036854775808)\nok(1295)\nerror("\\"zz\\" is not an integer in base 35")\n-9223372036854775808\n5\n"5 " is not an integer\n"0x10" i'
-  b's not an integer\n',
+  b'errors were found at the given arguments:\n\n  * 1st argument: not a textual representation of an inte'
+  b'ger\n\nno function clause matching in Enum.slice/3\n""\npanic: strings: Repeat output length overflow\n[1'
+  b', 2, 3, 4, 5]\n[2]\n1.0\nerrors were found at the given arguments:\n\n  * 1st argument: not a textual rep'
+  b'resentation of a float\n\nerrors were found at the given arguments:\n\n  * 1st argument: not a textual r'
+  b'epresentation of a float\n\nerrors were found at the given arguments:\n\n  * 1st argument: not a textual'
+  b' representation of a float\n\nerrors were found at the given arguments:\n\n  * 1st argument: not a textu'
+  b'al representation of a float\n\nerrors were found at the given arguments:\n\n  * 1st argument: not a tex'
+  b'tual representation of a float\n\n8.0\n10.0\nerror("\\"1e999\\" is not a float")\nerror("\\"x\\" is not a'
+  b' float")\nerror("\\"1.5abc\\" is not a float")\nerror("\\"\\" is not an integer")\nerror("\\"+\\" is not '
+  b'an integer")\nok(0)\nerror("\\"12abc\\" is not an integer")\nerror("\\" 12\\" is not an integer")\nerror('
+  b'"\\"9223372036854775808\\" is not an integer")\nok(-9223372036854775808)\nok(1295)\nerror("\\"zz\\" is no'
+  b't an integer in base 35")\n-9223372036854775808\n5\nerrors were found at the given arguments:\n\n  * 1st '
+  b'argument: not a textual representation of an integer\n\nerrors were found at the given arguments:\n\n  *'
+  b' 1st argument: not a textual representation of an integer\n\n',
   b''),
  ('defmodule P do\n'
   '  def p0(): integer do\n'
@@ -3142,9 +3193,13 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   0,
-  b'255\n255\n"\xc3\xbf" is not an integer\n"\\n" is not an integer\n"-1000000000000000000000000000000000000000000000000000000000000000"\n"-FF"\n"Z"\n[-1, -2, -3]\n64\n[0'
-  b']\n0\n0\n9223372036854775807\ninteger overflow: use a BigInt operand for results outside 64-bit range\ninteger overflow: use a BigInt operand for results outside 64-bit range\n[]\n[]\n[2, 3]\n[]\n[2, 3]\n[]\n""\npanic: runtime error: slice bounds out of range [:-9223372036'
-  b'854775808]\n""\n"\xc3\xa9ll"\n"bc"\n"ab"\n""\n"ac"\n"abc"\n',
+  b'255\n255\nerrors were found at the given arguments:\n\n  * 1st argument: not a textual representation of'
+  b' an integer\n\nerrors were found at the given arguments:\n\n  * 1st argument: not a textual representati'
+  b'on of an integer\n\n"-1000000000000000000000000000000000000000000000000000000000000000"\n"-FF"\n"Z"\n[-1,'
+  b' -2, -3]\n64\n[0]\n0\n0\n9223372036854775807\ninteger overflow: use a BigInt operand for results outside '
+  b'64-bit range\ninteger overflow: use a BigInt operand for results outside 64-bit range\n[]\n[]\n[2, 3]\n[]'
+  b'\n[2, 3]\n[]\n""\npanic: runtime error: slice bounds out of range [:-9223372036854775808]\n""\n"\xc3\xa9l'
+  b'l"\n"bc"\n"ab"\n""\n"ac"\n"abc"\n',
   b''),
  ('defmodule P do\n'
   '  def p0(): integer do\n'
@@ -3759,9 +3814,15 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   0,
-  b'2\n"5"\n"[1]"\n1\n2\n1\n"b"\n2.5\n2\n1\n{5, 2}\n"b"\n5\n1\n2\n"1.5truesa"\n[2, 1]\n[1, 2]\n[1]\nsome(1)\ndivision by zero\nthe list is empty\n"y" is not an intege'
-  b'r\n"y" is not an integer\n"y" is not an integer\nerrors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 thr'
-  b'ough 36\n\nduplicate needs a nonnegative count and a result under 1 GiB\nthe list is empty\ndivision by zero\ndivision by zero\n',
+  b'2\n"5"\n"[1]"\n1\n2\n1\n"b"\n2.5\n2\n1\n{5, 2}\n"b"\n5\n1\n2\n"1.5truesa"\n[2, 1]\n[1, 2]\n[1]\nsome(1)\n'
+  b'bad argument in arithmetic expression\nerrors were found at the given arguments:\n\n  * 1st argument: n'
+  b'ot a nonempty list\n\nerrors were found at the given arguments:\n\n  * 1st argument: not a textual repre'
+  b'sentation of an integer\n\nerrors were found at the given arguments:\n\n  * 1st argument: not a textual '
+  b'representation of an integer\n\nerrors were found at the given arguments:\n\n  * 1st argument: not a tex'
+  b'tual representation of an integer\n\nerrors were found at the given arguments:\n\n  * 2nd argument: not '
+  b'an integer in the range 2 through 36\n\nduplicate needs a nonnegative count and a result under 1 GiB\ne'
+  b'rrors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n\nbad argument in ari'
+  b'thmetic expression\nbad argument in arithmetic expression\n',
   b''),
  ('defmodule P do\n'
   '  def p0(): integer do\n'
@@ -4075,7 +4136,7 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   2,
-  b'division by zero\ndivision by zero\nslice needs a nonnegative amount\n"x" is not an integer\n[1, 2]\n[2, 1]\n[1, 2]\n[5, 4, 3, 2, 1]\n',
+  b'bad argument in arithmetic expression\nbad argument in arithmetic expression\nno function clause matching in Enum.slice/3\nerrors were found at the given arguments:\n\n  * 1st argument: not a textual representation of an integer\n\n[1, 2]\n[2, 1]\n[1, 2]\n[5, 4, 3, 2, 1]\n',
   b'<stdin>:75:27: range step cannot be zero\n  at P.p8 (<stdin>:75)\n  at P.main (<stdin>:288)\n'),
  ('defmodule P do\n'
   '  def p0(): integer do\n'
@@ -4694,11 +4755,13 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   0,
-  b'[1, 0]\n[]\n0\n5000000050000000\n100000000\n6\n[1, 2, 3]\n[3, 2, 1]\n[]\n"1..3"\n"3..1//-1"\n1\n-1\ntrue\n[1, 2, 3]\n[3, 1, 2]\npanic: runtime error'
-  b': makeslice: len out of range\npanic: strings: negative Repeat count\npanic: runtime error: makeslice: len out of range\npanic: strings: negati'
-  b've Repeat count\npanic: runtime error: makeslice: len out of range\npanic: strings: negative Repeat count\npanic: runtime error: makeslice: len'
-  b' out of range\npanic: strings: negative Repeat count\npanic: runtime error: slice bounds out of range [:-9223372036854775806]\npanic: runtime e'
-  b'rror: slice bounds out of range [:-9223372036854775806]\nbinary_part: the part is outside the string\n[1, 2]\n[3, 1, 2]\n[3, 1, 2]\n',
+  b'[1, 0]\n[]\n0\n5000000050000000\n100000000\n6\n[1, 2, 3]\n[3, 2, 1]\n[]\n"1..3"\n"3..1//-1"\n1\n-1\ntrue'
+  b'\n[1, 2, 3]\n[3, 1, 2]\npanic: runtime error: makeslice: len out of range\na system limit has been reach'
+  b'ed\npanic: runtime error: makeslice: len out of range\na system limit has been reached\npanic: runtime '
+  b'error: makeslice: len out of range\na system limit has been reached\npanic: runtime error: makeslice: '
+  b'len out of range\na system limit has been reached\npanic: runtime error: slice bounds out of range [:-'
+  b'9223372036854775806]\npanic: runtime error: slice bounds out of range [:-9223372036854775806]\nbinary_'
+  b'part: the part is outside the string\n[1, 2]\n[3, 1, 2]\n[3, 1, 2]\n',
   b''),
  ('defmodule P do\n'
   '  def p0(): integer do\n'
@@ -4895,10 +4958,12 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   0,
-  b'[3]\ninteger overflow: use a BigInt operand for results outside 64-bit range\npanic: runtime error: slice bounds out of range [:-9223372036854775808]\n[1, 3, 2]\npanic: runtime error: slice bounds out of range'
-  b' [:-9223372036854775808]\n"bc"\nbinary_part: the part is outside the string\n"xyzab"\n"\xc3\xa9\xc3\xa9\xc3\xa9ab"\npanic: strings: Repeat output length overflow\n""\npanic: s'
-  b'trings: negative Repeat count\n[3, 1]\n[3, 1, 2]\n[3, 2]\n[1]\n[1, 2]\n[3]\n[{3, -9223372036854775808}, {1, -9223372036854775807}, {2, -9223372036854775806}]'
-  b'\n',
+  b'[3]\ninteger overflow: use a BigInt operand for results outside 64-bit range\npanic: runtime error: sl'
+  b'ice bounds out of range [:-9223372036854775808]\n[1, 3, 2]\npanic: runtime error: slice bounds out of '
+  b'range [:-9223372036854775808]\n"bc"\nbinary_part: the part is outside the string\n"xyzab"\n"\xc3\xa9\xc3'
+  b'\xa9\xc3\xa9ab"\npanic: strings: Repeat output length overflow\n""\na system limit has been reached\n[3, '
+  b'1]\n[3, 1, 2]\n[3, 2]\n[1]\n[1, 2]\n[3]\n[{3, -9223372036854775808}, {1, -9223372036854775807}, {2, -9223'
+  b'372036854775806}]\n',
   b''),
  ('defmodule P do\n'
   '  def main() do\n'
@@ -4913,8 +4978,8 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   2,
-  b'slice needs a nonnegative amount\n',
-  b'<stdin>:9:5: slice needs a nonnegative amount\n  at P.main (<stdin>:9)\n'),
+  b'no function clause matching in Enum.slice/3\n',
+  b'<stdin>:9:5: no function clause matching in Enum.slice/3\n  at P.main (<stdin>:9)\n'),
  ('defmodule P do\n'
   '  def main() do\n'
   '    IO.puts(try do\n'
@@ -4958,8 +5023,8 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   2,
-  b'"zz" is not an integer\n',
-  b'<stdin>:9:5: "zz" is not an integer\n  at P.main (<stdin>:9)\n'),
+  b'errors were found at the given arguments:\n\n  * 1st argument: not a textual representation of an integer\n\n',
+  b'<stdin>:9:5: errors were found at the given arguments:\n\n  * 1st argument: not a textual representation of an integer\n\n  at P.main (<stdin>:9)\n'),
  ('defmodule P do\n'
   '  def main() do\n'
   '    IO.puts(try do\n'
@@ -4973,8 +5038,8 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   2,
-  b'"a\\tb\xc3\xa9\\"" is not an integer\n',
-  b'<stdin>:9:5: "a\\tb\xc3\xa9\\"" is not an integer\n  at P.main (<stdin>:9)\n'),
+  b'errors were found at the given arguments:\n\n  * 1st argument: not a textual representation of an integer\n\n',
+  b'<stdin>:9:5: errors were found at the given arguments:\n\n  * 1st argument: not a textual representation of an integer\n\n  at P.main (<stdin>:9)\n'),
  ('defmodule P do\n'
   '  def main() do\n'
   '    IO.puts(try do\n'
@@ -5093,8 +5158,8 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   2,
-  b'slice bounds must be nonnegative\n',
-  b'<stdin>:9:5: slice bounds must be nonnegative\n  at P.main (<stdin>:9)\n'),
+  b'no function clause matching in String.slice/3\n',
+  b'<stdin>:9:5: no function clause matching in String.slice/3\n  at P.main (<stdin>:9)\n'),
  ('defmodule P do\n'
   '  def main() do\n'
   '    IO.puts(try do\n'
@@ -5108,8 +5173,8 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   2,
-  b'slice bounds must be nonnegative\n',
-  b'<stdin>:9:5: slice bounds must be nonnegative\n  at P.main (<stdin>:9)\n'),
+  b'no function clause matching in String.slice/3\n',
+  b'<stdin>:9:5: no function clause matching in String.slice/3\n  at P.main (<stdin>:9)\n'),
  ('defmodule P do\n'
   '  def main() do\n'
   '    IO.puts(try do\n'
@@ -5138,8 +5203,8 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   2,
-  b'"1-2" is not an integer\n',
-  b'<stdin>:9:31: "1-2" is not an integer\n  at P.main (<stdin>:9)\n'),
+  b'errors were found at the given arguments:\n\n  * 1st argument: not a textual representation of an integer\n\n',
+  b'<stdin>:9:31: errors were found at the given arguments:\n\n  * 1st argument: not a textual representation of an integer\n\n  at P.main (<stdin>:9)\n'),
  ('defmodule P do\n'
   '  def main() do\n'
   '    IO.puts(try do\n'
@@ -5153,8 +5218,8 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   2,
-  b'division by zero\n',
-  b'<stdin>:9:9: division by zero\n  at P.main (<stdin>:9)\n'),
+  b'bad argument in arithmetic expression\n',
+  b'<stdin>:9:9: bad argument in arithmetic expression\n  at P.main (<stdin>:9)\n'),
  ('defmodule P do\n'
   '  def main() do\n'
   '    IO.puts(try do\n'
@@ -5168,8 +5233,8 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   2,
-  b'the list is empty\n',
-  b'<stdin>:9:9: the list is empty\n  at P.main (<stdin>:9)\n'),
+  b'errors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n\n',
+  b'<stdin>:9:9: errors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n\n  at P.main (<stdin>:9)\n'),
  ('defmodule P do\n'
   '  def main() do\n'
   '    IO.puts(try do\n'
@@ -5198,8 +5263,8 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   2,
-  b'division by zero\n',
-  b'<stdin>:9:13: division by zero\n  at P.main (<stdin>:9)\n'),
+  b'bad argument in arithmetic expression\n',
+  b'<stdin>:9:13: bad argument in arithmetic expression\n  at P.main (<stdin>:9)\n'),
  ('defmodule P do\n'
   '  def main() do\n'
   '    IO.puts(try do\n'
@@ -5213,8 +5278,8 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   2,
-  b'division by zero\n',
-  b'<stdin>:9:34: division by zero\n  at P.main (<stdin>:9)\n'),
+  b'bad argument in arithmetic expression\n',
+  b'<stdin>:9:34: bad argument in arithmetic expression\n  at P.main (<stdin>:9)\n'),
  ('defmodule P do\n'
   '  def main() do\n'
   '    IO.puts(try do\n'
@@ -5228,8 +5293,8 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   2,
-  b'"y" is not an integer\n',
-  b'<stdin>:9:30: "y" is not an integer\n  at P.main <closure> (<stdin>:9)\n  at P.main (<stdin>:9)\n'),
+  b'errors were found at the given arguments:\n\n  * 1st argument: not a textual representation of an integer\n\n',
+  b'<stdin>:9:30: errors were found at the given arguments:\n\n  * 1st argument: not a textual representation of an integer\n\n  at P.main <closure> (<stdin>:9)\n  at P.main (<stdin>:9)\n'),
  ('defmodule P do\n'
   '  def main() do\n'
   '    IO.puts(try do\n'
@@ -5243,8 +5308,8 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   2,
-  b'the list is empty\n',
-  b'<stdin>:9:44: the list is empty\n  at P.main <closure> (<stdin>:9)\n  at P.main (<stdin>:9)\n'),
+  b'errors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n\n',
+  b'<stdin>:9:44: errors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n\n  at P.main <closure> (<stdin>:9)\n  at P.main (<stdin>:9)\n'),
  ('defmodule P do\n'
   '  def main() do\n'
   '    IO.puts(try do\n'
@@ -5258,8 +5323,8 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   2,
-  b'division by zero\n',
-  b'<stdin>:9:33: division by zero\n  at P.main <closure> (<stdin>:9)\n  at P.main (<stdin>:9)\n'),
+  b'bad argument in arithmetic expression\n',
+  b'<stdin>:9:33: bad argument in arithmetic expression\n  at P.main <closure> (<stdin>:9)\n  at P.main (<stdin>:9)\n'),
  ('defmodule P do\n'
   '  def main() do\n'
   '    IO.puts(try do\n'
@@ -5273,8 +5338,8 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   2,
-  b'division by zero\n',
-  b'<stdin>:9:33: division by zero\n  at P.main <closure> (<stdin>:9)\n  at P.main (<stdin>:9)\n'),
+  b'bad argument in arithmetic expression\n',
+  b'<stdin>:9:33: bad argument in arithmetic expression\n  at P.main <closure> (<stdin>:9)\n  at P.main (<stdin>:9)\n'),
  ('defmodule P do\n'
   '  def main() do\n'
   '    IO.puts(try do\n'
@@ -5288,8 +5353,8 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   2,
-  b'slice needs a nonnegative amount\n',
-  b'<stdin>:9:29: slice needs a nonnegative amount\n  at P.main <closure> (<stdin>:9)\n  at P.main (<stdin>:9)\n'),
+  b'no function clause matching in Enum.slice/3\n',
+  b'<stdin>:9:29: no function clause matching in Enum.slice/3\n  at P.main <closure> (<stdin>:9)\n  at P.main (<stdin>:9)\n'),
  ('defmodule P do\n'
   '  def main() do\n'
   '    IO.puts(try do\n'
@@ -5348,8 +5413,8 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   2,
-  b'slice needs a nonnegative amount\n',
-  b'<stdin>:9:49: slice needs a nonnegative amount\n  at P.main (<stdin>:9)\n'),
+  b'no function clause matching in Enum.slice/3\n',
+  b'<stdin>:9:49: no function clause matching in Enum.slice/3\n  at P.main (<stdin>:9)\n'),
  ('defmodule P do\n'
   '  def main() do\n'
   '    IO.puts(try do\n'
@@ -5378,8 +5443,8 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   2,
-  b'"x" is not an integer\n',
-  b'<stdin>:9:20: "x" is not an integer\n  at P.main <closure> (<stdin>:9)\n  at P.main (<stdin>:9)\n'),
+  b'errors were found at the given arguments:\n\n  * 1st argument: not a textual representation of an integer\n\n',
+  b'<stdin>:9:20: errors were found at the given arguments:\n\n  * 1st argument: not a textual representation of an integer\n\n  at P.main <closure> (<stdin>:9)\n  at P.main (<stdin>:9)\n'),
  ('defmodule P do\n'
   '  def main() do\n'
   '    z: stream[integer] = 1..2//0\n'
@@ -6499,7 +6564,7 @@ COVER=[({'lib/extra.alc': 'defmodule Extra do\n  def twice(n: integer): integer 
                     '    try do\n'
                     '      div(10, n)\n'
                     '    rescue\n'
-                    '      "division by zero" -> -1\n'
+                    '      "bad argument in arithmetic expression" -> -1\n'
                     '      m when true ->\n'
                     '        String.length(m)\n'
                     '    after\n'
@@ -7029,10 +7094,10 @@ OWN=[(own(['x = String.length("abc") + 297','y = b[1, x]','IO.puts(Integer.to_st
      (own(['x = String.length("abc") - 4','y = b[x]','IO.puts(Integer.to_string(Enum.count(y)))']),2,b'',b'<stdin>:4:11: byte must be between 0 and 255\n  at M.main (<stdin>:4)\n'),
      (own(['y = b[300]','IO.puts(Integer.to_string(Enum.count(y)))']),2,b'',b'<stdin>:3:11: byte must be between 0 and 255\n  at M.main (<stdin>:3)\n'),
      (own(['IO.puts(Integer.to_string(Enum.count(f(300))))'],'  def f(x: integer): bytes do\n    b[x]\n  end\n'),2,b'',b'<stdin>:3:7: byte must be between 0 and 255\n  at M.f (<stdin>:3)\n  at M.main (<stdin>:6)\n'),
-     (own(['x = String.length("abc") - 5','y = Enum.slice(b[1,2,3], 1, x)','IO.puts(Integer.to_string(Enum.count(y)))']),2,b'',b'<stdin>:4:9: slice needs a nonnegative amount\n  at M.main (<stdin>:4)\n'),
+     (own(['x = String.length("abc") - 5','y = Enum.slice(b[1,2,3], 1, x)','IO.puts(Integer.to_string(Enum.count(y)))']),2,b'',b'<stdin>:4:9: no function clause matching in Enum.slice/3\n  at M.main (<stdin>:4)\n'),
      (own(['x = String.length("abc") + 297','r = try do','  Enum.count(b[x])','rescue','  m -> 0 - String.length(m)','end','IO.puts(Integer.to_string(r))',
            's = try do','  Enum.count(Enum.slice(b[1,2,3], 1, 3 - x))','rescue','  m -> 0 - String.length(m)','end','IO.puts(Integer.to_string(s))',
-           'IO.puts(Integer.to_string(Enum.count(b[x - 45, 0, 7, x - 300])))']),0,b'-30\n-32\n4\n',b''),
+           'IO.puts(Integer.to_string(Enum.count(b[x - 45, 0, 7, x - 300])))']),0,b'-30\n-43\n4\n',b''),
      # 128 values, the most a b[...] of values takes, the last no byte.
      (own(['x = String.length("abc")','y = b['+', '.join(['x']*127)+', x + 253]','IO.puts(Integer.to_string(Enum.count(y)))']),2,b'',b'<stdin>:4:11: byte must be between 0 and 255\n  at M.main (<stdin>:4)\n'),
      (own(['x = String.length("abc")','y = b['+', '.join(['x']*127)+', x + 252]','IO.puts(Integer.to_string(Enum.count(y)))']),0,b'128\n',b'')]

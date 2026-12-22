@@ -585,7 +585,7 @@ defmodule AlchemLower do
       if tx(s, "Kind") != "cond" do s else
         line = at_line(s)
         column = at_column(s)
-        raised = [st("call", line, column, [{"Expr", ex("call", line, column, [{"Name", AlchemJson.J.text("raise")}, {"Args", list_of([text_at("no cond clause matched", line, column)])}])}])]
+        raised = [st("call", line, column, [{"Expr", ex("call", line, column, [{"Name", AlchemJson.J.text("raise")}, {"Args", list_of([text_at("no cond clause evaluated to a truthy value", line, column)])}])}])]
         arms = its(s, "Arms")
         last = length(arms) - 1
         otherwise = Enum.reduce(Enum.reverse(Enum.with_index(arms)), raised, fn {arm, j}, sofar ->
@@ -965,8 +965,8 @@ defmodule AlchemLower do
 
   # Enum.zip, List.zip and Stream.zip of a literal list of one to four
   # lists, as Elixir's, give tuples: the call of two arguments, or
-  # Kernel._zip1, _zip3 and _zip4 (Stream.zip only of two); of an empty
-  # one, [].
+  # Kernel._zip1, _zip3 and _zip4 (Stream.zip's _szip3 and _szip4);
+  # of an empty one, [] (but Stream.zip's, a stream).
   # List.zip of two stays List.zip, which takes lists alone, as Elixir's
   # does: Enum.zip takes a range or a set too.
   # zip_name: what the call becomes, "" for any other.
@@ -979,18 +979,30 @@ defmodule AlchemLower do
     empty = literal and count == 0 and tx(e, "Name") != "Stream.zip"
     if empty do "[]" else
       if count == 2 do (if tx(e, "Name") == "Stream.zip" do "Stream.zip" else (if tx(e, "Name") == "List.zip" do "List.zip" else "Enum.zip" end) end) else
-        if tx(e, "Name") == "Stream.zip" do "" else
+        if tx(e, "Name") == "Stream.zip" do (if count in [3, 4] do "Kernel._szip" <> Integer.to_string(count) else "" end) else
           if count == 1 do "Kernel._zip1" else if count == 3 do "Kernel._zip3" else if count == 4 do "Kernel._zip4" else "" end end end
         end
       end
     end
+  end
+  # Stream.zip([a, b, c]) is Kernel._szip3(Stream.zip(Stream.zip(a, b), c)),
+  # and of four the pairs of the two halves.
+  def stream_zipped(e: AlchemJson.J, made: string): AlchemJson.J do
+    parts = its(hd(its(e, "Args")), "Args")
+    called = fn(name: string, args: list[AlchemJson.J]): AlchemJson.J do AlchemJson.put_all(e, [{"Name", AlchemJson.J.text(name)}, {"Args", list_of(args)}]) end
+    pairs = case parts do
+      [a, b, c] -> called.("Stream.zip", [called.("Stream.zip", [a, b]), c])
+      [a, b, c, d] -> called.("Stream.zip", [called.("Stream.zip", [a, b]), called.("Stream.zip", [c, d])])
+      _ -> called.("Stream.zip", parts)
+    end
+    called.(made, [pairs])
   end
   def desugar_zips(tree: AlchemJson.J): AlchemJson.J do
     rewrite = fn(e: AlchemJson.J): AlchemJson.J do
       made = zip_name(e)
       if made == "" do e else
         # Enum.zip([]) is [], the empty list it was given.
-        if made == "[]" do hd(its(e, "Args")) else AlchemJson.put_all(e, [{"Name", AlchemJson.J.text(made)}, {"Args", list_of(its(hd(its(e, "Args")), "Args"))}]) end
+        if made == "[]" do hd(its(e, "Args")) else if String.starts_with?(made, "Kernel._szip") do stream_zipped(e, made) else AlchemJson.put_all(e, [{"Name", AlchemJson.J.text(made)}, {"Args", list_of(its(hd(its(e, "Args")), "Args"))}]) end end
       end
     end
     AlchemJson.put(tree, "Functions", q_map(g(tree, "Functions"), fn f -> each_function(f, rewrite) end))

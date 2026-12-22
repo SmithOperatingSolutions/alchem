@@ -5,15 +5,19 @@ what it prints for each, failures and traces included, and 12 it rejects.
 
 ## Operators
 
-Tightest first; all but `**` group to the left.
+Tightest first, as Elixir's; `<>`, `++`, `--` and `..` group to the right,
+the others to the left. `not a in b` and `!a in b` are the negation of `a in b`.
 
 | Operators | Operands |
 | --- | --- |
-| `**` | integers or floats; groups to the right; a negative integer exponent ends the program with `integer power needs a nonnegative exponent` |
-| `*` `/` `%` | integers, and for `*` and `/` floats (`alchem-floats.md`); integer `/` and `%` truncate toward zero; a zero divisor ends the program with `division by zero` |
+| `**` | integers or floats, `2 ** 3 ** 2` being 64; a negative integer exponent ends the program with `bad argument in arithmetic expression` |
+| `*` `/` `%` | integers, and for `*` and `/` floats (`alchem-floats.md`); integer `/` and `%` truncate toward zero; a zero divisor ends the program with `bad argument in arithmetic expression` |
 | `+` `-` | integers or floats, never one of each |
 | `<>` `++` `--` | `<>` joins strings, `++` joins lists, `--` takes from the left list the first element equal to each element of the right one |
-| `==` `!=` `<` `<=` `>` `>=` `in` | `value in list` is whether an element equals the value |
+| `in` `not in` | `value in list` is whether an element equals the value |
+| `|>` `<<<` `>>>` | a call given its first argument; shifts |
+| `<` `<=` `>` `>=` | an order of two values of one type |
+| `==` `!=` `===` `!==` `=~` | `1 < 2 == true` is `(1 < 2) == true` |
 | `and` `&&` | booleans |
 | `or` `\|\|` | booleans |
 
@@ -42,7 +46,7 @@ same name (`inspect` is below):
 | `min(a, b)`, `max(a, b)` | of two integers, floats, booleans or strings |
 | `length(x)` | elements of a list, entries of a map, positions of a tuple |
 | `map_size(m)` | entries of a map |
-| `hd(list)`, `tl(list)` | the first element and the rest; an empty list ends the program with `the list is empty` |
+| `hd(list)`, `tl(list)` | the first element and the rest; an empty list ends the program with Elixir's `ArgumentError` text, `* 1st argument: not a nonempty list` |
 | `to_string(x)` | a string, integer, float or boolean as text |
 | `round(x)`, `trunc(x)`, `ceil(x)`, `floor(x)` | a float as an integer (`alchem-floats.md`) |
 | `assert(condition)` | a statement; a false condition ends the program with `assertion failed` |
@@ -96,7 +100,7 @@ variables"). String interpolation of such a value is rejected, as upstream
 `cond do condition -> body ... end` runs the body of the first condition that
 holds. As a value every body ends in one and their types agree; as a statement
 they need not. When no condition holds the program ends with `no cond clause
-matched`, naming the `cond`.
+evaluated to a truthy value`, naming the `cond`.
 
 A block ends where the next arm starts. For `cond` that is an expression
 followed by `->`, found by its tokens: brackets and `do`/`fn` ... `end` nest;

@@ -131,7 +131,7 @@ def verify(compiler):
                 assert (run.returncode,run.stdout,run.stderr)==(0,expected+b'\n',b''),(name,data,run,expected)
                 option_calls+=1
         for expression in ['String.slice("x",1,-1)','String.slice("x",0,-1)']:
-            verify_program('defmodule M do def main() do s='+expression+'\nSystem.halt(0) end end',compiler,root,expression,(2,b'slice bounds must be nonnegative'))
+            verify_program('defmodule M do def main() do s='+expression+'\nSystem.halt(0) end end',compiler,root,expression,(2,b'no function clause matching in String.slice/3'))
     print(f'PASS {len(cases)} grapheme counts and {slices} slices and {option_calls} first/last options as Elixir ends them with Unicode {snapshot["unicode"]}, as recorded')
 
 
