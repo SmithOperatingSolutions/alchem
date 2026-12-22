@@ -7934,18 +7934,35 @@ defmodule AlchemTyping do
       _ -> false
     end
   end
+  # A way out that gives nothing, raise(...) and the like: it says nothing
+  # of what the function gives.
+  def failing?(e: AlchemJson.J): boolean do tx(e, "Kind") == "call" and tx(e, "Name") in ["raise", "reraise", "throw", "exit"] end
+  # Whether every way out of a function fails so: it gives what a call of it
+  # is asked for.
+  def only_fails?(fun: AlchemJson.J): boolean do
+    ends = tail_exprs(returns_of(outputs(its(fun, "Body"))))
+    ends != [] and Enum.all?(ends, fn e -> failing?(e) end)
+  end
   # Whether each tail of a body is written {:ok, value}, or is a call of
   # the function itself, one of them so written.
   def only_ok_or?(body: list[AlchemJson.J], name: string): boolean do
-    others = Enum.filter(tail_exprs(body), fn e -> not (tx(e, "Kind") == "call" and tx(e, "Name") == name) end)
+    others = Enum.filter(tail_exprs(body), fn e -> not (tx(e, "Kind") == "call" and tx(e, "Name") == name) and not failing?(e) end)
     others != [] and Enum.all?(others, fn e -> tuple_tagged?(e, "ok") end) and not ("nil" in ways_out(body, [name]))
   end
   # Whether a body ends in {:ok, value} and in calls of functions that give
   # that pair and nothing else.
   def pair_called?(c: Ctx, body: list[AlchemJson.J]): boolean do
-    ends = tail_exprs(body)
+    ends = Enum.filter(Enum.flat_map(tail_exprs(body), fn e -> tried_ends(e) end), fn e -> not failing?(e) end)
     called = Enum.filter(ends, fn e -> tx(e, "Kind") == "call" end)
     called != [] and Enum.all?(ends, fn e -> tuple_tagged?(e, "ok") or pair_given?(c, e) end)
+  end
+  # A way out, or those of a try's body and of its arms.
+  def tried_ends(e: AlchemJson.J): list[AlchemJson.J] do
+    if tx(e, "Kind") != "try" do [e] else
+      statement = hd(its(e, "Body") ++ [nojson()])
+      arms = Enum.filter(its(statement, "Arms"), fn arm -> tx(arm, "Kind") != "after" end)
+      tail_exprs(returns_of(its(statement, "Then"))) ++ Enum.flat_map(arms, fn arm -> tail_exprs(returns_of(its(arm, "Body"))) end)
+    end
   end
   def pair_given?(c: Ctx, e: AlchemJson.J): boolean do
     case (if tx(e, "Kind") == "call" do Map.get(c.functions, tx(e, "Name")) else none end) do
@@ -15034,10 +15051,13 @@ defmodule AlchemTyping do
           own = if tx(fun, "Type") == "void" and (tx(fun, "Name") == c.current or next.inferring) do
             if concrete?(want) do want else
               if next.yield != "" and concrete?(next.yield) do next.yield else
-                if next.infer != "" and (concrete?(next.infer) or (want == next.infer and String.starts_with?(want, "result[") and (tx(fun, "Name") == c.current or turns_with?(c, tx(fun, "Name"))))) do next.infer else "" end
+                if next.infer != "" and (concrete?(next.infer) or (want == next.infer and String.starts_with?(want, "result[") and (tx(fun, "Name") == c.current or turns_with?(c, tx(fun, "Name")) or only_fails?(fun)))) do next.infer else "" end
               end
             end
           else "" end
+          asked = if concrete?(want) do want else next.infer end
+          failed = if tx(fun, "Type") == "void" and not truth(fun, "Settled") and concrete?(asked) and only_fails?(fun) do asked else "" end
+          if failed != "" and not ("" in ts) do note(c, Note.named(result_key(AlchemJson.put(fun, "Params", AlchemJson.J.list(Enum.map(Enum.zip(params, ts), fn {p, t} -> AlchemJson.put(p, "Type", AlchemJson.str(t)) end)))), [failed])) end
           if own != "" do typed(own, next) else
             # (One learned to give nothing, a loop of receive: it has no result.)
             if tx(fun, "Type") == "void" and not truth(fun, "Settled") do fail(e, "cannot infer the result of " <> local_name(fun) <> " here yet") else typed(tx(fun, "Type"), next) end
@@ -17208,7 +17228,12 @@ defmodule AlchemTyping do
             own_shapes = Enum.flat_map(members, fn m -> Map.get(shaped, m, none_strings()) end)
             others = Enum.flat_map(members, fn m -> Enum.flat_map(Map.get(called, m, none_strings()), fn entry -> if Map.has_key?(clusters, group_of.(hd(String.split(entry, "\u{1F}")))) do [] else [List.last(String.split(entry, "\u{1F}"), "")] end end) end)
             union = shapes_union(Enum.uniq(own_shapes ++ others))
-            if union == "" do [] else [Note.tagged(tx(fun, "Source"), num(fun, "Line"), num(fun, "Column"), "result\u{1F}" <> List.last(String.split(tx(fun, "Name"), "."), "") <> "\u{1F}" <> union, -54)] end
+            # (Those called that give only nil give what may be nil too.)
+            nil_only = if not String.starts_with?(union, "=option[") do [] else
+              asked = Enum.flat_map(members, fn m -> Enum.flat_map(Map.get(called, m, none_strings()), fn entry -> if String.ends_with?(entry, "\u{1F}nil") do [hd(String.split(entry, "\u{1F}"))] else [] end end) end)
+              Enum.filter(functions, fn at_fun -> tx(at_fun, "Name") in asked and tx(at_fun, "Type") == "void" and tx(at_fun, "Name") != id end)
+            end
+            if union == "" do [] else Enum.map([fun | nil_only], fn at_fun -> Note.tagged(tx(at_fun, "Source"), num(at_fun, "Line"), num(at_fun, "Column"), "result\u{1F}" <> List.last(String.split(tx(at_fun, "Name"), "."), "") <> "\u{1F}" <> union, -54) end) end
           end
         end)
       end
@@ -17357,12 +17382,18 @@ defmodule AlchemTyping do
       entries = if tx(fun, "Type") != "void" do [] else
         Enum.flat_map(tail_exprs(followed_body(fun)), fn e ->
           callee = if tx(e, "Kind") == "call" do tx(e, "Name") else "" end
-          typ = if Map.get(written, callee, "") in ["", "void"] do Map.get(learned, callee, "") else Map.get(written, callee, "") end
+          typ0 = if Map.get(written, callee, "") in ["", "void"] do Map.get(learned, callee, "") else Map.get(written, callee, "") end
+          # (One that gives nil and nothing else.)
+          typ = if typ0 == "atom" and nil_given_by?(names, callee) do "nil" else typ0 end
           if callee == "" or callee in turning or not Map.has_key?(written, callee) or typ in ["", "void"] do [] else [callee <> "\u{1F}" <> typ] end
         end)
       end
       if entries == [] do sofar else Map.put(sofar, name, Enum.uniq(entries)) end
     end)
+  end
+  # Whether nil is all a function gives.
+  def nil_given_by?(names: map[string, list[string]], name: string): boolean do
+    Map.has_key?(names, "shapes:" <> name <> "\u{1F}nil") and length(Enum.filter(Map.keys(names), fn k -> String.starts_with?(k, "shapes:" <> name <> "\u{1F}") end)) == 1
   end
   # The type each function is learned to give, by its name.
   def results_learned(names: map[string, list[string]]): map[string, string] do
@@ -18588,7 +18619,7 @@ defmodule AlchemTyping do
               tagged: was.tagged and tail_tags(body) != "plain",
               oks: was.oks or Enum.any?(ends, fn e -> tuple_tagged?(e, "ok") end),
               errors: was.errors or Enum.any?(ends, fn e -> tuple_tagged?(e, "error") end),
-              outside: was.outside or Enum.any?(ends, fn e -> tx(e, "Kind") == "try" or (tx(e, "Kind") == "call" and not (tx(e, "Name") in members)) end)})
+              outside: was.outside or Enum.any?(ends, fn e -> tx(e, "Kind") == "try" or (tx(e, "Kind") == "call" and not failing?(e) and not (tx(e, "Name") in members)) end)})
         end
       end)
     end
@@ -18690,7 +18721,7 @@ defmodule AlchemTyping do
       "output" -> ["value"]
       _ ->
         e = g(last, "Expr")
-        if nil_literal?(e) do ["nil"] else if tx(e, "Kind") == "call" and tx(e, "Name") in members do [] else ["value"] end end
+        if nil_literal?(e) do ["nil"] else if tx(e, "Kind") == "call" and (tx(e, "Name") in members or failing?(e)) do [] else ["value"] end end
     end
   end
   # The functions that end in calls of each other in turn (ending: what each
@@ -18829,6 +18860,10 @@ defmodule AlchemTyping do
         # only where the whole body types.
         case looping(c, fun, body, scope, block(%Ctx{c | gathering: false}, body, scope, "?", %Flow{clause_flow() | inferring: true, infer: if own_union != "" do own_union else (if tagged do turn_result(c, turn) else "" end) end, shaping: (tree == "" or String.starts_with?(tree, "result[")) and not unread})) do
           error(stop) ->
+            if only_fails?(fun) and Map.has_key?(c.names, "guessing") do
+              note(c, Note.named(result_key(fun), ["atom"]))
+              if c.gathering do ok(0) else error(located(tx(fun, "Source"), stop)) end
+            else
             if unread and unread_noted(c, fun) do
               if c.gathering do ok(0) else error(located(tx(fun, "Source"), stop)) end
             else
@@ -18836,6 +18871,7 @@ defmodule AlchemTyping do
               note(c, Note.named(result_key(fun), ["void"]))
               if c.gathering do ok(0) else error(located(tx(fun, "Source"), stop)) end
             else error(located(tx(fun, "Source"), stop)) end
+            end
             end
           ok({_, after}) ->
             made0 = if tagged do turn_noted(c, turn, after.infer) else after.infer end
@@ -18972,7 +19008,7 @@ defmodule AlchemTyping do
   def awaited_ends(c: Ctx, fun: AlchemJson.J): list[string] do
     Enum.flat_map(tail_exprs(followed_body(fun)), fn x ->
       case (if tx(x, "Kind") == "call" and tx(x, "Name") != tx(fun, "Name") and not turns_with?(c, tx(x, "Name")) do Map.get(c.functions, tx(x, "Name")) else none end) do
-        some(callee) -> if tx(callee, "Type") == "void" and not truth(callee, "Settled") do [tx(callee, "Name")] else [] end
+        some(callee) -> if tx(callee, "Type") == "void" and not truth(callee, "Settled") and not only_fails?(callee) do [tx(callee, "Name")] else [] end
         none -> []
       end
     end)
