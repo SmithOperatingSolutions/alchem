@@ -467,31 +467,41 @@ ins_deep:
  mov edi,70
  mov eax,231
  syscall
+# The integer RDI, which is kept: a tenth of it for each digit, the last
+# first, by the product with 2**67/10 rounded up.
 ins_int:
+ sub rsp,40
+ mov [rsp+32],rdi
  mov rax,rdi
- sub rsp,32
  lea rsi,[rsp+32]
- mov ecx,10
  test rax,rax
  jns 1f
  neg rax
 1:
- xor edx,edx
- div rcx
- add dl,48
+ movabs rdi,0xCCCCCCCCCCCCCCCD
+2:
+ mov rcx,rax
+ mul rdi
+ shr rdx,3
+ lea rax,[rdx+rdx*4]
+ add rax,rax
+ sub rcx,rax
+ add cl,48
  dec rsi
- mov [rsi],dl
+ mov [rsi],cl
+ mov rax,rdx
  test rax,rax
- jnz 1b
+ jnz 2b
+ mov rdi,[rsp+32]
  test rdi,rdi
- jns 2f
+ jns 3f
  dec rsi
  mov byte ptr [rsi],45
-2:
+3:
  lea rcx,[rsp+32]
  sub rcx,rsi
  call ins_text
- add rsp,32
+ add rsp,40
  ret
 # inspect of a regex as Elixir writes it (Inspect for Regex): ~r/, the
 # source as written with / and #{ escaped (a \/ and a \#{ of the source
@@ -706,14 +716,12 @@ ins_string:
  mov [r14-488],rax
 2:
  ret
-# The text of the atom at RDI between quote marks, as Macro.inspect_atom
-# escapes it (Code.Identifier.escape): as ins_string, but every character
-# is looked at and none makes it be written as bytes.
+# The atom's text RSI, RCX bytes of it, between quote marks, as
+# Macro.inspect_atom escapes it (Code.Identifier.escape): as ins_string, but
+# every character is looked at and none makes it be written as bytes.
 ins_atom_string:
- push rdi
- mov rsi,rdi
- mov rcx,[rsi]
- add rsi,8
+ push rsi
+ push rcx
  xor edi,edi
  xor r11d,r11d
  call ins_quote_atom
@@ -722,14 +730,13 @@ ins_atom_string:
  jbe 1f
  call ins_more
 1:
- mov rsi,[rsp]
- mov rcx,[rsi]
- add rsi,8
+ mov rcx,[rsp]
+ mov rsi,[rsp+8]
  mov edi,1
  mov r11,r12
  call ins_quote_atom
  mov r12,r11
- pop rsi
+ add rsp,16
  ret
 ins_bool:
  lea rsi,[rip+ins_true]
@@ -813,9 +820,7 @@ ins_options:
  mov rcx,[rsi]
  add rsi,8
  call ins_text
- lea rsi,[rip+ins_colon]
- mov ecx,2
- call ins_text
+ call ins_colon_text
 8:
  ret
 # EAX 1 when the string at RAX holds the bytes at R11, as many as it has.
@@ -878,37 +883,41 @@ ins_option:
 ins_close:
  mov al,41
  jmp ins_char
-# A result as Elixir's {:ok, value} and {:error, reason}.
+# A result as Elixir's {:ok, value} and {:error, reason}, tuples of two: the
+# tag counts toward the limit as the value does.
 ins_result:
  cmp qword ptr [rdi],-1
  je ins_absent
  push rdi
  push rdx
- cmp qword ptr [rdi],0
- je 1f
+ mov al,123
+ call ins_char
+ call ins_spend
+ test eax,eax
+ jz 3f
+ mov rdi,[rsp+8]
  lea rsi,[rip+ins_ok]
- mov ecx,6
- call ins_text
- pop rsi
- pop rdi
- jmp 2f
-1:
+ mov ecx,5
+ cmp qword ptr [rdi],0
+ jne 1f
  lea rsi,[rip+ins_error]
- mov ecx,9
+ mov ecx,8
+1:
  call ins_text
+ call ins_spend
+ test eax,eax
+ jz 3f
  pop rsi
  pop rdi
+ cmp qword ptr [rdi],0
+ jne 2f
  call ins_next
 2:
- push rdi
- push rsi
- call ins_spend
- pop rsi
- pop rdi
- test eax,eax
- jz ins_brace
  mov rdi,[rdi+8]
  call ins
+ jmp ins_brace
+3:
+ add rsp,16
 ins_brace:
  mov al,125
  jmp ins_char
@@ -946,9 +955,7 @@ ins_step:
  call ins_next
  mov [rsp+8],rsi
 2:
- lea rsi,[rip+ins_comma]
- mov ecx,2
- call ins_text
+ call ins_comma_text
  jmp 1b
 8:
  add rsp,40
@@ -1081,26 +1088,20 @@ ins_far:
  call ins_int
  dec qword ptr [rsp]
  jz 4f
- lea rsi,[rip+ins_comma]
- mov ecx,2
- call ins_text
+ call ins_comma_text
  jmp 3b
 4:
  pop rcx
  cmp qword ptr [rsp],30
  je 6f
- lea rsi,[rip+ins_comma]
- mov ecx,2
- call ins_text
+ call ins_comma_text
  mov al,123
  call ins_char
  mov rdi,[rsp+8]
  mov rdi,[rdi+8]
  mov rdi,[rdi+8]
  call ins_int
- lea rsi,[rip+ins_comma]
- mov ecx,2
- call ins_text
+ call ins_comma_text
  mov rdi,[rsp+8]
  mov rdi,[rdi+8]
  mov rdi,[rdi+16]
@@ -1320,58 +1321,97 @@ ins_padded:
 # alone; Elixir.Foo.Bar, a module, as Foo.Bar; an identifier or an operator
 # after a colon; anything else quoted after a colon, :"a b".
 ins_atom:
- push rdi
- mov rsi,rdi
- mov rcx,[rsi]
- add rsi,8
+ mov rcx,[rdi]
+ lea rsi,[rdi+8]
+# The same of the atom whose text is the RCX bytes at RSI.
+ins_atom_text:
  call ins_atom_kind
- pop rdi
  cmp eax,2
  jne 1f
- lea rsi,[rdi+15]
- mov rcx,[rdi]
+ add rsi,7
  sub rcx,7
  jmp ins_text
 1:
  cmp eax,3
- jb 2f
- lea rsi,[rdi+8]
- mov rcx,[rdi]
- jmp ins_text
-2:
- push rdi
+ jae ins_text
  push rax
  mov al,58
  call ins_char
  pop rax
- pop rdi
  test eax,eax
  jnz ins_atom_string
- lea rsi,[rdi+8]
- mov rcx,[rdi]
  jmp ins_text
-# The atom at RSI as the key of a keyword list or of a map of atoms,
-# followed by ": ": a: and nil:, or "a b": quoted.
+# The atom whose text is the RCX bytes at RSI as the key of a keyword list or
+# of a map of atoms, followed by ": ": a: and nil:, or "a b": quoted. Most
+# keys are a small letter or _, then small letters, digits and _: such a one
+# is written while it is looked at, and nothing else is asked of it. Another
+# is left where the text ends before it, for what is written over it. With
+# EAX 2 (ins_key_of) the ": " stands behind the key's text already.
 ins_key:
- push rsi
- mov rcx,[rsi]
- add rsi,8
- call ins_atom_kind
- pop rdi
- cmp eax,1
- je 1f
- cmp eax,4
- je 1f
- lea rsi,[rdi+8]
- mov rcx,[rdi]
- call ins_text
- jmp 2f
-1:
- call ins_atom_string
-2:
- lea rsi,[rip+ins_colon]
- mov ecx,2
+ cmp eax,2
+ jne 1f
+ add ecx,2
  jmp ins_text
+1:
+ test rcx,rcx
+ jz 3f
+ movzx eax,byte ptr [rsi]
+ cmp eax,95
+ jb 3f
+ lea rax,[r12+rcx+10]
+ cmp rax,r13
+ jbe 1f
+ call ins_more
+1:
+ xor edx,edx
+2:
+ movzx eax,byte ptr [rsi+rdx]
+ mov [r12+rdx],al
+ inc rdx
+ cmp eax,122
+ ja 3f
+ cmp eax,97
+ jae 1f
+ cmp eax,95
+ je 1f
+ cmp eax,57
+ ja 3f
+ cmp eax,48
+ jb 3f
+1:
+ cmp rdx,rcx
+ jb 2b
+ add r12,rcx
+ mov word ptr [r12],0x203a
+ add r12,2
+ ret
+3:
+ call ins_atom_kind
+ cmp eax,1
+ je 4f
+ cmp eax,4
+ je 4f
+ call ins_text
+ jmp ins_colon_text
+4:
+ call ins_atom_string
+# ": ", and ", ", written behind the text. Only RAX and R11 change.
+ins_colon_text:
+ mov eax,0x203a
+ jmp ins_two
+ins_comma_text:
+ mov eax,0x202c
+ins_two:
+ push rax
+ lea rax,[r12+10]
+ cmp rax,r13
+ jbe 1f
+ call ins_more
+1:
+ pop rax
+ mov [r12],ax
+ add r12,2
+ ret
 # What Elixir makes of an atom whose text is the RCX bytes at RSI: EAX 0
 # written as it is after a colon (an identifier, or an operator), 1 quoted
 # after a colon, 2 a module (Elixir.Foo.Bar written Foo.Bar), 3 nil, true
@@ -1383,6 +1423,9 @@ ins_atom_kind:
  push rdx
  push r8
  push r9
+# (nil, true, false and Elixir are of six letters at most.)
+ cmp rcx,6
+ ja 2f
  lea rdi,[rip+ins_atom_bare]
  call ins_atom_in
  test eax,eax
@@ -1397,10 +1440,7 @@ ins_atom_kind:
  mov eax,4
  jmp 9f
 2:
- push rsi
- sub rsi,8
  call ins_prefixed
- pop rsi
  test eax,eax
  jz 3f
  call ins_atom_alias
@@ -1470,32 +1510,17 @@ ins_atom_in:
 4:
  mov eax,1
  ret
-# EAX 1 when the string at RSI begins with Elixir. (a module's atom, which
+# EAX 1 when the RCX bytes at RSI begin with Elixir. (a module's atom, which
 # is never a keyword's key). Only EAX changes.
 ins_prefixed:
  xor eax,eax
- cmp qword ptr [rsi],7
+ cmp rcx,7
  jb 1f
- push rdi
- push rcx
- lea rdi,[rip+ins_elixir_dot]
- xor ecx,ecx
-2:
- cmp ecx,7
- je 3f
- movzx eax,byte ptr [rsi+rcx+8]
- cmp al,[rdi+rcx]
- jne 4f
- inc ecx
- jmp 2b
-3:
+ cmp dword ptr [rsi],0x78696c45
+ jne 1f
+ cmp dword ptr [rsi+3],0x2e726978
+ jne 1f
  mov eax,1
- jmp 5f
-4:
- xor eax,eax
-5:
- pop rcx
- pop rdi
 1:
  ret
 # EAX 1 when what follows Elixir. in the RCX bytes at RSI is an alias:
@@ -2105,86 +2130,243 @@ ins_id_done:
  pop rdi
  pop rcx
  ret
-# A list of a union's values (declared with @type, its name ":"), each
-# {:tag, value} with a tag written as a name, is written as a keyword list,
-# as Elixir writes [ok: 1, ok: 4]. RSI is the union's node, RDI the
-# values, 16 bytes apart, RCX how many; anything else is written as items.
-ins_sum_items:
+# What the value RDI is to Elixir, by the node at RSI, whose references are
+# counted from RBX: past references, the types that type variables stand
+# for, values that may be nil and the variants of a union that hold a value
+# alone. EAX is the tag of the node it is written by, 255 for nil; RDI is
+# then the value, RSI the node, RDX what its tag needs and RBX what its
+# references are counted from. Of a union whose variants are tags (its name
+# is ":") EAX is 14 and R8 the variant's body (ins_sum_record); any other sum
+# type is 14 with R8 0. R9 and R10 are used.
+ins_see:
+ movzx eax,byte ptr [rsi+2]
  lea rdx,[rsi+3]
  cmp word ptr [rsi],0
  jne 1f
  lea rdx,[rsi+7]
 1:
- cmp byte ptr [rdx],1
- jne 9f
- cmp byte ptr [rdx+1],58
- jne 9f
- test rcx,rcx
- jz 9f
- lea r8,[rdx+2]
- push rdi
- push rcx
+ cmp eax,4
+ je 3f
+ cmp eax,6
+ je 8f
+ cmp eax,14
+ jb 2f
+ je 4f
+ cmp eax,20
+ je 6f
+ cmp eax,34
+ je 3f
+ cmp eax,35
+ je 7f
 2:
- mov rax,[rdi]
- mov r9,[rax+8]
- test r9,r9
- js 8f
- call ins_sum_record
- call ins_sum_keyable
- test eax,eax
- jz 8f
- add rdi,16
- dec rcx
- jnz 2b
- pop rcx
- pop rdi
- push r8
- push rdi
- push rcx
-3:
- call ins_spend
- test eax,eax
- jz 7f
- mov rdi,[rsp+8]
- mov rdi,[rdi]
- push rdi
- mov r8,[rsp+24]
- mov r9,[rdi+8]
- call ins_sum_record
- movzx ecx,byte ptr [rax]
- lea rsi,[rax+1]
- push rsi
- push rcx
- call ins_text
- mov al,58
- call ins_char
- mov al,32
- call ins_char
- pop rcx
- pop rsi
- add rsi,rcx
- add rsi,1
- pop rdi
- add rdi,16
- mov ecx,1
- mov r8d,1
- call ins_seq
- add qword ptr [rsp+8],16
- dec qword ptr [rsp]
- jz 7f
- lea rsi,[rip+ins_comma]
- mov ecx,2
- call ins_text
- jmp 3b
-7:
- add rsp,24
  ret
-8:
- pop rcx
- pop rdi
-9:
+3:
+ cmp rdi,0x400000
+ je 9f
+ test rdi,rdi
+ jz 9f
+ mov rdi,[rdi+8]
+ mov rsi,rdx
+ jmp ins_see
+4:
+ mov r9,[rdi+8]
+ test r9,r9
+ js 9f
+ cmp word ptr [rdx],14849
+ jne 5f
+ lea r8,[rdx+2]
+ call ins_sum_record
+ mov r8,rax
+ mov eax,14
+ cmp byte ptr [r8],0
+ jne 2b
+ lea rsi,[r8+2]
+ mov rdi,[rdi+16]
+ jmp ins_see
+5:
+# The library's JSON, whose first variant is null and any other the value it
+# holds (ins_json), and its BigInt, whose first is an integer (ins_bigint).
+ cmp dword ptr [rdx],0x4f534a04
+ jne 5f
+ cmp byte ptr [rdx+4],78
+ jne 5f
+ test r9,r9
+ jz 9f
+ lea r8,[rdx+5]
+ call ins_sum_record
+ movzx r9d,byte ptr [rax]
+ lea rsi,[rax+r9+2]
+ mov rdi,[rdi+16]
+ jmp ins_see
+5:
  xor r8d,r8d
- jmp ins_pairs
+ test r9,r9
+ jnz 2b
+ cmp dword ptr [rdx],0x67694206
+ jne 2b
+ cmp dword ptr [rdx+3],0x746e4967
+ jne 2b
+ mov rdi,[rdi+16]
+ xor eax,eax
+ ret
+6:
+ movzx eax,word ptr [rdx]
+ cmp byte ptr [rsi],7
+ jne 1f
+ mov eax,[rdx]
+1:
+ lea rsi,[rbx+rax]
+ jmp ins_see
+7:
+ mov rsi,[rsi+8]
+ mov rbx,rsi
+ jmp ins_see
+8:
+ cmp qword ptr [rdi],-1
+ jne 2b
+9:
+ mov eax,255
+ ret
+# EAX 1 when the value RDI, by the node at RSI (ins_see), is an atom that is
+# no module's, which Elixir takes for the key of a keyword list, and 2 when it
+# is nil, true or false, which are atoms too, or the tag of a result
+# (ins_pair), whose text here has ": " behind it; 0 for any other. Its text
+# is then the RCX bytes at RSI. RAX, RDX, RDI, RBX and R8 to R10 are used.
+ins_key_of:
+ call ins_see
+ cmp eax,22
+ je 1f
+ cmp eax,3
+ je ins_truth
+ cmp eax,14
+ je 3f
+ cmp eax,255
+ jne 9f
+ lea rsi,[rip+ins_nil]
+ mov ecx,3
+ mov eax,2
+ ret
+1:
+ mov rcx,[rdi]
+ lea rsi,[rdi+8]
+ jmp 5f
+ins_truth:
+ lea rsi,[rip+ins_true]
+ mov ecx,4
+ mov eax,2
+ test rdi,rdi
+ jnz 6f
+ lea rsi,[rip+ins_false]
+ mov ecx,5
+ ret
+3:
+ test r8,r8
+ jz 9f
+ mov rsi,r8
+ call ins_count
+ cmp byte ptr [rsi+rcx],0
+ jne 9f
+5:
+ call ins_prefixed
+ xor eax,1
+6:
+ ret
+9:
+ xor eax,eax
+ ret
+# EAX 1 or 2 when the value RDI, by the node at RSI (ins_see), is a pair that
+# a keyword list may hold, two values of which the first is such an atom
+# (ins_key_of), and 0 for any other: a tuple, a result's {:ok, value} or
+# {:error, reason}, or a union's tag with one value. The key's text is then
+# the RCX bytes at RSI, the value RDI and its node R9, whose references are
+# counted from RBX. RAX, RDX, R8 and R10 are used.
+ins_pair:
+ lea rdx,[rsi+3]
+ cmp byte ptr [rsi+2],5
+ jne 2f
+ cmp word ptr [rsi],0
+ jne 1f
+2:
+ call ins_see
+ cmp eax,5
+ je 1f
+ cmp eax,14
+ je 3f
+ cmp eax,6
+ jne 9f
+ mov r9,rdx
+ mov rax,[rdi]
+ mov rdi,[rdi+8]
+ lea rsi,[rip+ins_ok_key]
+ mov ecx,2
+ test rax,rax
+ jnz 2f
+ mov rsi,r9
+ call ins_next
+ mov r9,rsi
+ lea rsi,[rip+ins_error_key]
+ mov ecx,5
+2:
+ mov eax,2
+ ret
+1:
+ cmp byte ptr [rdx],2
+ jne 9f
+# (An atom's node, and a boolean's, is its length and its tag.)
+ cmp byte ptr [rdx+3],3
+ je 7f
+ cmp byte ptr [rdx+3],22
+ jne 1f
+ lea r9,[rdx+4]
+ mov rsi,[rdi+8]
+ mov rdi,[rdi+16]
+ mov rcx,[rsi]
+ add rsi,8
+ jmp 5f
+1:
+ push rbx
+ push rdi
+ lea rsi,[rdx+1]
+ push rsi
+ mov rdi,[rdi+8]
+ call ins_key_of
+ pop r9
+ pop rdi
+ pop rbx
+ test eax,eax
+ jz 9f
+ mov rdi,[rdi+16]
+ movzx edx,word ptr [r9]
+ test edx,edx
+ jnz 1f
+ mov edx,[r9+3]
+1:
+ add r9,rdx
+ ret
+3:
+ test r8,r8
+ jz 9f
+ mov rsi,r8
+ call ins_count
+ cmp byte ptr [rsi+rcx],1
+ jne 9f
+ lea r9,[rsi+rcx+1]
+ mov rdi,[rdi+16]
+5:
+ call ins_prefixed
+ xor eax,1
+ ret
+7:
+ lea r9,[rdx+4]
+ push rdi
+ mov rdi,[rdi+8]
+ call ins_truth
+ pop rdi
+ mov rdi,[rdi+16]
+ ret
+9:
+ xor eax,eax
+ ret
 # The body of variant R9 of a union whose variant count is at R8: its name,
 # field count and field nodes, into RAX. R9 and R10 are used.
 ins_sum_record:
@@ -2214,188 +2396,129 @@ ins_sum_record:
  add rax,4
 5:
  ret
-# EAX 1 when the variant body at RAX holds one value and its tag is a name
-# (a letter or _ first, then letters, digits and _). R9, R10 and R11 are used.
-ins_sum_keyable:
- movzx r10d,byte ptr [rax]
- test r10d,r10d
- jz 8f
- cmp r10d,255
- je 8f
- cmp byte ptr [rax+r10+1],1
- jne 8f
- movzx r11d,byte ptr [rax+1]
- cmp r11d,95
- je 2f
- cmp r11d,97
- jb 8f
- cmp r11d,122
- ja 8f
-2:
- lea r11,[rax+2]
- dec r10
-3:
- test r10,r10
- jz 7f
- movzx r9d,byte ptr [r11]
- cmp r9d,95
- je 4f
- cmp r9d,48
- jb 8f
- cmp r9d,57
- jbe 4f
- cmp r9d,65
- jb 8f
- cmp r9d,90
- jbe 4f
- cmp r9d,97
- jb 8f
- cmp r9d,122
- ja 8f
-4:
- inc r11
- dec r10
- jmp 3b
-7:
- mov eax,1
- ret
-8:
- xor eax,eax
- ret
-# EAX 1 when no key of the RCX {atom, value} tuples at RDI, 16 bytes apart,
-# is a module's atom: the list is then a keyword list. Only EAX changes.
-ins_list_keyable:
- push rdi
- push rcx
- push rsi
-1:
- test rcx,rcx
- jz 2f
- mov rsi,[rdi]
- mov rsi,[rsi+8]
- call ins_prefixed
- test eax,eax
- jnz 3f
- add rdi,16
- dec rcx
- jmp 1b
-2:
- mov eax,1
- jmp 4f
-3:
- xor eax,eax
-4:
- pop rsi
- pop rcx
- pop rdi
- ret
-# EAX 1 when no key of the map at RDI (as ins_tree walks it) is a module's
-# atom. RAX, RCX, RDX, RSI and RDI are used.
-ins_tree_keyable:
+# EAX 1 when every one of the keys of the map at RDI (as ins_tree walks it),
+# by the node at RSI, is an atom that is no module's (R11 0) or a pair of a
+# keyword list (R11 1: a set's elements). All but R11 to R14 and RBX are used.
+ins_tree_keys:
  mov rax,[rdi]
  bt rax,62
  jc 5f
- lea rdx,[rdi+8]
- mov rcx,rax
+ add rdi,8
+ push rsi
+ push rdi
+ push rax
 1:
- test rcx,rcx
- jz 8f
- mov rsi,[rdx]
- call ins_prefixed
+ cmp qword ptr [rsp],0
+ je 8f
+ mov rdi,[rsp+8]
+ mov rdi,[rdi]
+ mov rsi,[rsp+16]
+ push rbx
+ test r11,r11
+ jnz 2f
+ call ins_key_of
+ jmp 3f
+2:
+ call ins_pair
+3:
+ pop rbx
  test eax,eax
- jnz 9f
- add rdx,16
- dec rcx
+ jz 9f
+ add qword ptr [rsp+8],16
+ dec qword ptr [rsp]
  jmp 1b
 5:
  mov rcx,[rdi+8]
- lea rdx,[rdi+16]
-6:
- test rcx,rcx
- jz 8f
+ add rdi,16
+ push rsi
+ push rdi
  push rcx
- push rdx
- mov rdi,[rdx+8]
- call ins_tree_keyable
- pop rdx
- pop rcx
+6:
+ cmp qword ptr [rsp],0
+ je 8f
+ mov rdi,[rsp+8]
+ mov rdi,[rdi+8]
+ mov rsi,[rsp+16]
+ call ins_tree_keys
  test eax,eax
  jz 9f
- add rdx,16
- dec rcx
+ add qword ptr [rsp+8],16
+ dec qword ptr [rsp]
  jmp 6b
 8:
  mov eax,1
- ret
 9:
- xor eax,eax
+ add rsp,24
  ret
-# A list of {atom, value} tuples is written as a keyword list.
-# A list of integers that are all printable (32 to 126, 7 to 13 and 27) is
-# written as Elixir writes it, as a charlist: ~c"...". So is one of
-# integers that may be nil where none is (R9 is then 1: each is behind an
-# option's address). As Elixir's printable_limit (R14-456), only the first
-# so many are looked at. A list holds its count, then 16 bytes an item,
-# the value first.
+# A list, by its element's node at RDX. Elixir tells what it is from its
+# values, whatever their type here: one of integers that are all printable
+# (32 to 126, 7 to 13 and 27) is a charlist, ~c"..."; as its
+# printable_limit (R14-456), only the first so many are looked at. One of
+# pairs that each begin with an atom that is no module's is a keyword list,
+# [a: 1]; anything else is written as items. A list holds its count, then 16
+# bytes an item, the value first. R9 is the element's node where each
+# integer is to be found by it (ins_see), 0 where the item is the integer.
+# R11 is the node either way.
 ins_list:
- xor r9d,r9d
- mov rax,rdx
- cmp byte ptr [rax+2],35
- jne 1f
- mov rax,[rax+8]
+ push rbx
 1:
- cmp byte ptr [rax+2],4
- je 5f
- cmp byte ptr [rax+2],34
- jne 6f
-5:
- mov r9d,1
- add rax,3
- cmp byte ptr [rax+2],35
- jne 6f
- mov rax,[rax+8]
-6:
- cmp byte ptr [rax+2],0
- jne ins_list_plain
+ cmp byte ptr [rdx+2],35
+ jne 1f
+ mov rdx,[rdx+8]
+ mov rbx,rdx
+ jmp 1b
+1:
  mov rcx,[rdi]
  test rcx,rcx
  jz ins_list_plain
+ mov r11,rdx
+ xor r9d,r9d
+ cmp byte ptr [rdx+2],0
+ je 1f
+ mov r9,rdx
+1:
  cmp rcx,[r14-456]
- jle 7f
+ jle 1f
  mov rcx,[r14-456]
+# (With none to look at, one that begins with an integer is.)
  test rcx,rcx
- jle ins_charlist
-7:
+ jg 1f
+ mov rax,[rdi+8]
+ call ins_code
+ test edx,edx
+ jnz ins_list_items
+ jmp ins_list_chars
+1:
  lea r8,[rdi+8]
 2:
  mov rax,[r8]
- test r9d,r9d
- jz 8f
- cmp rax,0x400000
- je ins_list_plain
- test rax,rax
- jz ins_list_plain
- mov rax,[rax+8]
-8:
+ call ins_code
+ test edx,edx
+ jnz ins_list_items
  cmp rax,32
  jb 3f
  cmp rax,126
- ja ins_list_plain
+ ja ins_list_items
  jmp 4f
 3:
  cmp rax,27
  je 4f
  cmp rax,7
- jb ins_list_plain
+ jb ins_list_items
  cmp rax,13
- ja ins_list_plain
+ ja ins_list_items
 4:
  add r8,16
  dec rcx
  jnz 2b
 # A charlist is one element of what holds it, which spent it from
 # inspect's limit: its characters are not spent from it.
- jmp ins_charlist
+ins_list_chars:
+ call ins_charlist
+ pop rbx
+ ret
+ins_list_items:
+ mov rdx,r11
 ins_list_plain:
  push rdi
  push rdx
@@ -2405,24 +2528,43 @@ ins_list_plain:
  pop rdi
  mov rcx,[rdi]
  add rdi,8
- cmp byte ptr [rsi+2],35
- jne 4f
- push rbx
- mov rsi,[rsi+8]
- mov rbx,rsi
  call ins_items
  pop rbx
- jmp 8f
-4:
- call ins_items
-8:
  mov al,93
  jmp ins_char
+# The integer the item RAX is, by the node at R9 (ins_see) or, where that is
+# 0, RAX itself: RAX, and EDX 0; EDX 1 for an item that is no integer. Only
+# RAX, RDX and R10 change.
+ins_code:
+ xor edx,edx
+ test r9,r9
+ jz 9f
+ push rdi
+ push rsi
+ push rbx
+ push r8
+ push r9
+ mov rdi,rax
+ mov rsi,r9
+ call ins_see
+ xor edx,edx
+ test eax,eax
+ jz 1f
+ mov edx,1
+1:
+ mov rax,rdi
+ pop r9
+ pop r8
+ pop rbx
+ pop rsi
+ pop rdi
+9:
+ ret
 # ~c"..." with Elixir's escapes: \a to \r, \e, \", \\ and \# before {.
 # As Elixir's printable_limit (R14-456), only the first so many characters
-# are written: a longer one ends in " ++ ... . R9 is 1 where each integer
-# is behind an option's address. On the stack: the count left to write,
-# where the next is, the list, and R9.
+# are written: a longer one ends in " ++ ... . Each integer is told by the
+# node at R9 (ins_code). On the stack: the count left to write, where the
+# next is, the list, and R9.
 ins_charlist:
  push r9
  push rdi
@@ -2445,10 +2587,8 @@ ins_charlist:
 1:
  mov rdx,[rsp+8]
  mov rax,[rdx]
- cmp qword ptr [rsp+24],0
- je 6f
- mov rax,[rax+8]
-6:
+ mov r9,[rsp+24]
+ call ins_code
  add qword ptr [rsp+8],16
  cmp eax,7
  jb 2f
@@ -2478,11 +2618,10 @@ ins_charlist:
  cmp qword ptr [rsp],1
  je 4f
  mov rdx,[rsp+8]
- mov rdx,[rdx]
- cmp qword ptr [rsp+24],0
- je 6f
- mov rdx,[rdx+8]
-6:
+ mov rax,[rdx]
+ call ins_code
+ mov rdx,rax
+ mov eax,35
  cmp rdx,123
  jne 4f
 3:
@@ -2508,289 +2647,94 @@ ins_charlist:
  jmp ins_text
 9:
  ret
+# The RCX items of a list at RDI, 16 bytes apart, by the node at RSI: as a
+# keyword list where there is one and each is a pair that may be of one
+# (ins_pair), otherwise each as itself.
 ins_items:
- cmp byte ptr [rsi+2],14
- je ins_sum_items
+ test rcx,rcx
+ jz 9f
+ push rdi
+ push rcx
+ push rsi
+ mov r11,rdi
+# Of tuples of two whose first is a boolean each is one, and of those whose
+# first is an atom each that is no module's; so is each result, but one that
+# holds none (a value never given).
  cmp byte ptr [rsi+2],6
- je ins_result_items
- cmp byte ptr [rsi+2],5
- jne 5f
- lea rdx,[rsi+3]
- movzx eax,word ptr [rsi]
- test eax,eax
- jnz 3f
- lea rdx,[rsi+7]
-3:
- cmp byte ptr [rdx],2
- jne 5f
-# (true and false are atoms too: R9 is 1 where the keys are booleans, and
-# is kept on the stack behind the three.)
- xor r9d,r9d
- movzx eax,byte ptr [rdx+3]
- cmp eax,35
- jne 1f
- mov rax,[rdx+9]
- movzx eax,byte ptr [rax+2]
-1:
- cmp eax,22
- je 3f
- cmp eax,14
- je ins_switch_items
- cmp eax,3
- jne 5f
- mov r9d,1
-3:
- test rcx,rcx
- jz 5f
- test r9d,r9d
- jnz 1f
- call ins_list_keyable
- test eax,eax
- jz 5f
-1:
- movzx eax,word ptr [rdx+1]
- lea rsi,[rdx+rax+1]
- push r9
- push rdi
- push rcx
- push rsi
-6:
- call ins_spend
- test eax,eax
- jz 7f
- mov rsi,[rsp+16]
- mov rsi,[rsi]
- cmp qword ptr [rsp+24],0
- jne 2f
- mov rsi,[rsi+8]
- call ins_key
- jmp 4f
-2:
- mov rax,[rsi+8]
- lea rsi,[rip+ins_true_key]
- mov ecx,6
- test rax,rax
- jnz 2f
- lea rsi,[rip+ins_false_key]
- mov ecx,7
-2:
- call ins_text
-4:
- mov rdi,[rsp+16]
- mov rdi,[rdi]
- mov rdi,[rdi+16]
- mov rsi,[rsp]
- call ins
- add qword ptr [rsp+16],16
- dec qword ptr [rsp+8]
- jz 7f
- lea rsi,[rip+ins_comma]
- mov ecx,2
- call ins_text
- jmp 6b
-7:
- add rsp,32
- ret
-5:
- xor r8d,r8d
- jmp ins_pairs
-# A list of {key, value} tuples whose keys are of several types (a union
-# without a name, each variant one value written alone) is a keyword list
-# where every key is an atom, true and false among them, and none a
-# module's: [a: 1, true: 2]. RSI is the tuple's node, RDX its body, RDI the
-# items, 16 bytes apart, RCX how many; anything else is written as items.
-ins_switch_items:
- test rcx,rcx
- jnz 1f
- xor r8d,r8d
- jmp ins_pairs
-1:
- push rsi
- push rcx
- lea rsi,[rdx+1]
- cmp byte ptr [rsi+2],35
- jne 1f
- mov rsi,[rsi+8]
-1:
- lea rax,[rsi+3]
+ je 4f
  cmp word ptr [rsi],0
+ je 1f
+ cmp byte ptr [rsi+2],5
  jne 1f
- lea rax,[rsi+7]
-1:
- mov rsi,rax
- call ins_count
- lea r8,[rsi+rcx]
- pop rcx
- pop rsi
- push rdi
- push rcx
- push rsi
-2:
- mov rsi,[rdi]
- mov rsi,[rsi+8]
- call ins_switch_key
- test eax,eax
- jz 7f
- add rdi,16
- dec rcx
- jnz 2b
- pop rsi
- pop rcx
- pop rdi
- movzx eax,word ptr [rdx+1]
- lea rsi,[rdx+rax+1]
- push r8
- push rdi
- push rcx
- push rsi
-6:
- call ins_spend
- test eax,eax
- jz 9f
- mov rsi,[rsp+16]
- mov rsi,[rsi]
- mov rsi,[rsi+8]
- mov r8,[rsp+24]
- call ins_switch_key
- cmp eax,2
- je 3f
- mov rsi,[rsi+16]
- call ins_key
- jmp 4f
-3:
- mov rax,[rsi+16]
- lea rsi,[rip+ins_true_key]
- mov ecx,6
- test rax,rax
- jnz 3f
- lea rsi,[rip+ins_false_key]
- mov ecx,7
-3:
- call ins_text
-4:
- mov rdi,[rsp+16]
- mov rdi,[rdi]
- mov rdi,[rdi+16]
- mov rsi,[rsp]
- call ins
- add qword ptr [rsp+16],16
- dec qword ptr [rsp+8]
- jz 9f
- lea rsi,[rip+ins_comma]
- mov ecx,2
- call ins_text
- jmp 6b
-9:
- add rsp,32
- ret
-7:
- pop rsi
- pop rcx
- pop rdi
- xor r8d,r8d
- jmp ins_pairs
-# EAX 1 when the union value at RSI (its variants' count at R8) is an atom
-# that is no module's, 2 when it is true or false, 0 for any other. R9, R10
-# and R11 are used.
-ins_switch_key:
- mov r9,[rsi+8]
- test r9,r9
- js 8f
- call ins_sum_record
- cmp byte ptr [rax],0
- jne 8f
- cmp byte ptr [rax+1],1
- jne 8f
- movzx r10d,byte ptr [rax+4]
- cmp r10d,35
+ cmp byte ptr [rsi+3],2
  jne 1f
- mov r10,[rax+10]
- movzx r10d,byte ptr [r10+2]
-1:
- cmp r10d,3
+ cmp byte ptr [rsi+6],3
  je 2f
- cmp r10d,22
- jne 8f
- push rsi
- mov rsi,[rsi+16]
+ cmp byte ptr [rsi+6],22
+ jne 1f
+ mov rdx,rcx
+3:
+ mov rsi,[r11]
+ mov rsi,[rsi+8]
+ mov rcx,[rsi]
+ add rsi,8
  call ins_prefixed
- pop rsi
  test eax,eax
  jnz 8f
- mov eax,1
- ret
-2:
- mov eax,2
- ret
-8:
- xor eax,eax
- ret
-# A list of results is written as a keyword list, as Elixir writes
-# [ok: 1, error: "bad"]: each {:ok, value} or {:error, reason} as its tag,
-# a key, and its value. RSI is the result's node, RDI the items, 16 bytes
-# apart, RCX how many.
-ins_result_items:
- test rcx,rcx
- jz 9f
-# One that holds no result (a value never given) is written as items.
- mov r8,rdi
- mov r9,rcx
-0:
- mov rax,[r8]
+ add r11,16
+ dec rdx
+ jnz 3b
+ jmp 2f
+4:
+ mov rax,[r11]
  cmp qword ptr [rax],-1
- je 7f
- add r8,16
- dec r9
- jnz 0b
- push rdi
- push rcx
- push rsi
+ je 8f
+ add r11,16
+ dec rcx
+ jnz 4b
+ jmp 2f
 1:
- call ins_spend
+ mov rdi,[r11]
+ mov rsi,[rsp]
+ push rcx
+ push rbx
+ call ins_pair
+ pop rbx
+ pop rcx
  test eax,eax
  jz 8f
+ add r11,16
+ dec rcx
+ jnz 1b
+2:
+ call ins_spend
+ test eax,eax
+ jz 7f
  mov rdi,[rsp+16]
  mov rdi,[rdi]
+ mov rsi,[rsp]
+ push rbx
+ call ins_pair
  push rdi
- cmp qword ptr [rdi],0
- je 2f
- lea rsi,[rip+ins_ok_key]
- mov ecx,4
- call ins_text
- jmp 3f
-2:
- lea rsi,[rip+ins_error_key]
- mov ecx,7
- call ins_text
-3:
- mov rsi,[rsp+8]
- lea rdx,[rsi+3]
- cmp word ptr [rsi],0
- jne 4f
- lea rdx,[rsi+7]
-4:
- mov rsi,rdx
+ push r9
+ call ins_key
+ pop rsi
  pop rdi
- cmp qword ptr [rdi],0
- jne 5f
- push rdi
- call ins_next
- pop rdi
-5:
- mov rdi,[rdi+8]
  call ins
+ pop rbx
  add qword ptr [rsp+16],16
  dec qword ptr [rsp+8]
- jz 8f
- lea rsi,[rip+ins_comma]
- mov ecx,2
- call ins_text
- jmp 1b
-8:
+ jz 7f
+ call ins_comma_text
+ jmp 2b
+7:
  add rsp,24
 9:
  ret
-7:
+8:
+ pop rsi
+ pop rcx
+ pop rdi
  xor r8d,r8d
  jmp ins_pairs
 ins_tuple:
@@ -2818,27 +2762,23 @@ ins_map:
  pop rdi
  push qword ptr [r14-496]
  mov qword ptr [r14-496],0
-# A map whose keys are atoms, none a module's, is written as Elixir writes
-# it, %{a: 1} (EDX 2), and so one whose keys are booleans, which are atoms
-# to Elixir, %{true: 1} (EDX 3).
- mov edx,3
- cmp byte ptr [rsi+2],3
- je 1f
- mov edx,1
- cmp byte ptr [rsi+2],22
- jne 1f
+# A map whose keys are all atoms, none a module's, is written as Elixir writes
+# it, %{a: 1} (EDX 2), whatever their type here: nil, true and false are
+# atoms too.
  push rdi
  push rsi
- call ins_tree_keyable
+ xor r11d,r11d
+ call ins_tree_keys
  pop rsi
  pop rdi
  lea edx,[rax+1]
-1:
  call ins_tree
  pop qword ptr [r14-496]
  mov al,125
  jmp ins_char
-# A set: MapSet.new([...]) around the keys of its map, by the node at RDX.
+# A set: MapSet.new([...]) around the keys of its map, by the node at RDX,
+# which are written as a list's items are: a keyword list's pairs (EDX 3)
+# where each is one.
 ins_set:
  push rdi
  push rdx
@@ -2849,18 +2789,25 @@ ins_set:
  pop rdi
  push qword ptr [r14-496]
  mov qword ptr [r14-496],0
- xor edx,edx
+ push rdi
+ push rsi
+ mov r11d,1
+ call ins_tree_keys
+ pop rsi
+ pop rdi
+ lea edx,[rax+rax*2]
  call ins_tree
  pop qword ptr [r14-496]
  mov al,93
  call ins_char
  jmp ins_close
 # The entries of the map at RDI in the order of their keys, by the node at
-# RSI (the value's follows it): key => value with EDX 1, key: value with 2
-# (atoms) and 3 (booleans), the key alone with 0. A map is a leaf, its count and its keys and values, or with bit
-# 62 of its first word a branch: the count of its children at +8 and, 16
-# bytes each from +16, a key and a child (spec/memory-x86_64.s). The word
-# at R14-496 counts the entries written, for the commas between them.
+# RSI (the value's follows it): key => value with EDX 1, key: value with 2,
+# the key alone with 0, and with 3 the key alone as a keyword list's pair. A
+# map is a leaf, its count and its keys and values, or with bit 62 of its
+# first word a branch: the count of its children at +8 and, 16 bytes each
+# from +16, a key and a child (spec/memory-x86_64.s). The word at R14-496
+# counts the entries written, for the commas between them.
 ins_tree:
  mov rax,[rdi]
  bt rax,62
@@ -2876,9 +2823,7 @@ ins_tree:
  cmp qword ptr [r14-496],0
  jl ins_tree_cut
  je 2f
- lea rsi,[rip+ins_comma]
- mov ecx,2
- call ins_text
+ call ins_comma_text
 2:
  call ins_spend
  test eax,eax
@@ -2893,25 +2838,27 @@ ins_tree_entry:
  inc qword ptr [r14-496]
  mov rdi,[rsp+24]
  mov rdi,[rdi]
- cmp qword ptr [rsp],3
- je ins_tree_truth
- cmp qword ptr [rsp],2
- jne ins_tree_arrow
- mov rsi,rdi
- call ins_key
- jmp ins_tree_value
-ins_tree_truth:
- lea rsi,[rip+ins_true_key]
- mov ecx,6
- test rdi,rdi
- jnz ins_tree_truth_said
- lea rsi,[rip+ins_false_key]
- mov ecx,7
-ins_tree_truth_said:
- call ins_text
- jmp ins_tree_value
-ins_tree_arrow:
  mov rsi,[rsp+8]
+ cmp qword ptr [rsp],2
+ jb ins_tree_arrow
+ ja ins_tree_pair
+ push rbx
+ call ins_key_of
+ call ins_key
+ pop rbx
+ jmp ins_tree_value
+ins_tree_pair:
+ push rbx
+ call ins_pair
+ push rdi
+ push r9
+ call ins_key
+ pop rsi
+ pop rdi
+ call ins
+ pop rbx
+ jmp 3f
+ins_tree_arrow:
  call ins
  cmp qword ptr [rsp],0
  je 3f
@@ -3066,9 +3013,7 @@ ins_struct:
 4:
  cmp qword ptr [rsp+24],0
  je 5f
- lea rsi,[rip+ins_comma]
- mov ecx,2
- call ins_text
+ call ins_comma_text
 5:
  mov eax,1
  mov [rsp+24],rax
@@ -3079,9 +3024,7 @@ ins_struct:
  call ins_count
  call ins_text
  mov [rsp],rsi
- lea rsi,[rip+ins_colon]
- mov ecx,2
- call ins_text
+ call ins_colon_text
  mov rdi,[rsp+16]
  mov rdi,[rdi]
  mov rsi,[rsp]
@@ -3128,9 +3071,7 @@ ins_date_range:
  mov rdi,[rdi+8]
  mov rsi,[rsp]
  call ins
- lea rsi,[rip+ins_comma]
- mov ecx,2
- call ins_text
+ call ins_comma_text
  mov rdi,[rsp+8]
  mov rdi,[rdi+16]
  mov rsi,[rsp]
@@ -3141,9 +3082,7 @@ ins_date_range:
  cmp rdi,1
  je 1f
  push rdi
- lea rsi,[rip+ins_comma]
- mov ecx,2
- call ins_text
+ call ins_comma_text
  pop rdi
  call ins_int
 1:
@@ -3183,9 +3122,7 @@ ins_duration:
  push rcx
  cmp qword ptr [rsp+24],0
  je 3f
- lea rsi,[rip+ins_comma]
- mov ecx,2
- call ins_text
+ call ins_comma_text
 3:
  mov eax,1
  mov [rsp+24],rax
@@ -3196,9 +3133,7 @@ ins_duration:
  jz 8f
  call ins_text
  mov [rsp+16],rsi
- lea rsi,[rip+ins_colon]
- mov ecx,2
- call ins_text
+ call ins_colon_text
  mov rdi,[rsp+24]
  mov rdi,[rdi]
  call ins_int
@@ -3213,9 +3148,7 @@ ins_duration:
  jz 8f
  cmp qword ptr [rsp+8],0
  je 5f
- lea rsi,[rip+ins_comma]
- mov ecx,2
- call ins_text
+ call ins_comma_text
 5:
  call ins_spend
  test eax,eax
@@ -3224,9 +3157,7 @@ ins_duration:
  movzx ecx,byte ptr [rsi]
  inc rsi
  call ins_text
- lea rsi,[rip+ins_colon]
- mov ecx,2
- call ins_text
+ call ins_colon_text
  mov al,123
  call ins_char
  call ins_spend
@@ -3236,9 +3167,7 @@ ins_duration:
  mov rdi,[rdi]
  mov rdi,[rdi+8]
  call ins_int
- lea rsi,[rip+ins_comma]
- mov ecx,2
- call ins_text
+ call ins_comma_text
  call ins_spend
  test eax,eax
  jz 6f
@@ -3280,10 +3209,9 @@ ins_absent:
  pop rdi
  jmp ins_bigint
 7:
-# A type without a name here (step) has its variants written alone, and so
-# does a union declared with @type, whose name is ":", and JSON (ins_json).
- test ecx,ecx
- jz 3f
+# A union declared with @type, whose name here is ":", has its variants
+# written without a type's name, and so have step, named so too, and JSON
+# (ins_json).
  cmp ecx,4
  jne 6f
  cmp dword ptr [rsi],0x4e4f534a
@@ -3358,37 +3286,25 @@ ins_tagged:
  je ins_alone
  push rsi
  call ins_count
- add rsi,rcx
- call ins_count
- pop rsi
- test ecx,ecx
- jz 1f
- push rsi
+ cmp byte ptr [rsi+rcx],0
+ je 1f
  mov al,123
  call ins_char
- pop rsi
-# The tag is an atom, which Elixir writes after a colon but nil alone.
-1:
- push rsi
- push rdi
- push r8
- push r9
- call ins_count
- lea rdi,[rip+ins_atom_bare]
- call ins_atom_in
- pop r9
- pop r8
- pop rdi
- pop rsi
+ call ins_spend
  test eax,eax
- jnz 2f
- push rsi
- mov al,58
- call ins_char
+ jnz 1f
+ add rsp,24
+ jmp ins_brace
+# The tag is an atom, which counts toward the limit as an element.
+1:
  pop rsi
-2:
  call ins_count
- call ins_text
+ push rsi
+ push rcx
+ call ins_atom_text
+ pop rcx
+ pop rsi
+ add rsi,rcx
  pop rdx
  pop rdi
  call ins_count
@@ -3397,10 +3313,7 @@ ins_tagged:
  push rdi
  push rsi
  push rcx
- mov al,44
- call ins_char
- mov al,32
- call ins_char
+ call ins_comma_text
  pop rcx
  pop rsi
  pop rdi
@@ -3506,16 +3419,13 @@ ins_pid: .ascii "#PID<0."
 ins_pid_end: .ascii ".0>"
 ins_function: .ascii "#Function<>"
 ins_mapset: .ascii "MapSet.new(["
-ins_true: .ascii "true"
-ins_false: .ascii "false"
-ins_nil: .ascii "nil"
-ins_ok: .ascii "{:ok, "
-ins_error: .ascii "{:error, "
-ins_comma: .ascii ", "
+ins_true: .ascii "true: "
+ins_false: .ascii "false: "
+ins_nil: .ascii "nil: "
+ins_ok: .ascii ":ok, "
+ins_error: .ascii ":error, "
 ins_ok_key: .ascii "ok: "
 ins_error_key: .ascii "error: "
-ins_true_key: .ascii "true: "
-ins_false_key: .ascii "false: "
 ins_more_list: .ascii " ++ ..."
 ins_escapes: .ascii "abtnvfr"
 ins_arrow: .ascii " => "
@@ -3578,7 +3488,6 @@ ins_atom_operators:
  .byte 4, 60, 60, 62, 62
  .byte 1, 46
  .byte 0
-ins_colon: .ascii ": "
 # Elixir's identifiers (spec/atom-ranges.json): their sets of scripts, the
 # ranges of the characters they may hold, the canonical combining classes
 # and the primary composites (ins_id_class, ins_ccc, ins_pair_of).
