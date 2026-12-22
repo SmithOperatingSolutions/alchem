@@ -43,7 +43,7 @@ defmodule CycleAccumulators do
   @spec parse(charlist()) :: {:ok, tree(), charlist()} | {:error, String.t()}
   def parse([?[ | t]), do: items(t, [])
   def parse([c | t]) when c in ?0..?9, do: {:ok, {:leaf, c - ?0, c > ?4}, t}
-  def parse(s), do: {:error, "at " <> to_string(s)}
+  def parse(s), do: {:error, "at " <> List.to_string(s)}
   @spec items(charlist(), acc :: [tree()]) ::
           {:ok, tree(), charlist()} | {:error, String.t()}
   defp items([?] | t], acc), do: {:ok, {:list, length(acc), Enum.reverse(acc)}, t}
