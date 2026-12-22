@@ -88,9 +88,10 @@ def alchem_trees(alchem, compiler, base):
     builder['build_tool'](compiler, ROOT / 'scripts/format-tree-dump.alc', dump)
     paths = [path for path in formatted.corpus() if path.endswith('.alc')]
     work = formatted.laid(base, 'trees', paths)
-    done = formatted.fmt(alchem, work, paths, None)
-    if done.returncode:
-        raise SystemExit(done.stdout + done.stderr)
+    for check in (False, True):
+        done = formatted.fmt(alchem, work, paths, None, check)
+        if done.returncode:
+            raise SystemExit(done.stdout + done.stderr)
     # Keep the dumps bounded even for a large source tree.
     for i in range(0, len(paths), 24):
         batch = paths[i:i + 24]

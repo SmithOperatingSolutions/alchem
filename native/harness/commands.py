@@ -63,7 +63,7 @@ FLAGS=[['build','-h'],['run','-h'],['check','-h'],['new','-h'],['run','--help'],
     ['build','nothere.alc'],['build','-json','nothere.alc'],['build','-race','-trace=false','-timeout','1m30s','-shutdown-timeout','.5s','-max-call-depth','10','lib.alc'],['build','lib.alc'],['build','--','-lib.alc'],
     ['run','-timeout','x','ok.alc'],['run','-shutdown-timeout','1','ok.alc'],['run','-json','ok.alc'],['run','nothere.alc','a'],['run','-locked','-race','lib.alc'],['run','ok.txt'],
     ['check','a.alc','b.alc'],['check','nothere.alc'],['check','-json','nothere.alc'],['check','-json=maybe','lib.alc'],
-    ['new','proj'],['new','proj'],['new','sub/my-app_2'],['new','9lives'],['new','--','-odd']]
+    ['new','proj'],['new','proj'],['new','sub/my-app_2'],['fmt','--check','proj','sub/my-app_2'],['new','9lives'],['new','--','-odd']]
 PROJECT={
 'lib/shapes.alc':'''defmodule Shapes do
   @moduledoc """
