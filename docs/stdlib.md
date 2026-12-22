@@ -157,9 +157,9 @@ File.stream!("access.log")
 - **Chunking.** `chunk_every(enumerable, count)` yields lists of `count` elements with a shorter last chunk; `chunk_every(enumerable, count, step)` starts a chunk every `step` elements, so chunks overlap when `step < count` and skip elements when it is larger. `chunk_by(enumerable, fun)` starts a new chunk whenever the function's result changes.
 - **Lazy input.** `File.stream!(path)` yields lines, each with its line ending, and `File.stream!(path, bytes)` yields chunks of that many bytes, which may end inside a multi-byte character. The file is opened when consumption starts and closed when it ends, including when the consumer stops early or a failure cuts it short. A file that cannot be opened fails at that point, not when the stream is built. `IO.stream()` yields the lines of standard input.
 - **Sources.** `Stream.iterate`, `repeatedly`, `cycle`, `unfold`, `from_index`, `interval`, `timer` and `resource` produce streams; the first five can be infinite, and a process consuming one can still be stopped.
-- **Steering callbacks.** `Enum.reduce_while` callbacks return `{:cont, acc}` or `{:halt, acc}`, also written `cont(acc)` and `halt(acc)`. `Stream.unfold`, `Stream.transform` and `Stream.resource` callbacks return `none` to stop, or `some({value, next})` / `some({items, next})` to continue.
+- **Steering callbacks.** `Enum.reduce_while` callbacks return `{:cont, acc}` or `{:halt, acc}`, also written `cont(acc)` and `halt(acc)`. A `Stream.unfold` callback returns `{value, next}`, or `nil` to stop; a `Stream.transform` or `Stream.resource` callback returns `{items, next}`, or `{:halt, next}` to stop. Alchem's own `some({value, next})`, `some({items, next})` and `none` are taken too.
 - **Negative counts.** `take` and `drop` with a negative count work from the end, which needs the whole source and so never finishes on an infinite stream.
-- **Ordering and equality.** `sort`, `min`, `max` and their `_by` forms need integers, floats, strings, booleans, atoms, or tuples and lists of them; a date or time is sorted with a function, as below. `uniq`, `dedup`, `member?`, `frequencies` and `group_by` need equality or key types as the reference notes. `Enum.sort/2` and `sort_by/3` take a function saying whether its first argument may come before its second.
+- **Ordering and equality.** `sort`, `min`, `max` and their `_by` forms need integers, floats, strings, booleans, atoms, or tuples and lists of them; a date or time is sorted with its module, as below. `uniq`, `dedup`, `member?`, `frequencies` and `group_by` need equality or key types as the reference notes. `Enum.sort/2` and `sort_by/3` take a function saying whether its first argument may come before its second.
 - **Empty input.** `Enum.min`, `max`, `reduce/2` and `random` fail on an empty enumerable with `empty error`, and `fetch!` with `out of bounds error`, as Elixir raises.
 - **Random functions.** `Enum.random`, `shuffle` and `take_random` draw from a source that is seeded afresh in each run, or from the number in `ALCHEM_SEED` where it is set: a run then draws the same values each time. `alchem test --seed` sets it, and each test draws the values of the seed and its own name, whichever tests run beside it.
 
@@ -187,13 +187,13 @@ assert(Date.after?(~D[2026-12-11], due))
 assert(Date.new(2025, 2, 29) == {:error, :invalid_date})
 assert(DateTime.to_iso8601(~U[2026-01-05T13:04:05Z]) == "2026-01-05T13:04:05Z")
 assert(DateTime.from_iso8601("2026-01-05T13:04:05+02:00") == {:ok, ~U[2026-01-05T11:04:05Z], 7200})
-assert(Enum.sort([~D[2026-01-05], ~D[2026-01-01]], &(Date.compare(&1, &2) != :gt)) == [~D[2026-01-01], ~D[2026-01-05]])
+assert(Enum.sort([~D[2026-01-05], ~D[2026-01-01]], Date) == [~D[2026-01-01], ~D[2026-01-05]])
 ```
 
 - **Fields.** `Date` has `year`, `month`, `day`; `Time` has `hour`, `minute`, `second`, `microsecond`; `NaiveDateTime` has all seven; `DateTime` adds `time_zone` and `utc_offset`.
 - **Time zones.** A `DateTime` written with `~U` or read from text is in UTC. `DateTime.from_iso8601` accepts text with any offset, converts it to UTC and returns the offset in seconds beside it: `{:ok, datetime, 7200}`.
 - **Arithmetic.** `Date.add` and `Date.diff` count days; the others count seconds. `Time.add` wraps around midnight.
-- **Comparing.** `compare` returns `:lt`, `:eq` or `:gt`, as Elixir's; `before?` and `after?` return booleans. To sort, pass a comparison: `Enum.sort(dates, &(Date.compare(&1, &2) != :gt))`.
+- **Comparing.** `compare` returns `:lt`, `:eq` or `:gt`, as Elixir's; `before?` and `after?` return booleans. To sort, name the module: `Enum.sort(dates, Date)`, or `Enum.sort(dates, {:desc, Date})` for the latest first.
 - **Text.** `to_iso8601` and `from_iso8601` use ISO 8601; `to_string` writes a space between date and time. Fractions of a second are written only when present.
 - **Microseconds** are Elixir's value-and-precision pair: `~T[13:04:05.250].microsecond` is `{250000, 3}`.
 - `Time.now()` and `Time.monotonic()` are the earlier clock functions, in milliseconds and microseconds; `Time.utc_now()` is the time of day.

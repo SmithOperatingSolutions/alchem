@@ -101,9 +101,9 @@ def entries(root=ROOT):
             # Where the function starts, for a refusal of it (places()).
             if current is not None and 'line' not in current and re.match(r'  defp? ',line):current['line']=number
             head=re.fullmatch(r'#: (\S+)/(\d+)(?: form (\d+))?( exact)?(?: needs (.*))?',line)
-            kind=re.fullmatch(r'#: struct ([\w.]+)(?: also (.*))?',line)
+            kind=re.fullmatch(r'#: struct ([\w.]+)( alone)?(?: also (.*))?',line)
             if kind:
-                current={'module':module,'name':kind[1],'arity':0,'form':1,'needs':[],'text':'','struct':True,'also':(kind[2] or '').split()}
+                current={'module':module,'name':kind[1],'arity':0,'form':1,'needs':[],'text':'','struct':True,'alone':bool(kind[2]),'also':(kind[3] or '').split()}
                 found.append(current);continue
             if head:
                 current={'head':number,'module':module,'name':head[1],'arity':int(head[2]),'form':int(head[3] or 1),'needs':[((n.split('.')[0] if '.' in n else module),n.split('.')[-1].split('/')[0],n.split('/')[1]) for n in (head[5] or '').split()],'text':'','exact':bool(head[4])}
@@ -214,7 +214,7 @@ def assemble(found):
 # functions that call another module's (ASKED, by name and arity).
 COMPILING={'rx_compile','compile','compile!','rx_sigil','rx_with','rx_refused','rx_known','rx_flags','rx_has','rx_body','rx_x',
            'rx_flagged','rx_kept','rx_tail','rx_rev','rx_letters','rx_bad','rx_gn','rx_ge'}
-ASKED={('split',3)}
+ASKED={('split',3),('replace',4),('rx_once',1),('rx_rep',3)}
 
 
 def triggers(e):
@@ -222,11 +222,12 @@ def triggers(e):
     A struct is wanted wherever the name of its file's module, its own name
     (the part after a dot) or a text after `also` in its header stands,
     inside a longer word too: a file may hold several types under one entry,
-    and a date sigil names no type. A Kernel function is called by its bare
+    and a date sigil names no type; one whose header says `alone` is wanted
+    by its own name, not wherever its file's module is. A Kernel function is called by its bare
     name. A program cannot mention Sys, the library's own module. `exact` in
     an entry's line: only a call with its number of arguments mentions it
     (IO.puts of two, beside the compiler's own)."""
-    if e.get('struct'):return [('raw',text) for text in sorted({e['module'],e['name'].split('.')[-1],*e.get('also',[])})]
+    if e.get('struct'):return [('raw',text) for text in sorted({*([] if e.get('alone') else [e['module']]),e['name'].split('.')[-1],*e.get('also',[])})]
     # The map comparator calls BigInt._cmp without a source-level call.
     if e['module']=='BigInt' and e['name']=='_cmp':return [('raw','BigInt')]
     if e['module']=='Sys':return []

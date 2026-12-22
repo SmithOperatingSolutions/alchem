@@ -272,6 +272,17 @@
       none -> none
     end end
   end
+# Elixir's function that never gives nil, so never ends.
+#: unfold_on/2
+  def unfold_on(acc: s, f: fn[s, tuple[a, s]]): stream[a] do
+    Stream.__make(fn c -> endless(some(acc), f, some(0)) end)
+  end
+  defp endless(state: option[s], f: fn[s, tuple[a, s]], box: option[integer]): fn[option[a]] do
+    fn -> endless_step(state, f(Stream.__get(state)), box) end
+  end
+  defp endless_step(state: option[s], step: tuple[a, s], box: option[integer]): option[a] do
+    Stream.__then(Stream.__put(state, elem(step, 1)), Stream.__put(box, elem(step, 0)))
+  end
 #: from_index/1 needs __of/1
   def from_index(start: integer): stream[integer] do
     Stream.__of(start..9223372036854775807//1)
@@ -418,6 +429,113 @@
       none -> none
     end
   end
+# Elixir's functions, which give {elements, state} or {:halt, state}, with
+# the function that makes the first state, one that gives the elements that
+# follow the last (where the enumerable is done, not where a function
+# halted), and one that is called with the last state once nothing more is
+# taken, a stream read no further and a failure included. cells: the state
+# once started, how far it is (0 not started, 1 taking elements, 2 after the
+# last, 3 over), and the iterator over the elements given last.
+#: transform_by/3 needs turning/5
+  def transform_by(s: stream[a], acc: t, f: fn[a, t, Binary.Turned__tagged[b, t]]): stream[b] do
+    Stream.turning(s, fn -> acc end, f, fn last -> Binary.Turned__tagged.halt__1(last) end, fn last -> 0 end)
+  end
+#: transform/4 exact needs turning/5
+  def transform(s: stream[a], start: fn[t], f: fn[a, t, Binary.Turned__tagged[b, t]], after: fn[t, c]): stream[b] do
+    Stream.turning(s, start, f, fn last -> Binary.Turned__tagged.halt__1(last) end, after)
+  end
+#: transform/5 exact needs turning/5
+  def transform(s: stream[a], start: fn[t], f: fn[a, t, Binary.Turned__tagged[b, t]], last: fn[t, Binary.Turned__tagged[b, t]], after: fn[t, c]): stream[b] do
+    Stream.turning(s, start, f, last, after)
+  end
+#: turning/5
+  def turning(s: stream[a], start: fn[t], f: fn[a, t, Binary.Turned__tagged[b, t]], last: fn[t, Binary.Turned__tagged[b, t]], after: fn[t, c]): stream[b] do
+    Stream.__make(fn ctx -> turned_open(ctx, s, start, {f, last, after}, {some(none), some(0), some(Stream.__iter([])), some(none), turned_ctx()}) end)
+  end
+  defp turned_ctx(): option[fn[integer]] do
+    nothing: fn[integer] = fn -> 0 end
+    some(nothing)
+  end
+  defp turned_open(ctx: option[fn[integer]], s: stream[a], start: fn[t], fs: tuple[fn[a, t, Binary.Turned__tagged[b, t]], fn[t, Binary.Turned__tagged[b, t]], fn[t, c]], cells: tuple[option[option[t]], option[integer], option[fn[option[b]]], option[option[fn[option[a]]]], option[fn[integer]]]): fn[option[b]] do
+    fn -> if Stream.__get(elem(cells, 1)) == 0 do turned_first(ctx, s, start(), fs, cells) else turned_pull(fs, cells, Stream.__pull(elem(cells, 2))) end end
+  end
+  defp turned_first(ctx: option[fn[integer]], s: stream[a], acc: t, fs: tuple[fn[a, t, Binary.Turned__tagged[b, t]], fn[t, Binary.Turned__tagged[b, t]], fn[t, c]], cells: tuple[option[option[t]], option[integer], option[fn[option[b]]], option[option[fn[option[a]]]], option[fn[integer]]]): option[b] do
+    w0 = Stream.__put(elem(cells, 0), some(acc))
+    w1 = Stream.__put(elem(cells, 1), 1)
+    old = Stream.__get(ctx)
+    close: fn[integer] = fn -> turned_close(old(), elem(fs, 2), cells) end
+    w2 = Stream.__put(ctx, close)
+    w3 = Stream.__put(elem(cells, 3), some(Stream.__start(s, elem(cells, 4))))
+    turned_pull(fs, cells, none)
+  end
+  # What was taken from is closed before the function after is called.
+  defp turned_close(w: integer, after: fn[t, c], cells: tuple[option[option[t]], option[integer], option[fn[option[b]]], option[option[fn[option[a]]]], option[fn[integer]]]): integer do
+    if Stream.__get(elem(cells, 1)) == 3 do 0 else
+      v = Stream.__put(elem(cells, 1), 3)
+      shut = Stream.__get(elem(cells, 4))
+      turned_after(shut(), after, Stream.__get(elem(cells, 0)))
+    end
+  end
+  defp turned_after(w: integer, after: fn[t, c], held: option[t]): integer do
+    case held do
+      some(state) -> Stream.__then(after(state), 0)
+      none -> 0
+    end
+  end
+  defp turned_pull(fs: tuple[fn[a, t, Binary.Turned__tagged[b, t]], fn[t, Binary.Turned__tagged[b, t]], fn[t, c]], cells: tuple[option[option[t]], option[integer], option[fn[option[b]]], option[option[fn[option[a]]]], option[fn[integer]]], got: option[b]): option[b] do
+    case got do
+      some(_) -> got
+      none -> turned_more(fs, cells, Stream.__get(elem(cells, 1)))
+    end
+  end
+  defp turned_more(fs: tuple[fn[a, t, Binary.Turned__tagged[b, t]], fn[t, Binary.Turned__tagged[b, t]], fn[t, c]], cells: tuple[option[option[t]], option[integer], option[fn[option[b]]], option[option[fn[option[a]]]], option[fn[integer]]], at: integer): option[b] do
+    if at == 3 do none else
+      if at == 2 do Stream.__then(turned_close(0, elem(fs, 2), cells), none) else
+        case Stream.__get(elem(cells, 3)) do
+          some(it) -> turned_next(fs, cells, turned_tried(it, elem(fs, 2), cells))
+          none -> none
+        end
+      end
+    end
+  end
+  defp turned_next(fs: tuple[fn[a, t, Binary.Turned__tagged[b, t]], fn[t, Binary.Turned__tagged[b, t]], fn[t, c]], cells: tuple[option[option[t]], option[integer], option[fn[option[b]]], option[option[fn[option[a]]]], option[fn[integer]]], got: option[a]): option[b] do
+    case Stream.__get(elem(cells, 0)) do
+      some(state) -> turned_given(fs, cells, got, state)
+      none -> none
+    end
+  end
+  defp turned_given(fs: tuple[fn[a, t, Binary.Turned__tagged[b, t]], fn[t, Binary.Turned__tagged[b, t]], fn[t, c]], cells: tuple[option[option[t]], option[integer], option[fn[option[b]]], option[option[fn[option[a]]]], option[fn[integer]]], got: option[a], state: t): option[b] do
+    f = elem(fs, 0)
+    last = elem(fs, 1)
+    case got do
+      some(x) -> turned_step(fs, cells, turned_tried(fn -> f(x, state) end, elem(fs, 2), cells))
+      none -> Stream.__then(Stream.__put(elem(cells, 1), 2), turned_step(fs, cells, turned_tried(fn -> last(state) end, elem(fs, 2), cells)))
+    end
+  end
+  # What a function given gives; one that fails ends the stream, which is
+  # closed before the failure goes on.
+  defp turned_tried(g: fn[d], after: fn[t, c], cells: tuple[option[option[t]], option[integer], option[fn[option[b]]], option[option[fn[option[a]]]], option[fn[integer]]]): d do
+    failed = some(true)
+    try do
+      step = g()
+      w = Stream.__put(failed, false)
+      step
+    after
+      if Stream.__get(failed) do turned_close(0, after, cells) end
+    end
+  end
+  defp turned_step(fs: tuple[fn[a, t, Binary.Turned__tagged[b, t]], fn[t, Binary.Turned__tagged[b, t]], fn[t, c]], cells: tuple[option[option[t]], option[integer], option[fn[option[b]]], option[option[fn[option[a]]]], option[fn[integer]]], step: Binary.Turned__tagged[b, t]): option[b] do
+    case step do
+      Binary.Turned__tagged.__tuple_list_b__s___1(pair) -> turned_put(fs, cells, Stream.__put(elem(cells, 0), some(elem(pair, 1))), elem(pair, 0))
+      Binary.Turned__tagged.halt__1(state) -> Stream.__then(turned_close(0, elem(fs, 2), turned_held(cells, Stream.__put(elem(cells, 0), some(state)))), none)
+    end
+  end
+  defp turned_held(cells: tuple[option[option[t]], option[integer], option[fn[option[b]]], option[option[fn[option[a]]]], option[fn[integer]]], w: option[option[t]]): tuple[option[option[t]], option[integer], option[fn[option[b]]], option[option[fn[option[a]]]], option[fn[integer]]] do
+    cells
+  end
+  defp turned_put(fs: tuple[fn[a, t, Binary.Turned__tagged[b, t]], fn[t, Binary.Turned__tagged[b, t]], fn[t, c]], cells: tuple[option[option[t]], option[integer], option[fn[option[b]]], option[option[fn[option[a]]]], option[fn[integer]]], w: option[option[t]], items: list[b]): option[b] do
+    turned_pull(fs, cells, Stream.__pull(Stream.__put(elem(cells, 2), Stream.__iter(items))))
+  end
 #: intersperse/2
   def intersperse(s: stream[a], separator: a): stream[a] do
     Stream.__make(fn c -> spaced(Stream.__start(s, c), separator, some(true), some(none)) end)
@@ -527,6 +645,38 @@
       none -> none
     end
   end
+# With Elixir's tuples: {:cont, chunk, state}, {:cont, state} or {:halt,
+# state}, and a last function of the first two. cells: the state, the chunk
+# given last, and whether elements are still taken.
+#: chunk_by_tags/4
+  def chunk_by_tags(s: stream[a], acc: t, step: fn[a, t, Binary.Chunk__tagged[c, t]], last: fn[t, Binary.Chunk_end__tagged[c, t]]): stream[c] do
+    Stream.__make(fn ctx -> chunked_by(Stream.__start(s, ctx), step, last, {some(acc), some(none), some(true)}) end)
+  end
+  defp chunked_by(it: fn[option[a]], step: fn[a, t, Binary.Chunk__tagged[c, t]], last: fn[t, Binary.Chunk_end__tagged[c, t]], cells: tuple[option[t], option[option[c]], option[boolean]]): fn[option[c]] do
+    g: fn[a, boolean] = fn x -> chunk_add(step(x, Stream.__get(elem(cells, 0))), cells) end
+    pull: fn[option[c]] = fn -> if Stream.__get(elem(cells, 2)) do chunk_next(Stream.__until(it, g), last, cells) else none end end
+    pull
+  end
+  defp chunk_add(r: Binary.Chunk__tagged[c, t], cells: tuple[option[t], option[option[c]], option[boolean]]): boolean do
+    case r do
+      Binary.Chunk__tagged.cont__1(state) -> Stream.__then(Stream.__put(elem(cells, 0), state), false)
+      Binary.Chunk__tagged.cont__2(chunk, state) -> Stream.__then(Stream.__put(elem(cells, 0), state), Stream.__then(Stream.__put(elem(cells, 1), some(chunk)), true))
+      Binary.Chunk__tagged.halt__1(state) -> Stream.__then(Stream.__put(elem(cells, 0), state), Stream.__then(Stream.__put(elem(cells, 2), false), true))
+    end
+  end
+  defp chunk_next(got: option[a], last: fn[t, Binary.Chunk_end__tagged[c, t]], cells: tuple[option[t], option[option[c]], option[boolean]]): option[c] do
+    more = case got do
+      some(_) -> Stream.__get(elem(cells, 2))
+      none -> false
+    end
+    if more do Stream.__get(elem(cells, 1)) else Stream.__then(Stream.__put(elem(cells, 2), false), chunk_last(last(Stream.__get(elem(cells, 0))))) end
+  end
+  defp chunk_last(final: Binary.Chunk_end__tagged[c, t]): option[c] do
+    case final do
+      Binary.Chunk_end__tagged.cont__2(chunk, _) -> some(chunk)
+      Binary.Chunk_end__tagged.cont__1(_) -> none
+    end
+  end
 # The start function runs when the first element is asked for. The context
 # gets the after function, which also runs when next gives none. cells: the
 # state once started, whether after has run, and the iterator over the
@@ -573,6 +723,12 @@
       some(pair) -> open_pull(next, after, cells, Stream.__pull(Stream.__then(Stream.__put(elem(cells, 0), some(elem(pair, 1))), Stream.__put(elem(cells, 2), Stream.__iter(elem(pair, 0))))))
       none -> Stream.__then(open_close(0, after, cells), none)
     end
+  end
+# With Elixir's tuples: {elements, state} or {:halt, state}, whose state
+# the after function is given.
+#: resource_by/3 needs turning/5 __of/1
+  def resource_by(start: fn[t], next: fn[t, Binary.Turned__tagged[a, t]], after: fn[t, b]): stream[a] do
+    Stream.turning(Stream.__of(0..9223372036854775807), start, fn i, state -> next(state) end, fn last -> Binary.Turned__tagged.halt__1(last) end, after)
   end
 # The rows of a list of lists, each the tuple of its size, as Enum.zip/1's.
 #: zip/1 needs map/2 Kernel._zipped_row/1

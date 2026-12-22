@@ -51,7 +51,6 @@ WRITTEN = {
     'file_writes': 'a function bound to a name whose parameter is a function, called with an fn literal (run = fn g -> g.("f") end), so nothing gives its parameter a type where it is made',
     'reduce_typed_start': 'an untyped function given to Enum.reduce as &record/2 from %{} or [], whose body reads its accumulator (Map.get(counts, n, 0), map_size(counts), Enum.count(items)), so nothing gives its parameters a type',
     'ranges_keys': 'File.stream!(path, [:append]) as what Stream.into writes into',
-    'stream': 'Stream.transform and Stream.resource functions that give {:halt, acc} or {[x], acc}',
     'values': 'two parameters of an untyped function compared with ==, given values of different types (same(1, nil))',
 }
 

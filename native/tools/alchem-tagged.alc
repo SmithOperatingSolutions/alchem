@@ -1326,7 +1326,7 @@ defmodule AlchemTagged do
      %Declared{module: "Task", tagged: ["yield_result"], aliases: []},
      %Declared{module: "Registry", tagged: ["registered", "taken", "updated", "found"], aliases: []},
      %Declared{module: "JSON", tagged: ["decode_error_reason"], aliases: []},
-     %Declared{module: "Binary", tagged: ["integer_parsed", "float_parsed", "sent", "file_done", "file_tree", "nif_loaded", "fetched", "chunk", "chunk_end", "zipped", "datetime_parsed", "read", "switch", "next_switch"], aliases: []}]
+     %Declared{module: "Binary", tagged: ["integer_parsed", "float_parsed", "sent", "file_done", "file_tree", "nif_loaded", "fetched", "chunk", "chunk_end", "turned", "popped", "cmd_option", "zipped", "datetime_parsed", "read", "switch", "next_switch"], aliases: []}]
   end
 
   # Whether a text may use GenServer, mark a callback with @impl or end a
@@ -1337,7 +1337,14 @@ defmodule AlchemTagged do
       String.contains?(text, "Agent.start") or String.contains?(text, "Task.") or String.contains?(text, "Registry.start_link") or Regex.match?(~r/\bnil\b/, text) or
       Enum.any?(String.split(text, "\n"), fn line ->
         trimmed = String.trim_leading(line)
-        not String.starts_with?(trimmed, "def") and not String.starts_with?(trimmed, "fn(") and Regex.match?(~r/[(,] *[a-z_][A-Za-z0-9_?!]*: /, line)
+        # (Of a function written on one line, what stands after its head.)
+        read = if not String.starts_with?(trimmed, "def") do line else
+          case String.split(line, " do ", [parts: 2]) do
+            [_, body] -> body
+            _ -> ""
+          end
+        end
+        not String.starts_with?(trimmed, "fn(") and Regex.match?(~r/[(,] *[a-z_][A-Za-z0-9_?!]*: /, read)
       end)
   end
 
@@ -1960,7 +1967,8 @@ defmodule AlchemTagged do
       end
       if at < 0 or ended < 1 or not AlchemLexer.starts?(text, at, "Process.monitor") or AlchemLexer.byte(text, ended - 1) != 41 do [] else
         down = ", fn(r__: integer, p__: pid[tuple[]], why__: atom): " <> message <> " do " <> message <> "." <> variant_name("DOWN", 4) <> "(r__, :process, p__, why__) end"
-        [%Edit{start: at, stop: at + 15, text: "Kernel._monitor"}, %Edit{start: ended - 1, stop: ended - 1, text: down}]
+        # (After what closes a wrap of the pid, Kernel._pid_of_agent(pid).)
+        [%Edit{start: at, stop: at + 15, text: "Kernel._monitor"}, %Edit{start: ended - 1, stop: ended - 1, text: down, after_keywords: true}]
       end
     end) ++ demonitor_edits(text, starts, noted)
   end
@@ -5870,6 +5878,8 @@ defmodule AlchemTagged do
     # keyword_edits adds at the same position for trailing defaults.
     # (What ends a function given one thing more, , "more"), within what
     # closes a wrap around it: Float.from_integer(Kernel._nil_in(x, "...")).)
+    # (The end of a call given its type, (fn(): T do f(x) end).(), before
+    # what closes a wrap of the whole call: Kernel._text(... ).)
     # (An atom that may be nil made the one nil, piped on: before
     # whatever else what gives it is piped into there,
     # |> Kernel._nil_none() |> Kernel._atom_shown().)
@@ -5877,7 +5887,12 @@ defmodule AlchemTagged do
     # before every other insertion where it starts: the reads of its
     # fields, (Kernel._fetch_(, stand around it.)
     if e.inner and e.stop == e.start do 1 - 8 * e.start else
-    2 * ((if e.stop == e.start do (if e.after_keywords or e.text == "Kernel._fetched(" or (String.starts_with?(e.text, "Kernel._posix") and String.ends_with?(e.text, "(")) or e.text in ["Kernel._calendar(", "Kernel._read(", "Kernel._read_line(", "Kernel._written(", "Kernel._sent("] or e.text == "(Kernel._fetch_(" or e.text == " }" or e.text == " })" or e.text == "  end" or String.starts_with?(e.text, "  else ") or String.starts_with?(e.text, ", fn keyed_shown1 ->") or String.starts_with?(e.text, ", fn m__, k__ ->") or String.starts_with?(e.text, ", fn(m__: ") or String.contains?(e.text, "_ -> raise(\"no function clause matches the binary\")") or String.starts_with?(e.text, " unmatched__ -> raise(") or String.starts_with?(e.text, " with_e__ -> raise(") do 1 else (if e.text == ") " or e.text == "Kernel._fetch_(" or e.text == " |> Kernel._nil_none()" or statement_name?(e.text) or (String.starts_with?(e.text, ", \"") and String.ends_with?(e.text, "\")")) do 3 else (if String.contains?(e.text, " = Kernel._raised(") do 4 else 2 end) end) end) else 0 end) - 4 * e.start)
+    # (The order a function of Enum is given after its other function,
+    # AlchemTyping.ordered_by, after the end of a capture: made first.)
+    # (So the fields a struct of the library leaves out, after what closes a
+    # wrap of the last one written, fields_left.)
+    first_made = String.starts_with?(e.text, ", fn a__, b__ -> ") or (String.starts_with?(e.text, ", ") and (String.ends_with?(e.text, ": none") or String.ends_with?(e.text, ": {0, 0}") or String.ends_with?(e.text, ": 0")))
+    2 * ((if e.stop == e.start and not first_made do (if e.after_keywords or e.text == "Kernel._fetched(" or (String.starts_with?(e.text, "Kernel._posix") and String.ends_with?(e.text, "(")) or e.text in ["Kernel._calendar(", "Kernel._read(", "Kernel._read_line(", "Kernel._written(", "Kernel._sent("] or e.text == "(Kernel._fetch_(" or e.text == " }" or e.text == " })" or e.text == "  end" or String.starts_with?(e.text, "  else ") or String.starts_with?(e.text, ", fn keyed_shown1 ->") or String.starts_with?(e.text, ", fn m__, k__ ->") or String.starts_with?(e.text, ", fn(m__: ") or String.contains?(e.text, "_ -> raise(\"no function clause matches the binary\")") or String.starts_with?(e.text, " unmatched__ -> raise(") or String.starts_with?(e.text, " with_e__ -> raise(") do 1 else (if e.text == ") " or e.text == "Kernel._fetch_(" or e.text == " |> Kernel._nil_none()" or e.text == " end).()" or statement_name?(e.text) or (String.starts_with?(e.text, ", \"") and String.ends_with?(e.text, "\")")) do 3 else (if String.contains?(e.text, " = Kernel._raised(") do 4 else 2 end) end) end) else 0 end) - 4 * e.start)
     end
   end
   def applied(text: string, edits: list[Edit]): string do
@@ -6156,8 +6171,11 @@ defmodule AlchemTagged do
   # The same name twice in one pattern (-84, AlchemTyping): the second
   # written as a name of its own, and the clause or arm given a guard that
   # the two are equal, its own guard kept before it.
-  def twice_edits(text: string, at: integer, name: string, line: integer, column: integer): list[Edit] do
-    fresh = name <> "__" <> Integer.to_string(line) <> "_" <> Integer.to_string(column)
+  # (Or a name pinned that stands for another value, ^agent where a message
+  # holds a pid: "^name" and what gives the value, after U+001F.)
+  def twice_edits(text: string, at: integer, said: string, line: integer, column: integer): list[Edit] do
+    name = hd(String.split(said, "\u{1F}"))
+    fresh = String.replace_prefix(name, "^", "") <> "__" <> Integer.to_string(line) <> "_" <> Integer.to_string(column)
     stop = line_stop(text, at)
     # (A def's head: its parameters' bracket closes the patterns; else an
     # arm, from the line's start, whose -> does.)
@@ -6166,7 +6184,7 @@ defmodule AlchemTagged do
     headed = String.starts_with?(lead, "def ") or String.starts_with?(lead, "defp ")
     open = if headed do AlchemLexer.index_of(text, first, 40) else -1 end
     {kind, place} = if headed do (if open < 0 or open > at do {"", -1} else {"head", closing(text, open + 1, 1)} end) else pattern_close(text, spaces_end(text, first), 0, stop) end
-    test = name <> " == " <> fresh
+    test = List.last(String.split(said, "\u{1F}"), "") <> " == " <> fresh
     renamed = %Edit{start: at, stop: at + byte_size(name), text: fresh}
     # (A head that takes a value apart by name = pattern or <<...>> is made
     # a function of its own, which tests the two: pattern_bits.)
@@ -6256,8 +6274,30 @@ defmodule AlchemTagged do
       # (A call a value is piped into: the function holds the whole of
       # what is piped, from where it starts.)
       from = piped_from(text, at)
-      if close < 0 do [] else [%Edit{start: from, stop: from, text: "(fn(): " <> typ <> " do "}, %Edit{start: close, stop: close, text: " end).()"}] end
+      # (A bracket that starts a line after a statement would be read as a
+      # call of what that ends in: a statement whose value nothing reads is
+      # given to a function by its name, Kernel._as_typed.)
+      opening = if follows_statement?(text, from) do "Kernel._as_typed(" else "(" end
+      if close < 0 do [] else [%Edit{start: from, stop: from, text: opening <> "fn(): " <> typ <> " do "}, %Edit{start: close, stop: close, text: if opening == "(" do " end).()" else " end)" end}] end
     end
+  end
+  # Whether what stands at at starts a line and the line before it ends a
+  # statement: no do, else, -> or the like, nor an operator or a bracket
+  # that goes on.
+  def follows_statement?(text: string, at: integer): boolean do
+    last_at = if line_start?(text, at) do code_before(text, at) else -1 end
+    if last_at < 0 do false else
+      b = AlchemLexer.byte(text, last_at)
+      ended = b in [34, 39, 41, 93, 125, 95, 63, 33] or (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122)
+      ended and not Regex.match?(~r/(^|[^A-Za-z0-9_:.])(do|else|rescue|catch|after|and|or|not|in|when)$/, AlchemLexer.part(text, max(last_at - 11, 0), last_at + 1))
+    end
+  end
+  # The last byte before at that is no blank and in no line that is a
+  # comment alone; -1 for none.
+  def code_before(text: string, at: integer): integer do
+    last_at = blank_back(text, at - 1)
+    first = if last_at < 0 do 0 else line_start(text, last_at) end
+    if last_at < 0 do -1 else if AlchemLexer.byte(text, spaces_end(text, first)) == 35 do code_before(text, first) else last_at end end
   end
   # Where the pipeline that ends in the call at at starts: at itself where
   # nothing is piped into it.
@@ -6631,7 +6671,7 @@ defmodule AlchemTagged do
   def untouched?(bundle: string, made: list[tuple[string, integer, integer, string, integer]]): boolean do
     if errors_kept([bundle], made) != [] or errors_named(bundle) != [] or erlang_text?(bundle) do false else
       if String.contains?(bundle, ", do:") or String.contains?(bundle, "@type") or String.contains?(bundle, "@opaque") do false else
-        if elixir_spelled?(bundle) or served?(bundle) or String.contains?(bundle, "<<") or String.contains?(bundle, "match?(") do false else
+        if elixir_spelled?(bundle) or served?(bundle) or String.contains?(bundle, "<<") or String.contains?(bundle, "IO.ANSI.format(") or String.contains?(bundle, "match?(") do false else
           if sigiled?(bundle) or keyword_defs(bundle) != bundle or bracketed(bundle) != bundle or directives_blanked(bundle) != bundle do false else not spanning_lines?(bundle) end
         end
       end

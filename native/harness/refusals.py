@@ -32,7 +32,8 @@ string is taken, as Elixir takes it; one that
 sorts or takes the least or greatest of numbers among nils is taken, as
 Elixir orders every number before nil; one with a regular expression whose
 group has a name Elixir refuses (one given twice, one that starts with a
-digit) is refused at that pattern. Nothing is refused with
+digit) is refused at that pattern; one that asks Process.whereis for a
+process and does not say what it takes is taken. Nothing is refused with
 the one message alone.
 
     refusals.py --record PINNED   write refusals.json.xz from the pinned command line
@@ -156,6 +157,9 @@ def verify(compiler):
             # A case or a try whose ways out are functions of no written
             # types, given where a function is taken: each is typed by what
             # it is given there.
+            departed += 1
+        elif held[key] and seen[key] == '' and held[key].endswith(': cannot infer the result type of Process.whereis here; annotate the binding it is assigned to'):
+            # The process of a name, whatever it takes, as Elixir's: a pid.
             departed += 1
         elif key in loose:
             # Some of these are programs.

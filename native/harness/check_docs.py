@@ -41,7 +41,7 @@ UNBACKED_LIST = ROOT / 'spec/doc-unbacked.json'
 # spec/doc-claims.json wholly backs, which spec/doc-unbacked.json lists. Both only
 # come down.
 FRAGMENTS = 1
-UNBACKED = 1910
+UNBACKED = 1890
 
 # The pages alchem docs writes: their text is spec/guide.json's, checked
 # there.
@@ -446,8 +446,6 @@ def commands(alchem, data=None):
 # struck, so the list only gets shorter.
 UNDOCUMENTED = {
     'Binary.build': 'what a <<...>> of sized parts is compiled to',
-    'Keyword.get_and_put': 'what Keyword.get_and_update is compiled to where its function gives {got, new}',
-    'Map.get_and_put': 'what Map.get_and_update is compiled to where its function gives {got, new}',
     'List.zip_lists': 'what List.zip is compiled to where lists are asked for',
     'Registry.via_register': 'what a {:via, Registry, {registry, key}} name is compiled to',
     'Registry.via_server': 'what a {:via, Registry, {registry, key}} name is compiled to',
@@ -459,7 +457,7 @@ KNOWN_BY = {
     'NIF.callback': ('defmodule Example do\n  use NIF\n  def main() do\n    IO.inspect(NIF.callback(&Example.main/0))\n  end\nend\n', 'Example.main/0 is no callback'),
 }
 # The most functions that may have no example. It only comes down.
-NO_EXAMPLE = 18
+NO_EXAMPLE = 17
 # Where a reader starts looking for a feature: each page must name it.
 # A page is `syntax TOPIC`, `doc NAME` (a module or function), `help` or
 # `help COMMAND`, `guide` (alchem agent-guide) or a written page's path.

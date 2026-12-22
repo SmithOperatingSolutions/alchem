@@ -208,6 +208,19 @@
   def get(n: atom, f: fn[s, r]): r do
     Process.__any(Agent._ask(Agent._find(n), 0, Process.__word(f), 5000))
   end
+#: get_named/3 needs _ask/4 _find/1
+  def get_named(n: atom, f: fn[s, r], ms: integer): r do
+    Process.__any(Agent._ask(Agent._find(n), 0, Process.__word(f), ms))
+  end
+#: update_named/3 needs _ask/4 _find/1
+  def update_named(n: atom, f: fn[s, s], ms: integer): atom do
+    Agent._ask(Agent._find(n), 1, Process.__word(f), ms)
+    :ok
+  end
+#: get_and_update_named/3 needs _ask/4 _find/1
+  def get_and_update_named(n: atom, f: fn[s, tuple[r, s]], ms: integer): r do
+    Process.__any(Agent._ask(Agent._find(n), 2, Process.__word(f), ms))
+  end
 #: update/3 needs _ask/4
   def update(a: agent[s], f: fn[s, s], ms: integer): atom do
     Agent._ask(a.at, 1, Process.__word(f), ms)
@@ -252,14 +265,50 @@
 # an agent started and stopped with no call between, by a process that
 # then went on without waiting, never ran, and kept its stack; a hundred
 # thousand of them were a program's whole address space.)
-#: stop/1 needs Process._halt_as/2 Process._await/3 Process._g/0
+#: stop/1 needs _ended_as/3
   def stop(a: agent[s]): atom do
-    if Process._halt_as(a.at, "normal") do
-      g = Process._g()
-      c = Sys.peek(g)
-      if c != a.at do Process._await(g, c, a.at) end
-      :ok
-    else raise("no process: the agent is not alive") end
+    Agent._ended_as(a.at, "normal", -1)
+  end
+# By its name, and with the reason it ends with and how long to wait for
+# the end (Elixir's third, -1 or :infinity for without end).
+#: stop_named/1 needs _find/1 _ended_as/3
+  def stop_named(n: atom): atom do
+    Agent._ended_as(Agent._find(n), "normal", -1)
+  end
+#: stop/2 exact needs _ended_as/3 Atom.to_string/1
+  def stop(a: agent[s], reason: atom): atom do
+    Agent._ended_as(a.at, Atom.to_string(reason), -1)
+  end
+#: stop/2 form 2 exact needs _find/1 _ended_as/3 Atom.to_string/1
+  def stop(n: atom, reason: atom): atom do
+    Agent._ended_as(Agent._find(n), Atom.to_string(reason), -1)
+  end
+#: stop/3 exact needs _ended_as/3 Atom.to_string/1
+  def stop(a: agent[s], reason: atom, ms: integer): atom do
+    Agent._ended_as(a.at, Atom.to_string(reason), ms)
+  end
+#: stop/3 form 2 exact needs _find/1 _ended_as/3 Atom.to_string/1
+  def stop(n: atom, reason: atom, ms: integer): atom do
+    Agent._ended_as(Agent._find(n), Atom.to_string(reason), ms)
+  end
+#: _ended_as/3 needs Process._cancel/4 Process._check/1 Process._joined/3 Process._lcut/2 Process._lhas/4 Process._g/0
+  def _ended_as(q: integer, reason: string, ms: integer): atom do
+    g = Process._g()
+    Process._check(g)
+    if Sys.peek(q + 56) + Sys.peek(q + 376) != 0 do raise("no process: the agent is not alive") end
+    c = Sys.peek(g)
+    # (An end that is not normal reaches those linked to the agent; a normal
+    # one a caller that traps exits alone, so the link is cut before it.)
+    x = if reason == "normal" and Sys.peek(c + 312) != 1 do Process._lhas(Sys.peek(c + 224), q, Sys.peek(q + 224), c) else 0 end
+    if x != 0 do
+      Process._lcut(g, Sys.peek(x + 16))
+      Process._lcut(g, x)
+    end
+    Process._cancel(g, q, Process.__word(reason), 0)
+    if c != q do
+      if Process._joined(g, q, ms) == 0 do raise("the agent did not stop in " <> Integer.to_string(ms) <> " milliseconds") end
+    end
+    :ok
   end
 # The child spec of {Agent, fun} in a supervisor's children, as Elixir's:
 # an agent whose state the function gives, linked to the supervisor.

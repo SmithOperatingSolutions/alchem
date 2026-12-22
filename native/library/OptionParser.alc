@@ -160,3 +160,69 @@
       end
     end
   end
+# System.cmd and System.shell with Elixir's options: cd: a directory, env:
+# the names and values of variables, a value nil taking one away,
+# stderr_to_stdout: whether what is written to standard error comes too, and
+# parallelism:, which says nothing here. (Here and not in System, a mention
+# of which would then bring what runs a command, and grow every program that
+# reads its arguments: generate-prelude.py, extras.)
+#: cmd_given/3 needs System.cmd/3 cmd_options/3 without_env/2
+  def cmd_given(c: string, a: list[string], o: list[tuple[atom, Binary.Cmd_option__tagged]]): tuple[string, integer] do
+    texts: list[tuple[atom, string]] = []
+    names: list[string] = []
+    {given, gone} = OptionParser.cmd_options(o, texts, names)
+    OptionParser.without_env(gone, fn -> System.cmd(c, a, given) end)
+  end
+#: shell_given/2 needs cmd_given/3
+  def shell_given(c: string, o: list[tuple[atom, Binary.Cmd_option__tagged]]): tuple[string, integer] do
+    if Sys.windows() == 1 do OptionParser.cmd_given("cmd", ["/c", c], o) else OptionParser.cmd_given("sh", ["-c", c], o) end
+  end
+#: cmd_options/3 needs cmd_options/3 cmd_env/3
+  def cmd_options(o: list[tuple[atom, Binary.Cmd_option__tagged]], texts: list[tuple[atom, string]], gone: list[string]): tuple[list[tuple[atom, string]], list[string]] do
+    case o do
+      [] -> {texts, gone}
+      [{k, v} | rest] ->
+        {more, less} = case v do
+          Binary.Cmd_option__tagged.__string__1(t) -> {texts ++ [{k, t}], gone}
+          Binary.Cmd_option__tagged.__boolean__1(b) ->
+            if not (k in [:stderr_to_stdout, :parallelism]) do raise("System.cmd: #{k}: is not true or false") end
+            {if k == :stderr_to_stdout do texts ++ [{k, if b do "true" else "false" end}] else texts end, gone}
+          Binary.Cmd_option__tagged.__list_tuple_string_string____1(l) -> OptionParser.cmd_env(k, Enum.map(l, fn p -> {elem(p, 0), some(elem(p, 1))} end), {texts, gone})
+          Binary.Cmd_option__tagged.__list_tuple_string_option_string_____1(l) -> OptionParser.cmd_env(k, l, {texts, gone})
+          Binary.Cmd_option__tagged.__list_tuple_string_atom____1(l) ->
+            nothing: option[string] = none
+            OptionParser.cmd_env(k, Enum.map(l, fn p -> {elem(p, 0), nothing} end), {texts, gone})
+          Binary.Cmd_option__tagged.__map_string_string___1(m) -> OptionParser.cmd_env(k, Enum.map(Map.to_list(m), fn p -> {elem(p, 0), some(elem(p, 1))} end), {texts, gone})
+        end
+        OptionParser.cmd_options(rest, more, less)
+    end
+  end
+#: cmd_env/3
+  def cmd_env(k: atom, pairs: list[tuple[string, option[string]]], done: tuple[list[tuple[atom, string]], list[string]]): tuple[list[tuple[atom, string]], list[string]] do
+    if k != :env do raise("System.cmd: #{k}: takes no list of names and values") end
+    Enum.reduce(pairs, done, fn p, sofar ->
+      case elem(p, 1) do
+        some(v) -> {elem(sofar, 0) ++ [{:env, elem(p, 0) <> "=" <> v}], elem(sofar, 1)}
+        none -> {elem(sofar, 0), elem(sofar, 1) ++ [elem(p, 0)]}
+      end
+    end)
+  end
+# What f gives while the program's environment is without the names, which
+# are put back after it.
+#: without_env/2 needs without_env/2 System.delete_env/1 System.put_env/2
+  def without_env(names: list[string], f: fn[a]): a do
+    case names do
+      [] -> f()
+      [n | rest] ->
+        case System.get_env(n) do
+          none -> OptionParser.without_env(rest, f)
+          some(held) ->
+            System.delete_env(n)
+            try do
+              OptionParser.without_env(rest, f)
+            after
+              System.put_env(n, held)
+            end
+        end
+    end
+  end

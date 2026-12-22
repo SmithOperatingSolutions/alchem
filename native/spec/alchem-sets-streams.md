@@ -48,9 +48,13 @@ list was).
   how `Stream.map` and most others pass elements on without allocating:
   state is kept in `some` records that are written over. A context is
   `some(function)`: what to do when the stream is read no further. Only
-  `Stream.resource` adds to it (its `after` function); whoever starts a
-  stream ends the context when it stops reading, whether the stream ended
-  or not.
+  `Stream.resource` and `Stream.transform/4,5` add to it (their last
+  function); whoever starts a stream ends the context when it stops
+  reading, whether the stream ended or not. `Stream.turning/5`, which both
+  are with the tuples Elixir's functions give, starts what it reads under
+  a context of its own, so that is closed before its own last function is
+  called, and calls that before a failure of a function given to it goes
+  on.
 - Every `Stream` function of the pinned library except `Stream.publish`
   (below), with the pinned behaviour in the cases probed:
   negative counts of `take` and `drop`, `nth` 0, the partial last chunk of
@@ -167,8 +171,9 @@ to the file as it passes.
   write. (`Enum.max_by`, `min_by` and `min` and `max` with functions compare
   as they read, and `sort_by` and `min_max_by` read everything first, as
   upstream does: `alchem-ordering.md`.)
-- A failure that ends the reading of a stream does not run the `after` of a
-  `Stream.resource`, whether it ends the program or a `try` takes it; nor
+- A failure in what reads a stream does not run the `after` of a
+  `Stream.resource`, whether it ends the program or a `try` takes it (one in
+  its own functions does, where they give Elixir's tuples); nor
   does a `return` from inside `for x <- stream`. `Stream.zip` of a list of
   resources that stops early ends them first to last, upstream last to
   first.
