@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Package imports, as the pinned compiler writes them: a file of a tagged
 repository read from the Go module cache, its version, its lock entry, and the
-rules a package's own imports follow. Both bundlers must agree."""
+rules a package's own imports follow. Both bundlers must agree. The lock is
+of every entry in its folder: an entry adds the lines it lacks and leaves the
+others, in whatever order and however many are bundled at once."""
+from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 import os
 from pathlib import Path
@@ -42,10 +45,95 @@ ERRORS=[
 ]
 
 
+def entry(module,*packages):
+    """A program that imports file m.alc of each package given."""
+    lines=''.join(f'  import "{package}/m.alc"\n' for package in packages)
+    return f'defmodule {module} do\n{lines}  def main() do\n    IO.puts("{module}")\n  end\nend\n'
+
+
 def write(root,files):
     for name,text in files.items():
         path=root/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(text)
     return root/'app.alc'
+
+
+def locks(both,tool,env,cache,base):
+    """The lock of a folder of several entries."""
+    many=[f'example.com/many/p{k}' for k in range(12)]
+    def published(name,version,sum_):
+        write(cache/(bundler.escaped(name)+'@'+version),{'m.alc':'defmodule P'+name.replace('/','').replace('.','')+' do\n  def one(): integer do 1 end\nend\n'})
+        hashed=cache/'cache/download'/bundler.escaped(name)/'@v'/(version+'.ziphash')
+        hashed.parent.mkdir(parents=True,exist_ok=True);hashed.write_text(sum_)
+        return f'package {name} {version} {sum_}\n'
+    one=published('example.com/one','v1.0.0','h1:one=')
+    newer=published('example.com/one','v1.1.0','h1:newer=')
+    two=published('example.com/two','v1.0.0','h1:two=')
+    files={'plain.alc':entry('Plain'),'one.alc':entry('One','example.com/one@v1.0.0'),'newer.alc':entry('Newer','example.com/one@v1.1.0'),
+           'two.alc':entry('Two','example.com/two@v1.0.0'),'all.alc':entry('All','example.com/one@v1.0.0','example.com/two@v1.0.0')}
+    def folder(name,lock=None):
+        directory=base/name;write(directory,files)
+        if lock is not None:(directory/'alchem.lock').write_bytes(lock.encode())
+        return directory
+    def held(directory):return (directory/'alchem.lock').read_bytes().decode()
+    # An entry leaves the lines of its neighbours, whichever comes first.
+    orders=[(['one.alc','two.alc','plain.alc'],one+two),(['plain.alc','two.alc','one.alc','plain.alc'],one+two),
+            (['one.alc','newer.alc','one.alc'],one+newer),(['newer.alc','two.alc','one.alc'],one+newer+two),(['all.alc','one.alc','two.alc'],one+two)]
+    for k,(entries,lines) in enumerate(orders):
+        directory=folder(f'order{k}')
+        for name in entries:assert both(directory,[name]).returncode==0,name
+        assert held(directory)==HEADER+lines,(entries,held(directory))
+    assert both(folder('none'),['plain.alc']).returncode==0 and not (base/'none/alchem.lock').exists()
+    # What nobody imports, a line of a Go module, a comment, a blank line and
+    # the line ends stay as they are, and what is new goes where it sorts.
+    kept='# Ours.\nmodule example.com/x v1.0.0 h1:abc=\n\npackage example.com/gone v9.0.0 h1:gone=\n# The last.\npackage example.com/zero v1.0.0 h1:zero=\n'
+    for k,(name,given,want) in enumerate([
+            ('plain.alc',kept,kept),
+            ('one.alc',kept,kept.replace('h1:gone=\n','h1:gone=\n'+one)),
+            ('all.alc',kept,kept.replace('h1:gone=\n','h1:gone=\n'+one+two)),
+            ('two.alc',HEADER+one.rstrip('\n'),HEADER+one+two),
+            ('two.alc',(HEADER+one).replace('\n','\r\n'),(HEADER+one+two).replace('\n','\r\n')),
+            ('one.alc','',HEADER+one)]):
+        directory=folder(f'kept{k}',given)
+        assert both(directory,[name]).returncode==0 and held(directory)==want,(name,held(directory),want)
+    # A hash that is not the lock's is an error whatever else the lock holds,
+    # two hashes for one version among them, and changes nothing.
+    for k,(name,given,locked) in enumerate([('one.alc',HEADER+'package example.com/one v1.0.0 h1:AAAA\n'+two,'h1:AAAA'),
+                                            ('all.alc',HEADER+one+'package example.com/two v1.0.0 h1:AAAA\n','h1:AAAA'),
+                                            ('one.alc',HEADER+'package example.com/one v1.0.0 h1:AAAA\n'+one,'h1:AAAA and h1:one='),
+                                            ('one.alc',HEADER+one+'package example.com/one v1.0.0 h1:AAAA\n','h1:one= and h1:AAAA')]):
+        directory=folder(f'wrong{k}',given)
+        for arguments in ([name],['--locked',name]):
+            done=both(directory,arguments)
+            assert done.returncode==1 and f'@v1.0.0 does not match alchem.lock: locked {locked}, fetched '.encode() in done.stderr and held(directory)==given,(name,done.stderr)
+        assert both(directory,['plain.alc']).returncode==0 and held(directory)==given
+    # --locked writes nothing, whether the lock has what the entry needs or not.
+    directory=folder('locked',HEADER+one)
+    for name,status in [('one.alc',0),('plain.alc',0),('two.alc',1),('newer.alc',1),('all.alc',1)]:
+        assert both(directory,['--locked',name]).returncode==status and held(directory)==HEADER+one,name
+    # A lock that is a link is written where it stands.
+    directory=folder('linked');(directory/'shared').mkdir();(directory/'shared/alchem.lock').write_text(HEADER+two)
+    (directory/'alchem.lock').symlink_to('shared/alchem.lock')
+    done=subprocess.run([str(tool),'one.alc'],capture_output=True,cwd=directory,env=env,timeout=120)
+    assert done.returncode==0 and (directory/'alchem.lock').is_symlink() and held(directory)==HEADER+one+two,(done.stderr,held(directory))
+    # One that cannot be read is an error, not a lock to write anew.
+    directory=folder('unread');(directory/'alchem.lock').mkdir()
+    done=subprocess.run([str(tool),'one.alc'],capture_output=True,cwd=directory,env=env,timeout=120)
+    assert done.returncode==1 and done.stderr.startswith(b'E_BUNDLE: alchem.lock: ') and (directory/'alchem.lock').is_dir(),done.stderr
+    # Entries bundled at once lose none of each other's lines, and one that
+    # was ended while it wrote keeps the next from its turn a few seconds.
+    lines=''.join(sorted(published(name,'v1.0.0',f'h1:{k}=') for k,name in enumerate(many)))
+    def at_once(name,left):
+        directory=base/name;write(directory,{f'e{k}.alc':entry(f'E{k}',package+'@v1.0.0') for k,package in enumerate(many)})
+        if left:(directory/'.alchem-lock-writing').write_text('ended')
+        with ThreadPoolExecutor(len(many)) as pool:
+            done=list(pool.map(lambda k:subprocess.run([str(tool),f'e{k}.alc'],capture_output=True,cwd=directory,env=env,timeout=120),range(len(many))))
+        assert all((d.returncode,d.stderr)==(0,b'') for d in done),[d.stderr for d in done]
+        assert held(directory)==HEADER+lines,(name,held(directory))
+        assert sorted(p.name for p in directory.iterdir())==sorted(['alchem.lock']+[f'e{k}.alc' for k in range(len(many))]),list(directory.iterdir())
+    with ThreadPoolExecutor(2) as pool:
+        ended=pool.submit(at_once,'ended',True)
+        for k in range(6):at_once(f'together{k}',False)
+        ended.result()
 
 
 def verify(compiler):
@@ -63,14 +151,23 @@ def verify(compiler):
         os.environ.update({name:env[name] for name in previous})
         try:
             def both(directory,arguments):
-                """The native bundler's result, which the Python bundler must equal."""
+                """The native bundler's result and the lock it leaves, which
+                the Python bundler, given the same lock, must equal."""
+                lock=directory/'alchem.lock'
+                def held():return lock.read_bytes() if lock.exists() else None
+                before=held()
                 done=subprocess.run([str(tool)]+arguments,capture_output=True,cwd=directory,env=env,timeout=120)
+                after=held()
+                if before is None:lock.unlink(missing_ok=True)
+                else:lock.write_bytes(before)
                 here=os.getcwd();os.chdir(directory)
                 try:
                     try:want=(0,bundler.bundle(arguments[-1],arguments[0]=='--locked'),b'')
                     except bundler.BundleError as error:want=(1,b'',f'E_BUNDLE: {error}\n'.encode())
                 finally:os.chdir(here)
                 assert (done.returncode,done.stdout,done.stderr)==want,(arguments,done.returncode,done.stderr,want[2])
+                assert after==held(),(arguments,'the locks differ',after,held())
+                assert not [p.name for p in directory.iterdir() if p.name.startswith('.alchem-lock')],list(directory.iterdir())
                 return done
             # A program of two local files and a package of two: the bundle, the lock and the run.
             project=base/'project';write(project,{'app.alc':APP,'local.alc':LOCAL})
@@ -88,10 +185,11 @@ def verify(compiler):
             # --locked changes nothing; without an entry it fails; Go module lines of a lock are kept.
             both(project,['--locked','app.alc'])
             (project/'alchem.lock').write_text(lock+'module example.com/x v1.0.0 h1:abc=\n');both(project,['app.alc'])
-            assert (project/'alchem.lock').read_text()==HEADER+'module example.com/x v1.0.0 h1:abc=\n'+lock[len(HEADER):],(project/'alchem.lock').read_text()
+            assert (project/'alchem.lock').read_text()==lock+'module example.com/x v1.0.0 h1:abc=\n',(project/'alchem.lock').read_text()
             (project/'alchem.lock').unlink()
             done=both(project,['--locked','app.alc'])
             assert done.stderr==b'E_BUNDLE: alchem.lock has no entry for example.com/Acme/mathkit@v1.2.0; run without --locked to update it\n' and not (project/'alchem.lock').exists(),done.stderr
+            locks(both,tool,env,cache,base)
             # A program run straight from a package keeps no lock.
             done=both(base,['example.com/Acme/mathkit@v1.2.0/tools/dev.alc'])
             image=subprocess.run([str(compiler)],input=done.stdout,capture_output=True,env={'PATH':''},timeout=120)
@@ -113,7 +211,7 @@ def verify(compiler):
             for name,value in previous.items():
                 if value is None:os.environ.pop(name,None)
                 else:os.environ[name]=value
-    print(f'PASS packages: a program importing a package from the module cache and from alchem\'s cache, its lock file, --locked, a program run from a package, {len(ERRORS)} errors; both bundlers agree')
+    print(f'PASS packages: a program importing a package from the module cache and from alchem\'s cache, its lock file, --locked, a program run from a package, {len(ERRORS)} errors; the lock of a folder of several entries, one after another and at once; both bundlers agree')
 
 
 if __name__=='__main__':verify(Path(sys.argv[1]).resolve())

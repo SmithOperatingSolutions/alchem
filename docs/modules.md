@@ -100,10 +100,11 @@ A module may name its functions `put`, `get`, `has_key`, `map`, `filter`, `reduc
 
 ## Lock file
 
-A program that uses remote packages gets an `alchem.lock` beside its entry file. It records the content hash of each remote package. Commit it.
+A program that uses remote packages gets an `alchem.lock` beside its entry file. It records the content hash of each remote package. Commit it. The programs and test files of one folder share its lock.
 
 - A remote package whose fetched content differs from its locked hash fails with `module@version does not match alchem.lock`.
-- New entries are added, and entries no longer used are removed, whenever `check`, `build` or `run` runs; a program with no remote import left has its lock file removed.
+- `check`, `build`, `run` and `test` add the packages of the program that the lock does not have yet, each at its version, and leave every other line as it is. No command removes an entry: one that nothing in the folder imports any more stays until you delete its line, as `mix.lock` keeps one.
+- A module without `main` is held to the lock in its folder when `check` reads it, and adds to it, but does not make one where there is none: the lock that counts is beside the program that imports it.
 - `--locked` on `check`, `build` or `run` writes nothing and fails if the lock lacks an entry the program needs (`alchem.lock has no entry for module@version; run without --locked to update it`). Use it in CI.
 
 The lock pins content, not just versions, so it also protects packages from hosts outside the Go checksum database (`GONOSUMDB`, `GOPRIVATE`).

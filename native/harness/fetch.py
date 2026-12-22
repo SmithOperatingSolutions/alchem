@@ -8,7 +8,8 @@ is on this machine.
 
 Checked: the archive's h1 hash as Go computes it; the lock; the cache read
 again without the network; two builds that fetch at once; a program checked
-by the command that fetches its package as by the next one; doc of a
+by the command that fetches its package as by the next one; the lock of a
+folder of several files, by each command; doc of a
 package's file; GOPROXY lists, off and fall-through; a record the database
 does not hold, a signature by another key, a tile that is not the tree's
 and a hash that differs (nothing kept); the latest tree kept, and trees grown
@@ -273,6 +274,79 @@ class Served(SimpleHTTPRequestHandler):
         return super().do_GET()
 
 
+def folder_lock(base, cache, run):
+    """alchem.lock in a folder of several files: a command adds what its
+    program lacks and leaves the lines of the others, whatever is run, in
+    whatever order and at once. A module with no main is held to it and makes
+    none, and --locked writes nothing."""
+    def published(name):
+        kept = cache / f'packages/example.test/{name}@v1.0.0'
+        (kept / 'files').mkdir(parents=True)
+        (kept / 'h1').write_text(f'h1:{name}=\n')
+        (kept / 'files/m.alc').write_text(f'defmodule {name.capitalize()} do\n  def name(): string do "{name}" end\nend\n')
+        return f'package example.test/{name} v1.0.0 h1:{name}=\n'
+
+    def program(name):
+        return f'defmodule Main do\n  import "example.test/{name}@v1.0.0/m.alc"\n\n  def main() do\n    IO.puts({name.capitalize()}.name())\n  end\nend\n'
+
+    def test_of(name, k):
+        return f'defmodule T{k}Test do\n  import "example.test/{name}@v1.0.0/m.alc"\n\n  test "named" do\n    assert {name.capitalize()}.name() == "{name}"\n  end\nend\n'
+    names = ['alpha', 'beta', 'gamma', 'delta', 'eta']
+    lines = {name: published(name) for name in names}
+    folder = base / 'folder'
+    folder.mkdir()
+    lock = folder / 'alchem.lock'
+    plain = 'defmodule Main do\n  def main() do\n    IO.puts("plain")\n  end\nend\n'
+    plain_test = 'defmodule PlainTest do\n  test "plain" do\n    assert 1 + 1 == 2\n  end\nend\n'
+    module = 'defmodule Mod do\n  import "example.test/alpha@v1.0.0/m.alc"\n\n  def said(): string do Alpha.name() end\nend\n'
+    for name, text in {'alpha.alc': program('alpha'), 'beta.alc': program('beta'), 'plain.alc': plain, 'mod.alc': module, 'plain_test.alc': plain_test,
+                       'beta_test.alc': test_of('beta', 0), 'script.exs': 'IO.puts("script")\n'}.items():
+        (folder / name).write_text(text)
+
+    def held(arguments, want, status=0):
+        done = run(folder, arguments)
+        assert done[0] == status, (arguments, done)
+        assert (lock.read_text() if lock.exists() else '') == want, (arguments, lock.read_text() if lock.exists() else '', want)
+        assert not [p.name for p in folder.iterdir() if p.name.startswith('.alchem-lock')], list(folder.iterdir())
+        return done[2] + done[1]
+    # A module makes no lock of its own.
+    held(['check', 'mod.alc'], '')
+    assert 'no alchem.lock beside ' in held(['check', '--locked', 'mod.alc'], '', 1)
+    # Each command leaves the lines of a neighbour, and its own are added.
+    alpha = HEADER + lines['alpha']
+    held(['run', 'alpha.alc'], alpha)
+    for command in (['run'], ['build', '-o', 'made'], ['check']):
+        held(command + ['plain.alc'], alpha)
+    for arguments in (['script.exs'], ['test', 'plain_test.alc'], ['check', 'mod.alc'], ['check', '--locked', 'mod.alc']):
+        held(arguments, alpha)
+    for command in (['run'], ['build', '-o', 'made'], ['check'], ['test']):
+        lock.write_text(alpha)
+        both = alpha + lines['beta']
+        held(command + ['beta_test.alc' if command == ['test'] else 'beta.alc'], both)
+        held(['run', 'alpha.alc'], both)
+        held(['run', '--locked', 'plain.alc'], both)
+    # --locked adds nothing, and another hash is refused, by a module too.
+    lock.write_text(alpha)
+    for command in (['run'], ['build', '-o', 'made'], ['check']):
+        assert 'alchem.lock has no entry for example.test/beta@v1.0.0; run without --locked to update it' in held(command + ['--locked', 'beta.alc'], alpha, 1)
+    wrong = HEADER + 'package example.test/alpha v1.0.0 h1:AAAA\n' + lines['beta']
+    lock.write_text(wrong)
+    for arguments in (['run', 'alpha.alc'], ['build', '-o', 'made', 'alpha.alc'], ['check', 'alpha.alc'], ['check', 'mod.alc'], ['check', '--locked', 'mod.alc']):
+        assert 'example.test/alpha@v1.0.0 does not match alchem.lock: locked h1:AAAA, fetched h1:alpha=' in held(arguments, wrong, 1), arguments
+    held(['run', 'beta.alc'], wrong)
+    # Test files run at once, each with a package of its own, and one with none.
+    tests = folder / 'tests'
+    tests.mkdir()
+    for k, name in enumerate(names):
+        (tests / f't{k}_test.alc').write_text(test_of(name, k))
+    (tests / 'plain_test.alc').write_text(plain_test)
+    for jobs in ('6', '1'):
+        status, out, err = run(folder, ['test', '-jobs', jobs, 'tests'])
+        assert status == 0 and '6 tests, 0 failures' in out, (out, err)
+        assert (tests / 'alchem.lock').read_text() == HEADER + ''.join(sorted(lines.values())), (jobs, (tests / 'alchem.lock').read_text())
+        (tests / 'alchem.lock').unlink()
+
+
 def verify(compiler):
     spec = spec_from_file_location('build_alchem', ROOT / 'scripts/build-alchem.py')
     builder = module_from_spec(spec)
@@ -364,6 +438,7 @@ def verify(compiler):
             (first / 'first_test.alc').write_text(FIRST_TEST)
             status, out, err = run(first, ['test', 'first_test.alc'], ALCHEM_CACHE=str(base / 'cache-first-test'))
             assert status == 0 and '1 test, 0 failures' in out, (status, out, err)
+            folder_lock(base, cache, run)
             # One that cannot be fetched is asked for once.
             Served.asked.clear()
             (first / 'absent.alc').write_text(FIRST['main.alc'][0].replace('tagged@v1.0.0', 'tagged@v9.9.9'))

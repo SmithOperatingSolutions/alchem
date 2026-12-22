@@ -682,10 +682,11 @@ defmodule AlchemCommand do
 
   # The bundle of a file, each package the bundler finds in no cache
   # fetched (AlchemFetch) and the file bundled again; a package that cannot
-  # be fetched is said where the bundler says it is missing.
+  # be fetched is said where the bundler says it is missing. The lock is the
+  # one beside named, the file the command was given (Bundler.bundle_read).
   def fetched_bundle(file: string, locked: boolean, tries: integer): tuple[integer, string] do
     empty: map[string, string] = %{}
-    bundle_sources(file, locked, tries, empty)
+    bundle_sources(file, file, locked, tries, empty)
   end
   # A file's text with the lines its strings hold marked for the bundler.
   def lines_held(given: result[string, string]): result[string, string] do
@@ -694,13 +695,13 @@ defmodule AlchemCommand do
       error(why) -> error(why)
     end
   end
-  def bundle_sources(file: string, locked: boolean, tries: integer, sources: map[string, string]): tuple[integer, string] do
-    bundled = Bundler.bundle_read(file, locked, fn(p: string): result[string, string] do lines_held(AlchemCheck.bundle_source(p, sources)) end)
+  def bundle_sources(file: string, named: string, locked: boolean, tries: integer, sources: map[string, string]): tuple[integer, string] do
+    bundled = Bundler.bundle_read(file, named, locked, fn(p: string): result[string, string] do lines_held(AlchemCheck.bundle_source(p, sources)) end)
     missing = if elem(bundled, 0) == 0 or tries >= 64 do none else Regex.run(~r/: fetch ([^@ ]+)@([^ :]+): not in the package cache$/, String.trim_trailing(elem(bundled, 1), "\n")) end
     case missing do
       some([_, path, version]) ->
         case AlchemFetch.package(path, version) do
-          ok(_) -> bundle_sources(file, locked, tries + 1, sources)
+          ok(_) -> bundle_sources(file, named, locked, tries + 1, sources)
           error(why) -> {elem(bundled, 0), String.replace(elem(bundled, 1), "not in the package cache", why)}
         end
       _ -> bundled
@@ -728,7 +729,7 @@ defmodule AlchemCommand do
     # A test driver can differ from its source. Only reuse modules at
     # their original paths. Remote packages are read by the bundler.
     AlchemJson.mark("bundle<")
-    bundled = bundle_sources(file, locked, 0, sources)
+    bundled = bundle_sources(file, origin, locked, 0, sources)
     AlchemJson.mark("bundle>")
     if followed or elem(bundled, 0) != 0 do {bundled, found, made} else
       if again do checked_bundle(file, locked, origin, false) else
