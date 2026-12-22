@@ -372,6 +372,9 @@ defmodule AlchemTyping do
     # Those that end in calls of each other in turn, each with what is
     # written of all of them (turns_of): they give one type.
     turns: map[string, Turn]
+    # Whether what is typed comes after a value of the same expression that
+    # is not typed yet (each): what it learns stands under what comes before.
+    late: boolean = false
   end
   # Functions that end in calls of each other in turn: the first of them as
   # the program writes them, all of them, whether each way out of any is
@@ -414,7 +417,13 @@ defmodule AlchemTyping do
   end
 
   def note(c: Ctx, n: Note): boolean do
-    Agent.update(c.notes, fn held -> [n | held] end)
+    kept = if not c.late do n else
+      case n do
+        Note.named(name, types) -> Note.named("late:" <> String.replace_prefix(name, "late:", ""), types)
+        _ -> n
+      end
+    end
+    Agent.update(c.notes, fn held -> [kept | held] end)
     true
   end
 
@@ -3172,14 +3181,13 @@ defmodule AlchemTyping do
     end)
   end
   # (A walk that only learns names goes on past a value it cannot type yet,
-  # as past a statement, where a function was given only an empty list or
-  # map so far: {f([]), f([1])}.)
+  # as past a statement: {f([]), f([1])}.)
   def each(c: Ctx, es: list[AlchemJson.J], scope: map[string, string], wants: list[string], f: Flow): result[tuple[list[string], Flow], tuple[string, string]] do
     start: result[tuple[list[string], Flow], tuple[string, string]] = ok({none_strings(), f})
     Enum.reduce(Enum.zip(es, wants), start, fn {e, w}, sofar ->
       case sofar do
         error(s) ->
-          if c.gathering and Map.has_key?(c.names, "empties") do ex(c, e, scope, w, false, f) end
+          if c.gathering do ex(%Ctx{c | late: true}, e, scope, w, false, f) end
           error(s)
         ok({ts, now}) ->
           case ex(c, e, scope, w, false, now) do
@@ -3636,7 +3644,7 @@ defmodule AlchemTyping do
       elems = Enum.reduce(Enum.drop(args, led(c, e, args, given)), start, fn arg, sofar ->
         case sofar do
           error(s) ->
-            if c.gathering and Map.has_key?(c.names, "empties") do ex(c, arg, scope, given, false, f) end
+            if c.gathering do ex(%Ctx{c | late: true}, arg, scope, given, false, f) end
             error(s)
           ok({elem, now}) ->
             case fetch_mixed(c, arg, scope, elem, now, "list") do
@@ -3838,7 +3846,7 @@ defmodule AlchemTyping do
     end
     nilled = Map.has_key?(names, "struct-nil:" <> record <> "." <> field_name)
     # (Or given a value and later nil.)
-    if nilled and nil_joined?(typ) do "option[" <> typ <> "]" else
+    if (nilled or later == "option[" <> typ <> "]") and nil_joined?(typ) do "option[" <> typ <> "]" else
     if typ == "atom" and nilled and later != "" and later != "atom" do (if String.starts_with?(later, "option[") do later else "option[" <> later <> "]" end) else typ end
     end
   end
@@ -14275,6 +14283,15 @@ defmodule AlchemTyping do
     optional = if not nilled do "" else
       if length(beside) == 1 and length(given) == 2 and nil_joined?(hd(beside)) do "option[" <> hd(beside) <> "]" else mixed_optional(given) end
     end
+    # (Or a tuple, a list or a map a part of which was nil so far, and may
+    # be nil: {s, n, k} where k is given nil and 7.)
+    refined = if length(given) == 2 and optional == "" do nil_refined(hd(given), List.last(given, "")) else "" end
+    if refined != "" do
+      # (A list of what may be nil, as one nil was written in: a third type
+      # makes it a list of any type that may be, inferred.)
+      if String.starts_with?(refined, "list[option[") do note(c, Note.named("nil-param:" <> key, ["nil"])) end
+      note(c, Note.named("union:" <> key, [refined]))
+    else
     # (Nil given here joins it as nil given by the call that types it does,
     # nil-param:, so a third type makes it a type variable, inferred.)
     if optional != "" and nil_handed?(c, a) do note(c, Note.named("nil-param:" <> key, ["nil"])) end
@@ -14313,6 +14330,7 @@ defmodule AlchemTyping do
         end
         end
         end
+    end
     end
     end
   end
@@ -15075,7 +15093,6 @@ defmodule AlchemTyping do
     made = Enum.map(Enum.zip(filled, its(e, "Args")), fn {t, a} -> if t != "" or not (empty_literal?(a) or empty_set?(a)) do t else if empty_set?(a) do "set[integer]" else if tx(a, "Kind") == "list" do "list[atom]" else "map[atom,integer]" end end end end)
     if not ("" in made) do
       note(c, Note.named("params-empty:" <> tx(fun, "Name"), made))
-      note(c, Note.named("empties", none_strings()))
       nils_noted(c, tx(fun, "Name"), its(e, "Args"))
     end
     true
@@ -17503,6 +17520,27 @@ defmodule AlchemTyping do
       if "" in joined or (head == "map" and hd(joined) != hd(parts)) or other != head do "" else head <> "[" <> Enum.join(joined, ",") <> "]" end
     end
   end
+  # Two types of one build, parts of which are an atom in the one, nil given
+  # there, and may be nil in the other: with those that may be. "" where
+  # they differ otherwise.
+  def nil_refined(a: string, b: string): string do
+    {head, parts} = split(a)
+    {_, others} = split(b)
+    if not same_built?(a, b) do "" else
+      joined = Enum.map(Enum.zip(parts, others), fn {x, y} ->
+        if x == y do x else
+          if y == "option[" <> x <> "]" do y else
+          if x == "option[" <> y <> "]" do x else
+          if x == "atom" and String.starts_with?(y, "option[") do y else
+            if y == "atom" and String.starts_with?(x, "option[") do x else nil_refined(x, y) end
+          end
+          end
+          end
+        end
+      end)
+      if "" in joined do "" else head <> "[" <> Enum.join(joined, ",") <> "]" end
+    end
+  end
   # Two tuples of as many places, two lists or two maps.
   def same_built?(a: string, b: string): boolean do
     {head, parts} = split(a)
@@ -19608,10 +19646,30 @@ defmodule AlchemTyping do
     Agent.stop(holder)
     {said, made}
   end
+  # Whether a parameter, FUNCTION:PLACE, is typed an atom.
+  def atom_typed?(names: map[string, list[string]], place: string): boolean do
+    parts = String.split(place, ":")
+    index = case Integer.parse(List.last(parts, "")) do
+      ok(n) -> n
+      error(_) -> 0
+    end
+    Enum.at(Map.get(names, "params:" <> hd(parts), none_strings()), index, "") == "atom"
+  end
   def learned_names(made: list[Note], names: map[string, list[string]]): map[string, list[string]] do
-    Enum.reduce(made, names, fn n, sofar ->
+    first = Enum.reduce(made, names, fn n, sofar ->
       case n do
-        Note.named(name, types) -> if Map.has_key?(sofar, name) do params_learned(sofar, name, types) else Map.put(sofar, name, types) end
+        Note.named(name, types) -> if String.starts_with?(name, "late:") do sofar else (if Map.has_key?(sofar, name) do params_learned(sofar, name, types) else Map.put(sofar, name, types) end) end
+        _ -> sofar
+      end
+    end)
+    # (What came after a value not typed yet, each: where nothing before it
+    # said, the first of them.)
+    Enum.reduce(Enum.reverse(made), first, fn n, sofar ->
+      case n do
+        Note.named(late, types) when String.starts_with?(late, "late:") ->
+          name = String.replace_prefix(late, "late:", "")
+          # (That nil was given: not of a parameter an atom types.)
+          if Map.has_key?(sofar, name) or (String.starts_with?(name, "nil-param:") and atom_typed?(first, String.replace_prefix(name, "nil-param:", ""))) do sofar else Map.put(sofar, name, types) end
         _ -> sofar
       end
     end)
