@@ -72,10 +72,11 @@
   def mkdir(p: string): result[tuple[], string] do
     Sys.done(Sys.at(258, -100, p, 0o755, 0), "mkdir", p)
   end
+# (What stands there and is no directory is one that cannot be gone into.)
 #: mkdir_p/1 needs Sys.done/3 Sys.mkdirs/2
   def mkdir_p(p: string): result[tuple[], string] do
     r = Sys.mkdirs(p, 0o755)
-    Sys.done(elem(r, 0), "mkdir", elem(r, 1))
+    Sys.done(if elem(r, 0) == -17 do -20 else elem(r, 0) end, "mkdir", elem(r, 1))
   end
 # What the system holds of a descriptor, written to the disk. A disk that
 # cannot be told to write all it holds (macOS, where 74 asks for that) is
@@ -261,7 +262,9 @@
     t = Sys.state() + 512
     Sys.call(228, 0, t)
     Sys.copy(t + 16, t, 16)
-    fd = if Sys.at(280, -100, p, t, 0) < 0 do Sys.open(p, 65, 0o644) else -9 end
+    r = Sys.at(280, -100, p, t, 0)
+    # (A file is made where there is none, and nowhere else.)
+    fd = if r == -2 do Sys.open(p, 65, 0o644) else if r < 0 do r else -9 end end
     if fd == -9 do ok({}) else if fd < 0 do error(Sys.fail("open", p, fd)) else Sys.done(Sys.call(3, fd), "close", p) end end
   end
 # os.Getwd: $PWD when it names the working directory, else what the kernel
@@ -299,9 +302,19 @@
       error(e) -> raise(Kernel._carrying("File.Error", "could not get current working directory: " <> File._reason_text(e)))
     end
   end
-#: cp/2 needs Sys.done/3 Sys.fail/3 Sys.open/3 Sys.put/3 Sys.state/0
+# A file open to read, or the error: a directory is none, which is said
+# before anything is written.
+#: _source/1 needs Sys.kind/0 Sys.open/3 Sys.stat/2
+  def _source(p: string): integer do
+    s = Sys.open(p, 0, 0)
+    if s >= 0 and Sys.stat(p, 1) == 0 and Sys.kind() == 4 do
+      Sys.call(3, s)
+      -21
+    else s end
+  end
+#: cp/2 needs _source/1 Sys.done/3 Sys.fail/3 Sys.open/3 Sys.put/3 Sys.state/0
   def cp(a: string, b: string): result[tuple[], string] do
-    s = Sys.open(a, 0, 0)
+    s = File._source(a)
     d = if s < 0 do 0 else Sys.open(b, 578, 0o666) end
     e = if s < 0 or d < 0 do "" else cp_pour(s, d, a, b, 0) end
     if s >= 0 do Sys.call(3, s) end
@@ -332,13 +345,30 @@
 # is in it, which comes last name first (Elixir's do_rm_rf puts each path
 # before those removed before it), joined to it with / on every system;
 # none when nothing is there.
-#: rm_rf/1 needs _listed/1 _rm_rf/1
+# What cannot be removed is said of the path given, as Elixir says it: of a
+# directory, that it is not empty.
+#: rm_rf/1 needs _listed/1 _rm_rf/1 _whole/2 rm/1 rmdir/1 Sys.kind/0 Sys.stat/2 Sys.fail/3
   def rm_rf(p: string): result[list[string], string] do
-    l = File._listed(p)
-    case File._rm_rf(p) do
-      ok(_) -> ok(l)
-      error(e) -> error(e)
-    end
+    File._whole(p, "File.rm_rf/1")
+    k = Sys.stat(p, 0)
+    if k == -2 or k == -20 do ok([]) else if k < 0 do error(Sys.fail("remove", p, k)) else
+      l = File._listed(p)
+      case File._rm_rf(p) do
+        ok(_) -> ok(l)
+        error(e) ->
+          if Sys.stat(p, 0) != 0 do ok(l) else
+            case (if Sys.kind() == 4 do File.rmdir(p) else File.rm(p) end) do
+              ok(_) -> ok(l)
+              error(why) -> error(if String.starts_with?(e, "RemoveAll ") do e else why end)
+            end
+          end
+      end
+    end end
+  end
+#: _whole/2 needs Kernel._carrying/2
+  def _whole(p: string, name: string): integer do
+    if String.contains?(p, "\x00") do raise(Kernel._carrying("ArgumentError", "cannot execute " <> name <> " for path with null byte, got: " <> inspect(p))) end
+    0
   end
 #: _listed/1 needs ls/1 Enum.flat_map/2 Enum.reverse/1 String.ends_with?/2 Sys.kind/0 Sys.stat/2
   def _listed(p: string): list[string] do
@@ -370,28 +400,23 @@
     end
   end
 # filepath.WalkDir from a to b: the paths written, last first, as Elixir's
-# do_cp_r puts each before those written before it. Where b is a file and a
-# a directory, Elixir makes b's directory, which is there, and fails on the
-# first file it would write in it: so does this.
-#: cp_r/2 needs Path._tidy/2 Sys.got/0 Sys.pad/0 Sys.walk/2 Sys.why/3 dir?/1 regular?/1 ls/1 Enum.reverse/1
+# do_cp_r puts each before those written before it. Nothing is copied into
+# itself.
+#: cp_r/2 needs _whole/2 Path._tidy/2 Path.expand/1 Path.split/1 Sys.got/0 Sys.pad/0 Sys.walk/2 Sys.why/3 Enum.reverse/1
   def cp_r(a: string, b: string): result[list[string], string] do
+    File._whole(a, "File.cp_r/3")
+    File._whole(b, "File.cp_r/3")
+    from = Path.split(Path.expand(a))
+    to = Path.split(Path.expand(b))
+    inward = length(to) > length(from) and Enum.take(to, length(from)) == from
     Sys.pad()
-    d = Path._tidy(b, ".")
-    r = Sys.walk(a, d)
+    r = if inward do {-22, "copy", b} else Sys.walk(a, Path._tidy(b, ".")) end
     l = String.split(Sys.got(), "\x00")
     # filepath.WalkDir names what it finds with the system's separator.
     w = Enum.reverse(Enum.take(l, length(l) - 1))
     if elem(r, 0) < 0 do
-      inside = if File.regular?(d) and File.dir?(a) do
-        case File.ls(a) do
-          ok([first | _]) -> some(d <> "/" <> first)
-          _ -> none
-        end
-      else none end
-      case inside do
-        some(f) -> error(Sys.why("mkdir", f, -20))
-        none -> error(Sys.why(elem(r, 1), elem(r, 2), elem(r, 0)))
-      end
+      why = Sys.why(elem(r, 1), elem(r, 2), elem(r, 0))
+      error(if String.contains?(why, ": ") do why else elem(r, 1) <> " " <> elem(r, 2) <> ": " <> why end)
     else ok(if Sys.windows() == 1 do Enum.map(w, fn x -> String.replace(x, "/", "\\") end) else w end) end
   end
 #: write/3 exact needs Enum.all?/2 Sys.open/3 Sys.put/3 Sys.why/3
@@ -407,14 +432,17 @@
     at: integer
     path: string
   end
-#: open/2 needs Enum.all?/2 Sys.open/3 Sys.why/3
+#: open/2 needs Enum.all?/2 Sys.kind/0 Sys.open/3 Sys.stat/2 Sys.why/3
   def open(p: string, m: list[atom]): result[file, string] do
     if not Enum.all?(m, fn x -> x in [:read, :write, :append, :exclusive, :utf8, :binary] end) do raise("File.open takes :read, :write, :append, :exclusive, :utf8 and :binary") end
     w = :write in m or :append in m
     r = length(m) == 0 or :read in m
     fd = Sys.open(p, (if w or :exclusive in m do 64 else 0 end) + (if :write in m and not r do 512 else 0 end) + (if :append in m do 1024 else 0 end) + (if :exclusive in m do 128 else 0 end) + (if w do if r do 2 else 1 end else 0 end), 0o644)
     h = Sys.addr(String.duplicate("\x00", 40))
-    if fd < 0 do error(Sys.why("open", p, fd)) else
+    # (A directory is no file to read.)
+    held = fd >= 0 and Sys.stat(p, 1) == 0 and Sys.kind() == 4
+    if held do Sys.call(3, fd) end
+    if fd < 0 or held do error(Sys.why("open", p, if held do -21 else fd end)) else
       Sys.poke(h, fd)
       Sys.poke(h + 32, Sys.call(9, 0, 4096, 3, 34, -1, 0))
       ok(%file{at: h, path: p})
@@ -479,14 +507,14 @@
       end
     end
   end
-#: stream_text/2 needs Sys.got/0 Sys.load/1 Sys.open/3 Sys.pad/0 Sys.q/1 Kernel._carrying/2
+#: stream_text/2 needs _reason_text/1 Sys.got/0 Sys.load/1 Sys.open/3 Sys.pad/0 Kernel._carrying/2
   def stream_text(p: string, place: integer): string do
     fd = Sys.open(p, 0, 0)
     Sys.pad()
     r = if fd < 0 do 0 else Sys.load(fd) end
-    if fd < 0 do Stream.__fail(place, Kernel._carrying("File.Error", "could not stream " <> Sys.q(p) <> ": " <> Sys.errno(0 - fd))) end
+    if fd < 0 do Stream.__fail(place, Kernel._carrying("File.Error", "could not stream " <> inspect(p) <> ": " <> File._reason_text("open: " <> Sys.errno(0 - fd)))) end
     Sys.call(3, fd)
-    if r < 0 do Stream.__fail(place, Kernel._carrying("File.Error", "could not stream " <> Sys.q(p) <> ": " <> Sys.errno(0 - r))) end
+    if r < 0 do Stream.__fail(place, Kernel._carrying("File.Error", "could not stream " <> inspect(p) <> ": " <> File._reason_text("read: " <> Sys.errno(0 - r)))) end
     Sys.got()
   end
 # The rest of Elixir's File. A function that ends in ! fails as Elixir's
@@ -541,9 +569,9 @@
   def copy(a: string, b: string): result[integer, string] do
     File.copy(a, b, -1)
   end
-#: copy/3 needs Sys.fail/3 Sys.open/3 Sys.put/3 Sys.state/0
+#: copy/3 needs _source/1 Sys.fail/3 Sys.open/3 Sys.put/3 Sys.state/0
   def copy(a: string, b: string, most: integer): result[integer, string] do
-    s = Sys.open(a, 0, 0)
+    s = File._source(a)
     d = if s < 0 do 0 else Sys.open(b, 578, 0o666) end
     r = if s < 0 or d < 0 do {0, ""} else copy_pour(s, d, a, b, most, 0) end
     if s >= 0 do Sys.call(3, s) end
@@ -563,36 +591,62 @@
   end
 # copy! and open! fail as Elixir's File.CopyError and File.Error, with
 # their messages, which the failure carries (Kernel._carrying).
-#: copy!/2 needs copy/3 _reason_text/1 Kernel._carrying/2 Sys.q/1
+#: copy!/2 needs copy/3 _reason_text/1 Kernel._carrying/2
   def copy!(a: string, b: string): integer do
     case File.copy(a, b, -1) do
       ok(n) -> n
-      error(e) -> raise(Kernel._carrying("File.CopyError", "could not copy from " <> Sys.q(a) <> " to " <> Sys.q(b) <> ": " <> File._reason_text(e)))
+      error(e) -> raise(Kernel._carrying("File.CopyError", "could not copy from " <> inspect(a) <> " to " <> inspect(b) <> ": " <> File._reason_text(e)))
     end
   end
 # What a function that ends in ! fails with, as Elixir's File.Error says
 # it: could not read file "path": the system's reason; and of two paths
 # its File.CopyError, File.RenameError and File.LinkError: could not copy
 # from "a" to "b": the reason (a link from the new name to the one there).
-#: _could_not/3 needs _reason_text/1 Kernel._carrying/2 Sys.q/1
+#: _could_not/3 needs _reason_text/1 Kernel._carrying/2
   def _could_not(what: string, p: string, e: string): string do
-    Kernel._carrying("File.Error", "could not " <> what <> " " <> Sys.q(p) <> ": " <> File._reason_text(e))
+    Kernel._carrying("File.Error", "could not " <> what <> " " <> inspect(p) <> ": " <> File._reason_text(e))
   end
-#: _could_not/5 needs _reason_text/1 Kernel._carrying/2 Sys.q/1
+#: _could_not/5 needs _reason_text/1 Kernel._carrying/2
   def _could_not(kind: string, what: string, a: string, b: string, e: string): string do
-    Kernel._carrying(kind, "could not " <> what <> " from " <> Sys.q(a) <> " to " <> Sys.q(b) <> ": " <> File._reason_text(e))
+    Kernel._carrying(kind, "could not " <> what <> " from " <> inspect(a) <> " to " <> inspect(b) <> ": " <> File._reason_text(e))
   end
-# The system's text of a failure's reason: what follows its last colon, or
-# for a POSIX name (enoent) the system's text of it.
-#: _reason_text/1 needs String.split/2 Enum.at/3 _posix_text/2
+# A failure's reason in Elixir's words, which are Erlang's of its atom: what
+# follows its last colon, the system's text or its own, where no atom is.
+#: _reason_text/1 needs String.split/2 Enum.at/3 _posix/1 _posix_words/1
   def _reason_text(e: string): string do
     parts = String.split(e, ": ")
-    if length(parts) > 1 do Enum.at(parts, length(parts) - 1, e) else File._posix_text(e, 1) end
+    said = Enum.at(parts, length(parts) - 1, e)
+    why = File._posix(e)
+    words = File._posix_words(why)
+    if (why == :eio and said != Sys.errno(5) and said != "eio") or words == "" do said else words end
   end
-#: _posix_text/2 needs Atom.to_string/1 _posix_name/1 _posix_text/2
-  def _posix_text(name: string, n: integer): string do
-    if n > 40 do name else
-      if Atom.to_string(File._posix_name(n)) == name do Sys.errno(n) else File._posix_text(name, n + 1) end
+# Erlang's file:format_error where its words are not the system's.
+#: _posix_words/1
+  def _posix_words(why: atom): string do
+    case why do
+      :eperm -> "not owner"
+      :enoent -> "no such file or directory"
+      :eio -> "I/O error"
+      :ebadf -> "bad file number"
+      :echild -> "no children"
+      :enomem -> "not enough memory"
+      :eacces -> "permission denied"
+      :efault -> "bad address in system call argument"
+      :ebusy -> "file busy"
+      :eexist -> "file already exists"
+      :exdev -> "cross-device link"
+      :enotdir -> "not a directory"
+      :eisdir -> "illegal operation on a directory"
+      :einval -> "invalid argument"
+      :enfile -> "file table overflow"
+      :enotty -> "inappropriate device for ioctl"
+      :etxtbsy -> "text file or pseudo-device busy"
+      :espipe -> "invalid seek"
+      :edom -> "math argument out of range"
+      :erange -> "math result unrepresentable"
+      :eloop -> "too many levels of symbolic links"
+      :badarg -> "bad argument"
+      _ -> ""
     end
   end
 #: copy!/3 needs copy/3
@@ -609,12 +663,20 @@
       error(e) -> raise(File._could_not("File.CopyError", "copy", a, b, e))
     end
   end
-#: cp_r!/2 needs cp_r/2 _could_not/5
+# (The failure says of which file it is.)
+#: cp_r!/2 needs cp_r/2 _named/2 _reason_text/1 Kernel._carrying/2
   def cp_r!(a: string, b: string): list[string] do
     case File.cp_r(a, b) do
       ok(l) -> l
-      error(e) -> raise(File._could_not("File.CopyError", "copy recursively", a, b, e))
+      error(e) -> raise(Kernel._carrying("File.CopyError", "could not copy recursively from " <> inspect(a) <> " to " <> inspect(b) <> ". " <> File._named(e, a) <> ": " <> File._reason_text(e)))
     end
+  end
+# The file a failure names, "op file: reason", else p.
+#: _named/2 needs Enum.drop/2 Enum.join/2 Enum.take/2 String.split/2
+  def _named(e: string, p: string): string do
+    parts = String.split(e, ": ")
+    named = String.split(Enum.join(Enum.take(parts, length(parts) - 1), ": "), " ")
+    if length(parts) < 2 or length(named) < 2 do p else Enum.join(Enum.drop(named, 1), " ") end
   end
 #: ln!/2 needs ln/2 _could_not/5
   def ln!(a: string, b: string): tuple[] do
@@ -631,32 +693,32 @@
     end
   end
 # stat! and lstat! fail as Elixir's File.Error, with its message.
-#: stat!/1 needs stat/1 _reason_text/1 Kernel._carrying/2 Sys.q/1
+#: stat!/1 needs stat/1 _reason_text/1 Kernel._carrying/2
   def stat!(p: string): File.Stat do
     case File.stat(p) do
       ok(s) -> s
-      error(e) -> raise(Kernel._carrying("File.Error", "could not read file stats " <> Sys.q(p) <> ": " <> File._reason_text(e)))
+      error(e) -> raise(Kernel._carrying("File.Error", "could not read file stats " <> inspect(p) <> ": " <> File._reason_text(e)))
     end
   end
-#: lstat!/1 needs lstat/1 _reason_text/1 Kernel._carrying/2 Sys.q/1
+#: lstat!/1 needs lstat/1 _reason_text/1 Kernel._carrying/2
   def lstat!(p: string): File.Stat do
     case File.lstat(p) do
       ok(s) -> s
-      error(e) -> raise(Kernel._carrying("File.Error", "could not read file stats " <> Sys.q(p) <> ": " <> File._reason_text(e)))
+      error(e) -> raise(Kernel._carrying("File.Error", "could not read file stats " <> inspect(p) <> ": " <> File._reason_text(e)))
     end
   end
-#: stat!/2 needs stat/2 _reason_text/1 Kernel._carrying/2 Sys.q/1
+#: stat!/2 needs stat/2 _reason_text/1 Kernel._carrying/2
   def stat!(p: string, o: list[tuple[atom, atom]]): File.Stat do
     case File.stat(p, o) do
       ok(s) -> s
-      error(e) -> raise(Kernel._carrying("File.Error", "could not read file stats " <> Sys.q(p) <> ": " <> File._reason_text(e)))
+      error(e) -> raise(Kernel._carrying("File.Error", "could not read file stats " <> inspect(p) <> ": " <> File._reason_text(e)))
     end
   end
-#: lstat!/2 needs lstat/2 _reason_text/1 Kernel._carrying/2 Sys.q/1
+#: lstat!/2 needs lstat/2 _reason_text/1 Kernel._carrying/2
   def lstat!(p: string, o: list[tuple[atom, atom]]): File.Stat do
     case File.lstat(p, o) do
       ok(s) -> s
-      error(e) -> raise(Kernel._carrying("File.Error", "could not read file stats " <> Sys.q(p) <> ": " <> File._reason_text(e)))
+      error(e) -> raise(Kernel._carrying("File.Error", "could not read file stats " <> inspect(p) <> ": " <> File._reason_text(e)))
     end
   end
 #: mkdir!/1 needs mkdir/1 _could_not/3
@@ -673,11 +735,11 @@
       error(e) -> raise(File._could_not("make directory (with -p)", p, e))
     end
   end
-#: open!/2 needs open/2 _reason_text/1 Kernel._carrying/2 Sys.q/1
+#: open!/2 needs open/2 _reason_text/1 Kernel._carrying/2
   def open!(p: string, m: list[atom]): file do
     case File.open(p, m) do
       ok(h) -> h
-      error(e) -> raise(Kernel._carrying("File.Error", "could not open " <> Sys.q(p) <> ": " <> File._reason_text(e)))
+      error(e) -> raise(Kernel._carrying("File.Error", "could not open " <> inspect(p) <> ": " <> File._reason_text(e)))
     end
   end
 #: open!/3 needs open/3 _could_not/3
@@ -708,11 +770,12 @@
       error(e) -> raise(File._could_not("File.RenameError", "rename", a, b, e))
     end
   end
-#: rmdir!/1 needs rmdir/1 _could_not/3
+#: rmdir!/1 needs rmdir/1 _could_not/3 _posix/1
   def rmdir!(p: string): tuple[] do
     case File.rmdir(p) do
       ok(_) -> {}
-      error(e) -> raise(File._could_not("remove directory", p, e))
+      # (Of a directory that is not empty Elixir's words are its own.)
+      error(e) -> raise(File._could_not("remove directory", p, if File._posix(e) == :eexist do "rmdir: directory is not empty" else e end))
     end
   end
 #: rm_rf!/1 needs rm_rf/1 _could_not/3
@@ -729,15 +792,15 @@
       error(e) -> raise(File._could_not("touch", p, e))
     end
   end
-# What a File.Stat holds that can be set: the permission bits, and the time
-# of the last change (the last access too), as os.Chtimes sets them.
+# What a File.Stat holds that can be set: the permission bits, and the times
+# of the last access and the last change, as os.Chtimes sets them.
 #: write_stat/2 needs chmod/2 _unix/1 Sys.at/5 Sys.done/3 Sys.state/0
   def write_stat(p: string, s: File.Stat): result[tuple[], string] do
     case File.chmod(p, rem(s.mode, 4096)) do
       error(e) -> error(e)
       ok(_) ->
         t = Sys.state() + 512
-        Sys.poke(t, File._unix(s.mtime))
+        Sys.poke(t, File._unix(s.atime))
         Sys.poke(t + 8, 0)
         Sys.poke(t + 16, File._unix(s.mtime))
         Sys.poke(t + 24, 0)
@@ -759,8 +822,8 @@
     parts = String.split(reason, ": ")
     said = Enum.at(parts, length(parts) - 1, reason)
     if said == "closed" do :terminated else
-      # (An option File.stat does not take.)
-      if said == "badarg" do :badarg else
+      # (An option File.stat does not take, and a path with a zero byte.)
+      if said == "badarg" or String.contains?(reason, "\x00") do :badarg else
       if String.starts_with?(said, "file exceeds") do :efbig else
       if String.ends_with?(said, "not valid UTF-8") do :einval else File._posix_part(File._posix_at(said, 1), reason) end
       end
@@ -831,7 +894,8 @@
       36 -> :enametoolong
       37 -> :enolck
       38 -> :enosys
-      39 -> :enotempty
+      # (A directory that is not empty is one that exists, to Erlang.)
+      39 -> :eexist
       40 -> :eloop
       _ -> :eio
     end
