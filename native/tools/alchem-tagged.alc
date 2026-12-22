@@ -322,7 +322,7 @@ defmodule AlchemTagged do
               pat = AlchemLexer.part(source, a, b)
               take = " do " <> fresh <> " = " <> pat <> " -> " <> fresh
               name = handler_name(handlers, first, "MatchError")
-              failure = "raise(" <> name <> ", term: " <> fresh <> ", message: \"no match of right hand side value:\\n\\n    \" <> String.replace(inspect(" <> fresh <> "), \"\\n\", \"\\n    \") <> \"\\n\") end"
+              failure = "raise(" <> name <> ", term: " <> fresh <> ", message: Kernel._said(\"no match of right hand side value\", inspect(" <> fresh <> "))) end"
               if text(p, "Kind") == "pin" do
                 # A pin binds no names. Test it as a case arm, keeping
                 # the original value for both success and MatchError.
@@ -367,7 +367,7 @@ defmodule AlchemTagged do
             end
             if opened < 0 or closed < 0 or stop < 0 do [] else
               name = handler_name(handlers, at, "CaseClauseError")
-              [{name, [%Edit{start: stop, stop: stop, text: " " <> fresh <> " -> raise(" <> name <> ", term: " <> fresh <> ", message: \"no case clause matching:\\n\\n    \" <> String.replace(inspect(" <> fresh <> "), \"\\n\", \"\\n    \") <> \"\\n\")"}]}]
+              [{name, [%Edit{start: stop, stop: stop, text: " " <> fresh <> " -> raise(" <> name <> ", term: " <> fresh <> ", message: Kernel._unmatched(inspect(" <> fresh <> ")))"}]}]
             end
           end
         end)
@@ -6308,8 +6308,12 @@ defmodule AlchemTagged do
         if not ok do [] else
           held = "a" <> Integer.to_string(length(parts)) <> "__"
           written = Enum.join(Enum.map(Enum.zip(names ++ [held], Enum.take(types, length(parts))), fn {n, typ} -> n <> ": " <> typ end), ", ")
+          within = case AlchemLexer.scan(AlchemLexer.part(text, 0, at)) do
+            ok({tokens, _}) -> AlchemLexer.enclosing(tokens)
+            error(_) -> ""
+          end
           sure = AlchemLexer.byte(text, ps) == 123 and AlchemLexer.byte(text, spaces_end(text, ps + 1)) != 58
-          [%Edit{start: at, stop: ps, text: "fn(" <> written <> "): " <> List.last(types, "") <> " do case " <> held <> " do "}, %Edit{start: ending, stop: ending, text: (if sure do "" else "_ -> raise(\"no function clause matching\") " end) <> "end "}]
+          [%Edit{start: at, stop: ps, text: "fn(" <> written <> "): " <> List.last(types, "") <> " do case " <> held <> " do "}, %Edit{start: ending, stop: ending, text: (if sure do "" else "_ -> " <> unclaused("anonymous fn/" <> Integer.to_string(length(parts)) <> within, names ++ [held]) <> " " end) <> "end "}]
         end
     end
   end
@@ -6336,7 +6340,7 @@ defmodule AlchemTagged do
         ok({tokens, _}) -> AlchemLexer.enclosing(tokens)
         error(_) -> ""
       end
-      failing = "_ -> raise(\"no function clause matching in anonymous fn/" <> Integer.to_string(length(parts)) <> within <> "\") "
+      failing = "_ -> " <> unclaused("anonymous fn/" <> Integer.to_string(length(parts)) <> within, names) <> " "
       [%Edit{start: at, stop: start, text: "fn(" <> written <> "): " <> List.last(types, "") <> " do case {" <> Enum.join(names, ", ") <> "} do {"},
        %Edit{start: stop, stop: stop, text: "}"},
        %Edit{start: ending, stop: ending, text: failing <> "end "}]
@@ -6494,14 +6498,15 @@ defmodule AlchemTagged do
         end
         # (A script's main read as m4in is said as main: AlchemModules.mains_renamed.)
         whole = String.replace((if module == "" do "" else module <> "." end) <> (if name == "m4in" do "main" else name end) <> "/" <> arity, "__dot__", ".")
-        failing = "raise(\"no function clause matching in " <> whole <> "\")"
+        given = if count < 1 do [] else Enum.map(1..count, fn i -> "given" <> Integer.to_string(i) <> "__" end) end
+        failing = unclaused(whole, given)
         # (A last clause whose head names what it takes apart, pattern =
         # name or <<...>>, with no guard, is made a case that fails itself
         # for what it does not take: clause_bits.)
         head = if at < 0 or opened < 0 do "" else AlchemLexer.part(text, at, opened) end
         itself = (String.contains?(head, " = ") or String.contains?(head, "<<")) and not String.contains?(head, " when ")
         if at < 0 or opened < 0 or closed < 0 or itself do [] else
-          if count > 0 do [%Edit{start: closed + 3, stop: closed + 3, text: " " <> kind <> " " <> name <> "(" <> Enum.join(List.duplicate("_", count), ", ") <> ") do " <> failing <> " end"}] else
+          if count > 0 do [%Edit{start: closed + 3, stop: closed + 3, text: " " <> kind <> " " <> name <> "(" <> Enum.join(given, ", ") <> ") do " <> failing <> " end"}] else
             # The compiler has no guard on a function of no parameters: the
             # guard is the body's if.
             case Enum.find(tokens, fn {o, k} -> o > at and o < opened and k.kind == "identifier" and k.text == "when" end) do
@@ -6547,13 +6552,25 @@ defmodule AlchemTagged do
             heading = Enum.map(Enum.filter(following, fn {o, _} -> o > at and o < found_open end), fn {_, k} -> k.text end)
             elsed = Enum.any?(tokens, fn {o, k} -> o > found_open and o < closed and k.text == "else" end)
             if kind == "with" and (length(Enum.filter(heading, fn t -> t == "<-" end)) != 1 or "when" in heading or not elsed) do [] else
-            failing = if kind == "with" do "with_e__ -> raise(Kernel._carrying(\"WithClauseError\", \"no with clause matching:\\n\\n    \" <> String.replace(inspect(with_e__), \"\\n\", \"\\n    \") <> \"\\n\"))" else if arity == 0 do "unmatched__ -> raise(Kernel._unmatched(inspect(unmatched__)))" else "unmatched__ -> raise(\"no function clause matching in anonymous fn/" <> Integer.to_string(arity) <> within <> "\")" end end
+            failing = if kind == "with" do "with_e__ -> raise(Kernel._said(\"no with clause matching\", inspect(with_e__)))" else if arity == 0 do "unmatched__ -> raise(Kernel._unmatched(inspect(unmatched__)))" else "unmatched__ -> " <> unclaused("anonymous fn/" <> Integer.to_string(arity) <> within, if arity == 1 do ["unmatched__"] else fn_named(Enum.map(Enum.drop(following, 2), fn {_, k} -> k.text end), arity) end) end end
             [%Edit{start: stop, stop: stop, text: " " <> failing}]
             end
           end
         end
       end)
     end
+  end
+  # The failure of a function, or an fn, whose clauses do not take what it is
+  # given: Elixir's FunctionClauseError of name, with the arguments, which
+  # stand under the names given (Kernel._unclaused).
+  def unclaused(name: string, given: list[string]): string do
+    "raise(Kernel._unclaused(\"" <> name <> "\", [" <> Enum.map_join(given, ", ", fn g -> "inspect(" <> g <> ")" end) <> "]))"
+  end
+  # The names of the arity parameters of the fn whose clauses are a case of
+  # their tuple, of which words are the tokens from the first one on.
+  def fn_named(words: list[string], arity: integer): list[string] do
+    led = if hd(words) == "{" do Enum.at(words, 1, "") else hd(words) end
+    Enum.map(1..arity, fn i -> String.slice(led, 0, 1) <> Integer.to_string(i) <> "__" end)
   end
   # How many parameters the fn has whose clauses a case of p1__, or of the
   # tuple {p1__, p2__, ...}, is (AlchemLexer.claused; a1__, ... of
@@ -7068,7 +7085,7 @@ defmodule AlchemTagged do
         end
         "        " <> edited(text, o, trimmed_end(text, o, next), edits)
       end)
-      body = if copied == [] or ending < 0 do "raise(\"no with clause matching\")" else "case " <> value <> " do\n" <> Enum.join(copied, "\n") <> "\n      end" end
+      body = if copied == [] or ending < 0 do "raise(Kernel._said(\"no with clause matching\", inspect(" <> value <> ")))" else "case " <> value <> " do\n" <> Enum.join(copied, "\n") <> "\n      end" end
       [%Edit{start: ps, stop: pe, text: "Binary.Taken.bits_taken(" <> names <> ")"}, %Edit{start: from, stop: from, text: helper <> "_with("}, %Edit{start: to, stop: to, text: ", " <> given <> ")"},
        %Edit{start: hd(all), stop: hd(all), text: "Binary.Taken.bits_left(" <> value <> ") -> " <> body <> "\n      "}]
     end
@@ -7474,7 +7491,7 @@ defmodule AlchemTagged do
       some(stop) ->
         body_end = last_token_end(text, tokens, arrow + 2, stop)
         within = AlchemLexer.enclosing(Enum.map(Enum.filter(tokens, fn {o, _} -> o < at end), fn {_, k} -> k end))
-        [%Edit{start: at, stop: arrow + 2, text: header}, %Edit{start: body_end, stop: body_end, text: " _ -> raise(\"no function clause matching in anonymous fn/1" <> within <> "\") end"}]
+        [%Edit{start: at, stop: arrow + 2, text: header}, %Edit{start: body_end, stop: body_end, text: " _ -> " <> unclaused("anonymous fn/1" <> within, [value]) <> " end"}]
       none -> []
     end
   end
@@ -7549,8 +7566,8 @@ defmodule AlchemTagged do
           none -> trimmed_end(text, from, expression_end(text, from))
         end
         if AlchemLexer.byte(text, eq) != 61 or from < 0 or to < from do [] else
-          [%Edit{start: ps, stop: eq + 1, text: names <> " ="}, %Edit{start: from, stop: from, text: "case " <> helper <> "("},
-           %Edit{start: to, stop: to, text: ", " <> given <> ") do some(bits__t) -> bits__t _ -> raise(\"no match of right hand side value\") end"}]
+          [%Edit{start: ps, stop: eq + 1, text: names <> " ="}, %Edit{start: from, stop: from, text: "case "},
+           %Edit{start: to, stop: to, text: " do bits__v -> case " <> helper <> "(bits__v, " <> given <> ") do some(bits__t) -> bits__t _ -> raise(Kernel._said(\"no match of right hand side value\", inspect(bits__v))) end end"}]
         end
       none -> []
     end
