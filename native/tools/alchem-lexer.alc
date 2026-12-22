@@ -124,6 +124,50 @@ defmodule AlchemLexer do
     end
   end
 
+  # The byte each line starts at, by its number from 1; and by that number
+  # below zero how long the line is, where it is ASCII: a column of it is
+  # then so many bytes on (line_offset), however long it is. Of a longer line
+  # that is not, the byte every 64th character starts at (line_marks).
+  def line_starts(text: string): map[integer, integer] do
+    start: list[tuple[integer, integer]] = [{1, 0}]
+    {_, _, found} = Enum.reduce(String.split(text, "\n"), {0, 1, start}, fn line, {at, number, sofar} ->
+      next = at + byte_size(line) + 1
+      marked = if byte_size(line) <= 32 do sofar else if ascii?(line) do [{0 - number, byte_size(line)} | sofar] else line_marks(text, at, at + byte_size(line), number, 1, sofar) end end
+      {next, number + 1, [{number + 1, next} | marked]}
+    end)
+    Map.new(found)
+  end
+  def line_marks(text: string, at: integer, stop: integer, number: integer, k: integer, sofar: list[tuple[integer, integer]]): list[tuple[integer, integer]] do
+    next = runes_on(text, at, 64)
+    if next >= stop do sofar else line_marks(text, next, stop, number, k + 1, [{line_mark(number, k), next} | sofar]) end
+  end
+  def line_mark(number: integer, k: integer): integer do 0 - (k * 4294967296 + number) end
+
+  # The byte at a line and column, columns counting runes as the tokens do.
+  def line_offset(text: string, starts: map[integer, integer], line: integer, column: integer): integer do
+    case Map.get(starts, line) do
+      some(at) ->
+        long = case Map.get(starts, 0 - line) do
+          some(size) -> size
+          none -> -1
+        end
+        if column >= 1 and column - 1 <= long do at + column - 1 else
+          case if column > 64 do Map.get(starts, line_mark(line, div(column - 1, 64))) else none end do
+            some(mark) -> runes_on(text, mark, rem(column - 1, 64))
+            none -> runes_on(text, at, column - 1)
+          end
+        end
+      none -> -1
+    end
+  end
+  def runes_on(text: string, at: integer, left: integer): integer do
+    if left <= 0 or at >= byte_size(text) do at else runes_on(text, rune_end(text, at + 1), left - 1) end
+  end
+  def rune_end(text: string, at: integer): integer do
+    b = byte(text, at)
+    if b >= 128 and b < 192 do rune_end(text, at + 1) else at end
+  end
+
   # The rune at i and its size; -1 and 1 for bytes that are no rune.
   def rune(s: string, i: integer): tuple[integer, integer] do
     b = byte(s, i)
@@ -382,11 +426,12 @@ defmodule AlchemLexer do
     end
   end
   # Where the next backslash or line break is, from i.
+  # (Looked for together: each alone was looked for to the end of a text
+  # that holds none, again after every other.)
   def next_special(raw: string, i: integer): integer do
-    slash = index_of(raw, i, 92)
-    newline = index_of(raw, i, 10)
-    if slash < 0 and newline < 0 do byte_size(raw) else
-      if slash < 0 do newline else if newline < 0 do slash else min(slash, newline) end end
+    if i >= byte_size(raw) do byte_size(raw) else
+      c = byte(raw, i)
+      if c == 92 or c == 10 do i else next_special(raw, i + 1) end
     end
   end
 
@@ -520,8 +565,8 @@ defmodule AlchemLexer do
       c = byte(text, i)
       if c == 92 and i + 1 < byte_size(text) do heredoc_raw(text, i + 2, [part(text, i, i + 2) | done], interpolated) else
         if c == 35 and byte(text, i + 1) == 123 do
-          {end_at, wrong} = interpolation_end("\"" <> part(text, i, byte_size(text)) <> "\"", 1)
-          if wrong != "" do error(wrong) else heredoc_raw(text, i + end_at, [part(text, i, i + end_at) | done], true) end
+          {closing, wrong} = interpolation_end(text, i)
+          if wrong != "" do error(wrong) else heredoc_raw(text, closing + 1, [part(text, i, closing + 1) | done], true) end
         else
           piece = case c do
             34 -> "\\\""
@@ -1711,10 +1756,14 @@ defmodule AlchemLexer do
     heads ++ holes
   end
   def place_of(code: string, reached: integer, column: integer): integer do
+    # (A character a byte where the text up to it is ASCII.)
+    if column > 16 and reached + column <= byte_size(code) and ascii_from?(code, reached, reached + column) do reached + column - 1 else place_counted(code, reached, column) end
+  end
+  def place_counted(code: string, reached: integer, column: integer): integer do
     if column <= 1 or reached >= byte_size(code) do reached else
       next = reached + 1
       b = byte(code, next)
-      place_of(code, next, if b >= 128 and b < 192 do column else column - 1 end)
+      place_counted(code, next, if b >= 128 and b < 192 do column else column - 1 end)
     end
   end
   def hole_places(quoted: string, i: integer, from: integer): list[integer] do

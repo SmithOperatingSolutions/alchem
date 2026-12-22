@@ -2046,7 +2046,7 @@ end
   def template(p: P, t: AlchemLexer.Token): result[tuple[AlchemJson.J, P], string] do
     raw = t.text
     # (A placeholder &1 within it counts for the capture it stands in.)
-    case template_parts(p, t, raw, 1, 1, []) do
+    case template_parts(p, t, raw, 1, 1, AlchemLexer.runes(raw, 0, 1), []) do
       error(why) -> error(why)
       ok({args, held}) -> ok({expr_of("template", t.line, t.column, [{"Args", made(args)}]), %P{p | capture: held.capture, exprs: held.exprs}})
     end
@@ -2068,7 +2068,8 @@ end
       end
     end
   end
-  def template_parts(p: P, t: AlchemLexer.Token, raw: string, i: integer, start: integer, done: list[AlchemJson.J]): result[tuple[list[AlchemJson.J], P], string] do
+  # (seen: the characters before start, counted once on the way.)
+  def template_parts(p: P, t: AlchemLexer.Token, raw: string, i: integer, start: integer, seen: integer, done: list[AlchemJson.J]): result[tuple[list[AlchemJson.J], P], string] do
     if i >= byte_size(raw) - 1 do
       case template_text(p.script_format, t, raw, start, byte_size(raw) - 1, done) do
         ok(all) -> ok({Enum.reverse(all), p})
@@ -2076,14 +2077,15 @@ end
       end
     else
       c = AlchemLexer.byte(raw, i)
-      if c == 92 do template_parts(p, t, raw, i + 2, start, done) else
-        if c != 35 or AlchemLexer.byte(raw, i + 1) != 123 do template_parts(p, t, raw, i + 1, start, done) else
+      if c == 92 do template_parts(p, t, raw, i + 2, start, seen, done) else
+        if c != 35 or AlchemLexer.byte(raw, i + 1) != 123 do template_parts(p, t, raw, i + 1, start, seen, done) else
           with ok(with_text) <- template_text(p.script_format, t, raw, start, i, done) do
             {stop, _} = AlchemLexer.interpolation_end(raw, i)
             case AlchemLexer.scan(binary_part(raw, i + 2, stop - i - 2)) do
               error(why) -> error(problem(t.line, t.column, "interpolation: " <> why))
               ok({tokens, _}) ->
-                offset = t.column + AlchemLexer.runes(raw, 0, i + 2) - 1
+                opened = seen + AlchemLexer.runes(raw, start, i + 2)
+                offset = t.column + opened - 1
                 moved = Enum.map(tokens, fn k -> %AlchemLexer.Token{k | line: t.line, column: k.column + offset} end)
                 inner = %P{p | rest: moved, last: %AlchemLexer.Token{kind: "", text: "", line: 0, column: 0}, comments: [], in_arm: false, cond_arms: false, trying: 0, probing: false, keep: false, tags: [], noted: [], carry: [], source: ""}
                 with ok({value, p1}) <- expr_at(inner, 0),
@@ -2092,7 +2094,7 @@ end
                   # expression, where the string is on one line and so
                   # its places are those of the text.)
                   kept = if String.contains?(raw, "\n") do p.exprs else p1.exprs end
-                  template_parts(%P{p | capture: p1.capture, exprs: kept}, t, raw, stop + 1, stop + 1, [value | with_text])
+                  template_parts(%P{p | capture: p1.capture, exprs: kept}, t, raw, stop + 1, stop + 1, opened + AlchemLexer.runes(raw, i + 2, stop + 1), [value | with_text])
                 else
                   error(why) -> error(why)
                 end
@@ -2162,22 +2164,9 @@ end
   # The byte offset of a token, from the offsets at which its lines start.
   def offset(p: P, t: AlchemLexer.Token): option[integer] do
     if p.source == "" do none else
-      case Map.get(p.starts, t.line) do
-        none -> none
-        some(start) -> some(columns(p.source, start, 1, t.column))
-      end
+      at = AlchemLexer.line_offset(p.source, p.starts, t.line, t.column)
+      if at < 0 do none else some(at) end
     end
-  end
-  def columns(text: string, at: integer, column: integer, wanted: integer): integer do
-    if column >= wanted or at >= byte_size(text) do at else columns(text, at + elem(AlchemLexer.rune(text, at), 1), column + 1, wanted) end
-  end
-
-  def line_starts(text: string): map[integer, integer] do
-    nothing: map[integer, integer] = %{}
-    {starts, _, _} = Enum.reduce(String.split(text, "\n"), {nothing, 1, 0}, fn line, {sofar, number, at} ->
-      {Map.put(sofar, number, at), number + 1, at + byte_size(line) + 1}
-    end)
-    starts
   end
 
   # The text of a doc: a string, a heredoc or ~s and ~S on one line, with
@@ -4786,7 +4775,7 @@ end
       case elem(AlchemLexer.scan_kept(source, kept), 0) do
         error(why) -> error(why)
         ok({tokens, comments}) ->
-          p = %P{rest: tokens, last: %AlchemLexer.Token{kind: "", text: "", line: 0, column: 0}, depth: 0, in_arm: false, probing: false, noted: [], carry: [], arm_column: 0, cond_arms: false, capture: -1, comments: comments, keep: keep, formatting: formatting, script_format: script_format, tags: [], trying: 0, source: if keep do source else "" end, own_match: String.contains?(source, "def match?("), starts: if keep do line_starts(source) else %{} end}
+          p = %P{rest: tokens, last: %AlchemLexer.Token{kind: "", text: "", line: 0, column: 0}, depth: 0, in_arm: false, probing: false, noted: [], carry: [], arm_column: 0, cond_arms: false, capture: -1, comments: comments, keep: keep, formatting: formatting, script_format: script_format, tags: [], trying: 0, source: if keep do source else "" end, own_match: String.contains?(source, "def match?("), starts: if keep do AlchemLexer.line_starts(source) else %{} end}
           if script do
             with ok({body, after}) <- block(p, false),
                  ok({_, _}) <- expect(after, "EOF", "") do

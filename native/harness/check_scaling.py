@@ -24,6 +24,11 @@ rescue a failure and print, and 240 of them, take time that grows as they do
 (untyped). For each such arm, call or parameter the whole program or its
 whole text was walked again: 240 took twenty times what 60 did.
 
+Long texts (long_texts): a string of many lines with escapes and #{...}, and
+lists of strings on one line, ASCII and not. The place of each part was
+counted from the start of its line or its string: alchem check of 4,000 such
+lines took over a minute, and alchem fmt of 4,000 strings in a list 15 s.
+
 growth (the gate check_growth, harness/check_growth.py, which runs where
 the front end or the compiler changed and in the nightly and requested
 runs) takes the module of 4,000 functions and one of 32,000: eight times
@@ -101,6 +106,14 @@ def deep():
 DEEP_SECONDS = 8
 
 
+def long_texts(count):
+    """A module with a heredoc of count lines and two lists of count
+    strings, each on one line."""
+    lines = ''.join(f'    line {i} of "some" words \\"q\\" #{{x}}\n' for i in range(count))
+    plain, accented = (', '.join(f'"{mark}{i} of some words"' for i in range(count)) for mark in ('', 'é'))
+    return f'defmodule M do\n  def main() do\n    x = 1\n    IO.puts("""\n{lines}    """)\n    IO.inspect(length([{plain}]))\n    IO.inspect(length([{accented}]))\n  end\nend\n'
+
+
 def measured(compiler, counts, nested=False, deeply=False, walked=()):
     """alchem built by the compiler, over the module of each count: fmt
     --check finds nothing and check takes it; with nested, the nested lists
@@ -148,6 +161,14 @@ def measured(compiler, counts, nested=False, deeply=False, walked=()):
                 status, said, seconds, _ = run('check', 'walked.alc')
                 assert (status, said) == (0, b''), ('check of untyped', count, status, said[:200])
                 taken['walked'].append(seconds)
+        if walked:
+            for command in ('check', 'fmt'):
+                taken[command + ' of long texts'] = []
+                for count in (500, 2000):
+                    (Path(top) / 'long.alc').write_text(long_texts(count))
+                    status, said, seconds, _ = run(command, 'long.alc')
+                    assert status == 0 and (said == b'' or command == 'fmt'), (command + ' of long texts', count, status, said[:200])
+                    taken[command + ' of long texts'].append(seconds)
         if nested:
             status, said, _, _ = run('run', f'many{counts[0]}.alc')
             assert (status, said) == (0, b'%d\n' % (1 + sum(range(counts[0])))), ('run', status, said[:200])
@@ -177,6 +198,9 @@ def verify(compiler):
     taken = measured(compiler, [4000], nested=True, walked=(60, 240))
     small, large = taken.pop('walked')
     assert large < 10 * small + 1, f'240 functions took {large:.1f} s of the processor and 60 {small:.1f} s: more than ten times'
+    for command in ('check', 'fmt'):
+        small, large = taken.pop(command + ' of long texts')
+        assert large < 8 * small + 1, f'alchem {command} of 2,000 long lines and strings took {large:.1f} s of the processor and of 500 {small:.1f} s: more than eight times'
     (seconds, memory), = taken.values()
     print(f'PASS check scaling: nested lists checked in 64 GiB of address space; alchem fmt, check and run of 4,000 functions with notes and @doc; check {seconds:.1f} s of the processor, {memory >> 20} MiB')
 
