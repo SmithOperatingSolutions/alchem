@@ -124,7 +124,7 @@ UNREACHABLE = {
     'Path._wjoin/1', 'Path._wjoin_text/2', 'Path._wtrim/1', 'Path._wbase/1',
     'Path._wstrip/1', 'Path._wdir/1', 'Path._wext/1', 'Path._wext_at/2',
     'Path._wrel/2', 'Path._wrel_parts/2', 'Path._wups/2', 'Path._wsame/2',
-    'Path._wtype/1', 'Path._wfull/1', 'Path._whome/0', 'Path._wsafe/1',
+    'Path._wtype/1', 'Path._wfull/1', 'Path._whome/0',
     'TCP._wresolve/1', 'TCP._wgot/3', 'File._wcwd/0',
     'Kernel._nif_windows_place/4', 'System._wtmp/0',
     )},
