@@ -103,7 +103,7 @@ name = expression binds a name; binding it again gives it a new value.
 - A name may be bound again, as in Elixir: count = count + 1 gives count a new value from there on. A value itself never changes.
 - An annotation states a type: total: BigInt = 0, missing: option[integer] = nil. An empty list or map with no annotation takes its type from how it is used.
 - A name bound inside a branch is not seen after it; the branch's value is what leaves it.
-- The left side may be a pattern (see patterns).
+- The left side may be a pattern (see patterns). An assignment is a value wherever an expression may stand, and what it binds is bound for what follows, as in Elixir: if user = Map.get(users, id), do: user. Statements in brackets are one expression, the value of the last: (a = 1; a + 1).
 
 Example: bindings and annotations
 
@@ -191,7 +191,7 @@ UTF-8 text with interpolation, heredocs and the String module.
 - Escapes, as Elixir's: \n, \t, \r, \e (escape), \s (space), \a, \b, \d (delete), \f, \v, \0, \\, \", \xHH for a byte, and \uHHHH or \u{H...} for a Unicode code point, as in "caf\u{e9}"; a backslash before any other character stands for that character. A string may be written over several lines.
 - A heredoc starts with """ at the end of a line and ends at the next line that begins with """; the indentation of the closing quotes is removed from every line. What follows the closing quotes continues the expression, so a heredoc can be an argument, closed with """).
 - A heredoc has escapes and #{...} interpolation, as a string does; ~S""" starts one that is taken literally, as documentation with examples usually is.
-- inspect(value) renders any value as Elixir writes it; to_string renders a string, a number, a boolean or an atom.
+- inspect(value) renders any value as Elixir writes it; to_string renders a string, a number, a boolean or an atom. A list of code points or of strings is put into a string as its text, and to_string gives that text, as in Elixir: "#{[104, 105]}" is "hi".
 - <<104, 105>> is a string of the bytes written, as in Elixir: each integer gives its low byte, and a string joins as it is, a literal or any string written value::binary. inspect writes a string that is not printable text so, <<97, 0, 255>>.
 - A pattern <<first, rest::binary>> takes a string apart by bytes.
 - inspect writes a list of printable code points as a charlist, ~c"hi", as Elixir does: [104, 105] and ~c"hi" are the same list.
@@ -338,7 +338,7 @@ Several definitions of one function, chosen by pattern and guard.
 
 - Clauses are tried top to bottom; parameters may be patterns and literals.
 - The first clause gives the types; later clauses may leave them out.
-- when adds a guard, a boolean expression over the parameters.
+- when adds a guard, a boolean expression over the parameters. A clause may have several, when a when b, each tried where the one before it is false or raises.
 - Clauses of one function must be adjacent and have the same number of parameters; a definition with another number of parameters is another function, as in Elixir: area/1 and area/2.
 - A call that no clause takes fails when it runs, with no function clause matching, as Elixir's FunctionClauseError says; end with a catch-all where every input must be answered.
 
@@ -752,7 +752,7 @@ try / rescue / catch / else / after, raise, throw and defexception.
 - A try bound to a name gives one type: its body and its rescue arms end in values of the same type, such as {:ok, value} and {:error, reason}.
 - throw(value) unwinds to the nearest catch arm that takes the value's type; the type comes from the throws in the body, from the arm's pattern, or from value: Type ->.
 - else arms match the body's value when nothing was raised or thrown; a failure in an else arm is not rescued by the same try.
-- after runs on every way out; its value is discarded. return cannot be used inside try.
+- after runs on every way out; its value is discarded. return cannot be used inside try. A function may end in rescue, catch, else and after of its own, without a try: def read(text) do ... rescue ... end.
 - Prefer {:ok, value} and {:error, reason} for expected failures; try is for the unexpected, and throw for leaving a loop early.
 
 Example: rescuing a failure
@@ -1279,7 +1279,7 @@ See also: alchem syntax ranges, alchem doc Stream, alchem doc Enum, alchem doc F
 - Delimiters may be / | " ' ( ) [ ] { } < >. ~s, ~c and ~w read escapes as a string does (\n, \t, \d, \xHH, \u{H...}; a backslash before any other character gives that character); ~S, ~C, ~W and ~r keep their text as written, but for a backslash before the closing delimiter.
 - ~s, ~c, ~w and ~r interpolate #{expression}, and \#{ is no interpolation; ~S, ~C and ~W never do. A ~r that interpolates is compiled when it runs rather than checked at compile time.
 - String.replace and String.split accept a ~r in place of the text to look for.
-- ~c(text) is a charlist, the code points of the text as a list of integers, which inspect writes back as ~c"text". ~w(a b)a gives atoms and ~w(a b)c charlists; ~W is ~w without escapes or interpolation.
+- ~c(text) is a charlist, the code points of the text as a list of integers, which inspect writes back as ~c"text". Between single quotes, 'text', it is written as in Elixir too. ~w(a b)a gives atoms and ~w(a b)c charlists; ~W is ~w without escapes or interpolation.
 - ~h is an HTML template: it builds Markup, escaping every value it interpolates (see alchem syntax templates); ~H does not interpolate.
 - Any other letter is a sigil the program defines: ~x(text)mods calls sigil_x(text, "mods"), a function taking two strings. A lower-case one interpolates.
 
@@ -1796,7 +1796,7 @@ See also: alchem syntax processes, alchem syntax genserver, alchem doc Superviso
 Test files end in _test.alc and are run by alchem test.
 
 - test "name" do ... end defines a test; describe "group" do ... end groups tests and may nest.
-- assert, refute, assert_raise, assert_in_delta and flunk are the assertions; a failed comparison shows both sides. assert_raise takes an exception, assert_raise(ArithmeticError, fn -> ... end), with its message as a second argument when that is to match too, or a message alone.
+- assert, refute, assert_raise, assert_in_delta and flunk are the assertions; a failed comparison shows both sides. With a pattern, assert {:ok, value} = fetch(1) fails where the pattern does not take the value, and binds its names for the rest of the test. assert_raise takes an exception, assert_raise(ArithmeticError, fn -> ... end), with its message as a second argument when that is to match too, or a message alone.
 - on_exit(fn -> ... end) runs when the test ends, passed or failed; capture_io(fn -> ... end) returns what was printed; assert_receive pattern passes when a matching message is in the test's own mailbox, or arrives in time, and refute_receive pattern fails if one does, as ExUnit's do. Both accept a when guard, a timeout in milliseconds and a failure message; assert_received and refute_received do not wait.
 - For a typed mailbox, me: pid[T] = Process.self(n), the same assertions take it first, assert_receive(me, pattern), and the names in the pattern are bound for the rest of the test.
 - setup do ... end runs before each test in its describe; setup_all once per file. A setup that ends in a struct passes it to tests written test "name", context do.

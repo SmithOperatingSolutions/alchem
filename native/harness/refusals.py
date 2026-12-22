@@ -26,6 +26,9 @@ list alone; one that gives a range, a set, a stream or a map where a list
 is asked says too that Enum.to_list makes the list; one that indexes a
 list or a tuple with [ ] is refused there, as Elixir's Access indexes
 neither; one that
+binds a name with = among the clauses of a with, ends a for's or a
+function's body in an assignment, or puts a list of code points into a
+string is taken, as Elixir takes it; one that
 sorts or takes the least or greatest of numbers among nils is taken, as
 Elixir orders every number before nil; one with a regular expression whose
 group has a name Elixir refuses (one given twice, one that starts with a
@@ -149,6 +152,11 @@ def verify(compiler):
             place = held[key].split(': ordering requires')[0]
             assert seen[key].startswith(place + ': ordering requires values with an order, found '), (text, seen[key])
             departed += 1
+        elif held[key] and seen[key] == '' and key in loose and held[key].endswith(', or pass it where a function type is expected'):
+            # A case or a try whose ways out are functions of no written
+            # types, given where a function is taken: each is typed by what
+            # it is given there.
+            departed += 1
         elif key in loose:
             # Some of these are programs.
             assert seen[key] == held[key], (text, seen[key], held[key])
@@ -234,6 +242,16 @@ def verify(compiler):
             # take is refused where its pattern is written, before what the
             # pinned command found wrong with a later one.
             departed += 1
+        elif held[key] and seen[key] == '' and re.search(r': (unsupported syntax: expected operator "<-", found = "="|the body of for must end in a value|function "[^"]*" must return on every path|to_string needs strings, integers, floats or booleans, found list\[integer\]|interpolation requires a string, integer, float, boolean or atom, found list\[integer\])$', held[key]):
+            # name = value among the clauses of a with, a body that ends in
+            # an assignment, which gives its value, and a list of code
+            # points put into a string or given to to_string: taken, as
+            # Elixir takes them.
+            departed += 1
+        elif held[key] and '~s(' in text and ': interpolation requires' in held[key]:
+            # What stands in a #{...} of a sigil has its own column.
+            departed += 1
+            assert seen[key].split(': ', 1)[1] == held[key].split(': ', 1)[1] and seen[key].split(':')[1] == held[key].split(':')[1], (text, seen[key], held[key])
         elif held[key] and '[1] ++ 2..3' in text:
             # ++ and .. bind alike and group from the right, as Elixir's: the
             # range is what the list is joined to.

@@ -12,6 +12,7 @@ import runpy
 import shutil
 import subprocess
 import tempfile
+import textwrap
 
 import formatted
 import front_end
@@ -38,6 +39,12 @@ def mailbox_pattern(pattern):
 def normalized(node):
     """Discard layout, keeping operators, literal values and operand order."""
     if isinstance(node, list):
+        # A body that is one block in brackets, fn n -> (a = n; a) end, is
+        # written as its statements, as mix format writes it.
+        only = node[0] if len(node) == 1 and isinstance(node[0], dict) else {}
+        held = only.get('Expr') or {}
+        if only.get('Kind') == 'call' and held.get('Kind') == 'value' and held.get('Name') == 'block':
+            return normalized(held['Body'])
         return [normalized(x) for x in node]
     if not isinstance(node, dict):
         return node
@@ -64,6 +71,9 @@ def normalized(node):
             v = ''
         if k == 'Declared' and v == 'do:':
             v = ''
+        if k == 'WrittenLiteral' and v.startswith("'''"):
+            # A charlist's heredoc, moved with the code around it.
+            v = textwrap.dedent(v[4:])
         if k == 'Op' and v == '=~' and name == 'String.match?':
             v = ''
         out[k] = normalized(v)

@@ -330,7 +330,7 @@ end
 assert(zero == 0)
 ```
 
-A case arm may add `when condition` between its pattern and `->`. The guard can refer to pattern captures and outer bindings. It runs once only after the entire pattern matches. A false guard continues to the next arm without running the body; an error in the guard fails execution with its own source location. Guards may use ordinary expressions and typed calls, including side effects; this is deliberately broader than Elixir's restricted guard language. `||` and `&&` are not allowed in a guard; write `or` and `and`.
+A case arm may add `when condition` between its pattern and `->`. The guard can refer to pattern captures and outer bindings. It runs once only after the entire pattern matches. A guard that is false continues to the next arm without running the body, and so does one whose own operation raises, the head of an empty list or a division by zero, as in Elixir; an error in a function a guard calls, which Elixir's guards cannot, fails execution with its own source location. An arm may have several guards, `when a when b`, each tried where the one before it is false or raises. Guards may use ordinary expressions and typed calls, including side effects; this is deliberately broader than Elixir's restricted guard language. `||` and `&&` are not allowed in a guard; write `or` and `and`.
 
 Guarded arms do not complete a `case` or subsume later arms, even for a literal `true` guard. An earlier unguarded pattern can still make a later guarded branch unreachable. Guard/body captures do not escape the selected arm. The compiler type-checks all guards and bodies, including ones that will not run for a particular input.
 
@@ -484,6 +484,23 @@ end
 
 Coverage is worked out structurally for booleans, lists, tuples, structs and sum types, including combinations such as a tuple of a boolean and a list, and is what finds a clause or branch that cannot be reached. Clauses that leave values out are accepted; a value none of them takes fails when it arrives.
 
+## Assignments and blocks as values
+
+An assignment is a value wherever an expression may stand: an argument, an element of a list, an operand, a condition. What it binds is bound for what follows in the same scope; what stands beside it in the same expression reads the name as it was, and each value is taken once, from left to right. `pattern = value` gives the value. A function, a `fn` or an arm that ends in one gives it.
+
+Statements in brackets, over one line or several, are one expression: the value of the last. What they bind is bound after them.
+
+```elixir
+if (total = 2 + 3) > 4, do: assert(total == 5)
+assert(total == 5)
+pair = {total = 1, total}
+assert(pair == {1, 5} and total == 1)
+sum = (a = 2; b = a + 1; a + b)
+assert(sum == 5 and b == 3)
+```
+
+The arms of a `case`, a `cond` or a `try` may follow `do:` and `rescue:` in brackets, `case(n, do: (1 -> :one; _ -> :other))`, and a value may be piped into a `case` or an `if`, `value |> case do ... end`.
+
 ## If and case as values
 
 An `if` or `case` may stand wherever an expression is expected: on the right of a binding, as an argument, as an operand or inside interpolation. Its value is the last expression of the branch that runs.
@@ -511,7 +528,7 @@ Each branch ends in a value. Where the branches end in values of different types
 
 ## Strings
 
-`left <> right` concatenates two strings. A string literal may interpolate expressions with `#{expression}`; each must be a string, integer, float, boolean or atom and is rendered as `Integer.to_string`, `Float.to_string` or the atom's name would render it; a float is its shortest text, in exponent form when that is strictly shorter or the value is at least 2**53, so `1000.0` is `1.0e3` and `1250.0` is `1250.0`, as in Elixir (`inspect` keeps plain digits below `1.0e16`). A list, tuple or map is not interpolated; write `inspect(value)`. Interpolated expressions may contain nested strings. Write `\#{` for a literal `#{`. Strings order lexicographically by bytes with `<`, `<=`, `>` and `>=`. The `String`, `Integer` and `Float` functions are listed in [standard library](stdlib.md).
+`left <> right` concatenates two strings. A string literal may interpolate expressions with `#{expression}`; each must be a string, integer, float, boolean or atom and is rendered as `Integer.to_string`, `Float.to_string` or the atom's name would render it; a float is its shortest text, in exponent form when that is strictly shorter or the value is at least 2**53, so `1000.0` is `1.0e3` and `1250.0` is `1250.0`, as in Elixir (`inspect` keeps plain digits below `1.0e16`). A list of code points or of strings, and a list of such lists, is interpolated as the text it holds, `"#{[104, 105]}"` as `"hi"`, and `to_string` gives that text (chardata, as in Elixir). Any other list, a tuple or a map is not interpolated; write `inspect(value)`. Interpolated expressions may contain nested strings. Write `\#{` for a literal `#{`. Strings order lexicographically by bytes with `<`, `<=`, `>` and `>=`. The `String`, `Integer` and `Float` functions are listed in [standard library](stdlib.md).
 
 `<<segment, ...>>` builds a string of its segments' bytes and, as a pattern, takes one apart. A segment is a value and what follows its `::`: `integer` (the default, 8 bits), `float` (64 or 32 bits), `binary` or `bytes` (bytes), `bits`, `utf8`, `utf16` or `utf32`, with `size(n)` or a bare number for its size in units, `unit(u)`, `signed` and `little` (or `native`). In a pattern a segment is a name, `_`, or a literal integer or string, a size may be a number, a name bound by a segment before it, or a name bound outside the pattern (`size(^n)`), and a `binary` segment without a size comes last. Each name is bound to an integer, a float or a string as its segment's type says. `"prefix" <> rest` is a pattern too: a string that starts with the prefix, `rest` bound to what follows it. Such patterns are taken in `case` arms, a function's clauses and bindings, and they match some strings, never all. A value is a whole number of bytes: `<<1::4>>` alone fails with `a binary is a whole number of bytes`.
 
@@ -918,7 +935,7 @@ end
 cleanup
 ```
 
-`try` runs its body. If the body fails, the failure is matched against the `rescue` arms in order, with optional guards; the first that matches supplies the value. A failure no arm matches continues to propagate, as does a request to stop the process, which cannot be rescued. The `after` block runs on every way out, after any arm, and its value is discarded. A `try` needs a `rescue`, a `catch`, an `after`, or a combination.
+`try` runs its body. If the body fails, the failure is matched against the `rescue` arms in order, with optional guards; the first that matches supplies the value. A failure no arm matches continues to propagate, as does a request to stop the process, which cannot be rescued. The `after` block runs on every way out, after any arm, and its value is discarded. A `try` needs a `rescue`, a `catch`, an `after`, or a combination. A function may have these parts of its own, `def read(text) do ... rescue ... end`: its body is that of a `try`.
 
 A rescue arm is one of:
 
@@ -1068,7 +1085,7 @@ The delimiters may be `/ /`, `| |`, `" "`, `' '`, `( )`, `[ ]`, `{ }` or `< >`; 
 
 `~h` is an HTML template. Its own text is markup as written, and each interpolated value is converted by its type: a `string` is escaped (`&`, `<`, `>`, `"` and `'` become character references), `Markup` goes in unchanged, so templates nest, an `integer`, `float` or `atom` is written as text, and a `list[Markup]` is joined. Any other type is a compile error. The result is a `Markup` value, a struct whose `html` field holds the text; `Markup.to_string` returns it. Escaping makes a value safe inside an element or a quoted attribute value, so attribute values belong in quotes.
 
-`~c(text)` is a charlist: the code points of its text as a `list[integer]`, which `inspect` writes back as `~c"text"`. A charlist in single quotes, `'text'`, is not taken. `~w(text)` is the words of its text, atoms with the modifier `a` and charlists with `c`; `~W` is `~w` without escapes or interpolation.
+`~c(text)` is a charlist: the code points of its text as a `list[integer]`, which `inspect` writes back as `~c"text"`. In single quotes, `'text'`, it is the same charlist, with escapes and `#{expression}`, as Elixir still reads it; `alchem fmt` keeps it as written. `~w(text)` is the words of its text, atoms with the modifier `a` and charlists with `c`; `~W` is `~w` without escapes or interpolation.
 
 Any other sigil letter belongs to the program. `~x(text)mods` is the call `sigil_x("text", ~c"mods")`, as in Elixir: a function of the text, a string, and the modifier letters, a charlist (`list[integer]`), or a string where its second parameter is written `string`, defined in the module that uses the sigil or in one it imports. Its result may be of any type. `~x` interpolates, but keeps its escapes as written (`\#{` is no interpolation), and `~X`, which calls `sigil_X`, does neither.
 
