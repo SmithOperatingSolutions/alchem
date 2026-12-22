@@ -1,0 +1,386 @@
+defmodule AlchemSame do
+  import "alchem-json.alc"
+  import "alchem-parse.alc"
+  # Whether two trees of AlchemParse.parse_format are of one program: what
+  # alchem fmt asks of what it wrote before it writes it. Where they part is
+  # where fmt would change what the program means.
+  #
+  # Told apart is all but the layout: where a node stands, how a number, a
+  # string or an operator was spelled, which brackets stood around it, and
+  # the forms fmt writes one as the other (do: and do ... end, a |> assert()
+  # and assert(a), a body in brackets and its statements).
+
+  # What a text was read from, not what it says.
+  def layout(): map[string, boolean] do
+    names = ["Line", "Column", "Closing", "Comments", "Notes", "Leading", "Trailing", "Spelling", "Spelled", "PatternSigil", "Signed", "Grouped", "Bracketed", "Dotted", "Piped", "Quoted", "Output",
+      "Parens", "Called", "Bare", "Delimiter", "Heredoc", "WrittenHole", "WrittenPart", "WrittenLiteral", "InBrackets", "Closed", "Crowded", "KeywordBody", "HoleText", "SourceComment", "Together", "Written"]
+    Map.new(Enum.map(names, fn name -> {name, true} end))
+  end
+  def layout?(names: map[string, boolean], key: string): boolean do
+    Map.has_key?(names, key) or String.ends_with?(key, "Line") or String.ends_with?(key, "Column") or String.ends_with?(key, "Written")
+  end
+
+  # --- what Elixir would read otherwise ----------------------------------------
+
+  # Where a form without brackets stands in the text read whose end Elixir
+  # finds elsewhere, or takes for an error: f(if c, do: a, 1), whose comma is
+  # the if's, and if case n do ... end, do: a, whose do is. (This parser
+  # reads each as it was meant.) {0, 0} for none.
+  def loose(j: AlchemJson.J): tuple[integer, integer] do
+    case j do
+      AlchemJson.J.list(items) -> first_of(items, fn(i: AlchemJson.J): tuple[integer, integer] do loose(i) end)
+      AlchemJson.J.object(given) ->
+        here = loose_part(j)
+        if here != {0, 0} do here else first_of(Enum.map(given, fn {_, v} -> v end), fn(v: AlchemJson.J): tuple[integer, integer] do loose(v) end) end
+      _ -> {0, 0}
+    end
+  end
+  def first_of(items: list[a], f: fn[a, tuple[integer, integer]]): tuple[integer, integer] do
+    case items do
+      [] -> {0, 0}
+      [i | rest] ->
+        found = f.(i)
+        if found != {0, 0} do found else first_of(rest, f) end
+    end
+  end
+  def loose_part(j: AlchemJson.J): tuple[integer, integer] do
+    kind = tx(j, "Kind")
+    args = AlchemJson.items_of(AlchemJson.get(j, "Args"))
+    form = if kind in ["value", "for", "try"] do AlchemJson.items_of(AlchemJson.get(j, "Body")) else (if kind in ["if", "case", "with", "cond"] and stated?(j) do [j] else [] end) end
+    body = AlchemJson.items_of(AlchemJson.get(j, "Body"))
+    left = AlchemJson.get(j, "Left")
+    cond do
+      # (A function's defaults, each before a comma or a bracket.)
+      not AlchemJson.null?(AlchemJson.get(j, "Default")) and open_end(AlchemJson.get(j, "Default")) != {0, 0} -> open_end(AlchemJson.get(j, "Default"))
+      truth(j, "Crowded") -> place(AlchemJson.get(j, if AlchemJson.null?(AlchemJson.get(j, "Pattern")) do "Guard" else "Pattern" end), {1, 1})
+      # (def f(n), do: value takes it as a form without brackets does.)
+      truth(j, "KeywordBody") and length(body) == 1 -> if stated?(hd(body)) and AlchemJson.null?(AlchemJson.get(hd(body), "Pattern")) and tx(hd(body), "Kind") in ["if", "case", "cond", "with"] and not keyed?(hd(body)) do place(hd(body), {1, 1}) else bare_parts([AlchemJson.get(hd(body), "Expr")]) end
+      # (& takes what follows it: (&f/1) |> g().)
+      kind in ["binary", "in", "range"] and open_before(left, if kind == "binary" do tx(j, "Op") else (if kind == "in" do "in" else ".." end) end) != {0, 0} -> open_before(left, if kind == "binary" do tx(j, "Op") else "in" end)
+      # (What a dot or an index follows, and <<~ and <<<, two operators.)
+      kind in ["field", "index", "invoke"] -> based(left)
+      kind == "bits" and args != [] and tx(hd(args), "Kind") in ["sigil", "bits"] and not truth(hd(args), "InBrackets") -> place(j, {1, 1})
+      kind == "value" and tx(j, "Name") == "block" -> {0, 0}
+      form != [] -> loose_form(j, hd(form))
+      kind == "call" and args != [] ->
+        bare = tx(j, "Op") == "bare"
+        if truth(j, "Pipe") and open_before(hd(args), "|>") != {0, 0} do open_before(hd(args), "|>") else
+        given = if truth(j, "Pipe") or tx(j, "Op") == "=~" do tl(args) else args end
+        # (Of several arguments, the last with none of its own either.)
+        if bare do bare_parts(if length(given) > 1 do given ++ [AlchemJson.J.null] else given end) else (if length(given) < 2 do {0, 0} else first_of(given, fn(a: AlchemJson.J): tuple[integer, integer] do open_end(a) end) end) end
+        end
+      kind == "list" and args != [] and not AlchemJson.null?(AlchemJson.get(j, "Right")) and tx(List.last(args, AlchemJson.J.null), "Op") == "bare" and not truth(List.last(args, AlchemJson.J.null), "InBrackets") -> place(j, {1, 1})
+      kind in ["list", "tuple", "map", "struct", "bits", "bytes"] -> first_of(args ++ AlchemJson.items_of(AlchemJson.get(j, "Keys")) ++ [AlchemJson.get(j, "Right")], fn(a: AlchemJson.J): tuple[integer, integer] do open_end(a) end)
+      true -> {0, 0}
+    end
+  end
+  # What stands before an operator and would take it, or have it taken: a
+  # capture, a form without brackets, not case ... end and x |> case do ...
+  # end before one that binds tighter.
+  def open_before(left: AlchemJson.J, op: string): tuple[integer, integer] do
+    kind = tx(left, "Kind")
+    formed = kind == "call" and tx(left, "Op") == "form" and AlchemParse.operator_precedence(op) > AlchemParse.operator_precedence("|>")
+    if truth(left, "InBrackets") do {0, 0} else
+      if formed or (kind == "unary" and open_do(left) != {0, 0}) do place(left, {1, 1}) else (if open_capture(left) != {0, 0} do open_capture(left) else open_end(left) end) end
+    end
+  end
+  # The place of a capture without brackets that an expression ends in.
+  def open_capture(e: AlchemJson.J): tuple[integer, integer] do
+    kind = tx(e, "Kind")
+    cond do
+      truth(e, "InBrackets") -> {0, 0}
+      kind in ["capture", "funcref"] -> place(e, {1, 1})
+      kind in ["binary", "in", "range", "assign"] -> open_capture(AlchemJson.get(e, "Right"))
+      kind == "unary" -> open_capture(AlchemJson.get(e, "Left"))
+      true -> {0, 0}
+    end
+  end
+  def based(left: AlchemJson.J): tuple[integer, integer] do
+    if truth(left, "InBrackets") do {0, 0} else
+      if tx(left, "Kind") in ["capture", "funcref", "unary"] or String.starts_with?(literal(left), "-") do place(left, {1, 1}) else first_of([open_do(left), open_end(left)], fn(p: tuple[integer, integer]): tuple[integer, integer] do p end) end
+    end
+  end
+  # Whether a node is a statement, which has arms, and not an expression.
+  def stated?(j: AlchemJson.J): boolean do
+    case j do
+      AlchemJson.J.object(given) -> Enum.any?(given, fn {k, _} -> k == "Arms" end)
+      _ -> false
+    end
+  end
+  # The parts a form takes, in their order: with brackets each has its end;
+  # without, all but the last must have one, and none may hold a do.
+  def loose_form(j: AlchemJson.J, s: AlchemJson.J): tuple[integer, integer] do
+    keyed = keyed?(s)
+    clauses = Enum.map(AlchemJson.items_of(AlchemJson.get(s, "Arms")), fn arm -> if tx(s, "Kind") in ["case", "cond", "try"] do AlchemJson.J.null else AlchemJson.get(arm, "Guard") end end)
+    values = if keyed do Enum.flat_map(["Then", "Else"], fn key ->
+      case AlchemJson.items_of(AlchemJson.get(s, key)) do
+        [only] -> [AlchemJson.get(only, "Expr")]
+        _ -> []
+      end
+    end) else [] end
+    options = if tx(j, "Kind") == "for" do AlchemJson.items_of(AlchemJson.get(j, "Args")) else [] end
+    parts = Enum.filter([AlchemJson.get(s, "Expr") | clauses] ++ options ++ values, fn p -> not AlchemJson.null?(p) end) ++ (if keyed and ((tx(s, "Kind") == "with" and AlchemJson.items_of(AlchemJson.get(s, "Else")) != []) or (tx(s, "Kind") == "try" and AlchemJson.items_of(AlchemJson.get(s, "Arms")) != [])) do [AlchemJson.J.null] else [] end)
+    guards = if tx(s, "Kind") == "cond" do Enum.map(AlchemJson.items_of(AlchemJson.get(s, "Arms")), fn arm -> AlchemJson.get(arm, "Guard") end) else [] end
+    guarded = first_of(guards, fn(p: AlchemJson.J): tuple[integer, integer] do bare_parts([p, AlchemJson.J.null]) end)
+    if guarded != {0, 0} do guarded else
+    closed = truth(s, "Called") or truth(s, "Closed") or truth(j, "Closed")
+    if closed and keyed do first_of(parts, fn(p: AlchemJson.J): tuple[integer, integer] do open_end(p) end) else
+      (if closed do {0, 0} else bare_parts(if keyed do parts else parts ++ [AlchemJson.J.null] end) end)
+    end
+    end
+  end
+  def bare_parts(given: list[AlchemJson.J]): tuple[integer, integer] do
+    # (name: value at the end, each value a part.)
+    parts = Enum.flat_map(given, fn p -> if tx(p, "Kind") == "list" and tx(p, "Op") == "keywords" do Enum.map(AlchemJson.items_of(AlchemJson.get(p, "Args")), fn pair -> List.last(AlchemJson.items_of(AlchemJson.get(pair, "Args")), AlchemJson.J.null) end) else [p] end end)
+    ended = first_of(Enum.take(parts, length(parts) - 1), fn(p: AlchemJson.J): tuple[integer, integer] do open_end(p) end)
+    if ended != {0, 0} do ended else first_of(parts, fn(p: AlchemJson.J): tuple[integer, integer] do open_do(p) end) end
+  end
+  def keyed?(s: AlchemJson.J): boolean do tx(s, "Declared") == "do:" or tx(s, "Name") == "do:" end
+  def truth(j: AlchemJson.J, key: string): boolean do AlchemJson.truth_of(AlchemJson.get(j, key)) end
+  # The place of a form of do: without brackets, or a call without them of
+  # several arguments, that an expression ends in.
+  def open_end(e: AlchemJson.J): tuple[integer, integer] do
+    kind = tx(e, "Kind")
+    body = AlchemJson.items_of(AlchemJson.get(e, "Body"))
+    if AlchemJson.null?(e) or truth(e, "InBrackets") do {0, 0} else
+      cond do
+        kind in ["value", "for", "try"] and body != [] -> if keyed?(hd(body)) and not truth(hd(body), "Called") and not truth(hd(body), "Closed") and not truth(e, "Closed") do place(e, {1, 1}) else {0, 0} end
+        kind == "call" and tx(e, "Op") == "bare" -> if length(AlchemJson.items_of(AlchemJson.get(e, "Args"))) > 1 do place(e, {1, 1}) else {0, 0} end
+        kind in ["binary", "in", "range", "assign"] -> open_end(AlchemJson.get(e, "Right"))
+        kind == "unary" -> open_end(AlchemJson.get(e, "Left"))
+        true -> {0, 0}
+      end
+    end
+  end
+  # That of a block do ... end an expression starts or ends in.
+  def open_do(e: AlchemJson.J): tuple[integer, integer] do
+    kind = tx(e, "Kind")
+    body = AlchemJson.items_of(AlchemJson.get(e, "Body"))
+    args = AlchemJson.items_of(AlchemJson.get(e, "Args"))
+    if AlchemJson.null?(e) or truth(e, "InBrackets") do {0, 0} else
+      cond do
+        kind in ["value", "for", "try"] and body != [] -> if tx(e, "Name") == "block" or keyed?(hd(body)) or tx(hd(body), "Kind") == "matched" or tx(e, "Name") == "match?" do {0, 0} else place(e, {1, 1}) end
+        kind == "call" and tx(e, "Op") == "do" -> place(e, {1, 1})
+        kind == "call" and tx(e, "Op") == "form" and body != [] and not keyed?(hd(body)) -> if truth(hd(body), "InBrackets") do {0, 0} else place(e, {1, 1}) end
+        kind == "call" and truth(e, "Pipe") and args != [] -> open_do(hd(args))
+        kind in ["binary", "in", "range", "assign"] -> first_of([AlchemJson.get(e, "Left"), AlchemJson.get(e, "Right")], fn(p: AlchemJson.J): tuple[integer, integer] do open_do(p) end)
+        kind == "unary" -> open_do(AlchemJson.get(e, "Left"))
+        true -> {0, 0}
+      end
+    end
+  end
+
+  # --- one program ---------------------------------------------------------------
+
+  # Where the first part of before that after does not have stands, its line
+  # and column; {0, 0} where the two are one program.
+  def parted(before: AlchemJson.J, after: AlchemJson.J): tuple[integer, integer] do
+    apart(before, after, {1, 1}, layout())
+  end
+  def apart(a: AlchemJson.J, b: AlchemJson.J, at: tuple[integer, integer], names: map[string, boolean]): tuple[integer, integer] do
+    case a do
+      AlchemJson.J.object(given) ->
+        kind = AlchemJson.text_of(AlchemJson.first_named(given, "Kind"))
+        case b do
+          AlchemJson.J.object(made) ->
+            # (What is written in more than one way: AlchemSame.statement and
+            # those after it. Most nodes are none of these.)
+            other = AlchemJson.text_of(AlchemJson.first_named(made, "Kind"))
+            if kind == other and not (kind in ["call", "unary", "literal", "receive_block", "integer", "float", "bigint", "atom", "boolean"]) do fields(given, made, b, place(a, at), names) else
+              objects(denied(statement(a)), denied(statement(b)), at, names)
+            end
+          _ -> if empty?(a) and empty?(b) do {0, 0} else place(a, at) end
+        end
+      AlchemJson.J.list(items) -> lists(body(items), body(AlchemJson.items_of(b)), at, names)
+      _ -> if a == b or (empty?(a) and empty?(b)) do {0, 0} else at end
+    end
+  end
+  def objects(a: AlchemJson.J, b: AlchemJson.J, at: tuple[integer, integer], names: map[string, boolean]): tuple[integer, integer] do
+    here = place(a, at)
+    case a do
+      AlchemJson.J.object(given) ->
+        case b do
+          AlchemJson.J.object(made) ->
+            # (Two literals: what each stands for.)
+            one = literal(a)
+            other = if one == "" do "" else literal(b) end
+            sent = if one == "" do mailbox(a) else "" end
+            if one != "" and other != "" do (if one == other do {0, 0} else here end) else
+              if sent != "" and sent == mailbox(b) do lists(messages(a), messages(b), here, names) else fields(given, made, b, here, names) end
+            end
+          _ -> if empty?(a) and empty?(b) do {0, 0} else here end
+        end
+      _ -> if a == b or (empty?(a) and empty?(b)) do {0, 0} else here end
+    end
+  end
+  # A number, an atom or a boolean as it is however it was spelled: 0xff and
+  # 0xFF, 1000000 and 1_000_000, :true and true, -(2.0) and -2.0; "" for
+  # anything else.
+  def literal(j: AlchemJson.J): string do
+    left = AlchemJson.get(j, "Left")
+    kind = tx(j, "Kind")
+    cond do
+      kind == "unary" and tx(j, "Op") == "-" and tx(left, "Kind") == "literal" ->
+        held = value(AlchemJson.get(left, "Value"))
+        if held == "" or tx(AlchemJson.get(left, "Value"), "Kind") in ["atom", "boolean", "string"] do "" else (if String.starts_with?(held, "-") do String.trim_leading(held, "-") else "-" <> held end) end
+      kind == "literal" -> value(AlchemJson.get(j, "Value"))
+      AlchemJson.null?(AlchemJson.get(j, "Boolean")) -> ""
+      true -> value(j)
+    end
+  end
+  def value(v: AlchemJson.J): string do
+    case tx(v, "Kind") do
+      "integer" -> AlchemJson.encode(AlchemJson.get(v, "Integer"))
+      "float" -> AlchemJson.encode(AlchemJson.get(v, "Float")) <> "f"
+      "bigint" -> String.replace(tx(v, "Text"), "_", "")
+      "boolean" -> AlchemJson.encode(AlchemJson.get(v, "Boolean"))
+      "atom" -> if tx(v, "Text") in ["true", "false", "nil"] do tx(v, "Text") else ":" <> tx(v, "Text") end
+      _ -> ""
+    end
+  end
+  # The fields of one, each as the other has it, and then those the other
+  # alone has. (The two list them alike but for what was added to a node, so
+  # the other's is looked for only where it does not stand in the same
+  # place.)
+  def fields(given: list[tuple[string, AlchemJson.J]], made: list[tuple[string, AlchemJson.J]], b: AlchemJson.J, at: tuple[integer, integer], names: map[string, boolean]): tuple[integer, integer] do
+    kind = AlchemJson.text_of(AlchemJson.first_named(given, "Kind"))
+    {first, beside} = each_field(given, made, b, kind, at, names, true)
+    if first != {0, 0} or beside do first else
+      more = Enum.find(made, fn {key, v} -> not empty?(told(kind, key, v)) and not layout?(names, key) and not Enum.any?(given, fn {k, _} -> k == key end) end)
+      if more == none do {0, 0} else at end
+    end
+  end
+  # (And whether the two have the very same fields.)
+  def each_field(given: list[tuple[string, AlchemJson.J]], made: list[tuple[string, AlchemJson.J]], b: AlchemJson.J, kind: string, at: tuple[integer, integer], names: map[string, boolean], beside: boolean): tuple[tuple[integer, integer], boolean] do
+    case given do
+      [] -> {{0, 0}, beside and made == []}
+      [{key, v} | rest] ->
+        {w, others, paired} = case made do
+          [{k, x} | more] -> if k == key do {x, more, true} else {AlchemJson.get(b, key), made, false} end
+          [] -> {AlchemJson.get(b, key), made, false}
+        end
+        found = field_apart(key, v, w, kind, at, names)
+        if found != {0, 0} do {found, false} else each_field(rest, others, b, kind, at, names, beside and paired) end
+    end
+  end
+  def field_apart(key: string, v: AlchemJson.J, w: AlchemJson.J, kind: string, at: tuple[integer, integer], names: map[string, boolean]): tuple[integer, integer] do
+    if AlchemJson.null?(v) and AlchemJson.null?(w) do {0, 0} else
+      if plain?(v) and plain?(w) do
+        # (Asked of a text only where the two are not the same.)
+        if v == w or layout?(names, key) or told(kind, key, v) == told(kind, key, w) or (empty?(told(kind, key, v)) and empty?(told(kind, key, w))) do {0, 0} else at end
+      else (if layout?(names, key) do {0, 0} else apart(v, w, at, names) end) end
+    end
+  end
+  def plain?(j: AlchemJson.J): boolean do
+    case j do
+      AlchemJson.J.object(_) -> false
+      AlchemJson.J.list(_) -> false
+      _ -> true
+    end
+  end
+  def lists(a: list[AlchemJson.J], b: list[AlchemJson.J], at: tuple[integer, integer], names: map[string, boolean]): tuple[integer, integer] do
+    case a do
+      [] -> if b == [] do {0, 0} else at end
+      [x | more] ->
+        case b do
+          [] -> place(x, at)
+          [y | others] ->
+            found = apart(x, y, at, names)
+            if found != {0, 0} do found else lists(more, others, at, names) end
+        end
+    end
+  end
+  def place(j: AlchemJson.J, at: tuple[integer, integer]): tuple[integer, integer] do
+    line = AlchemJson.int_of(AlchemJson.get(j, "Line"))
+    if line > 0 do {line, AlchemJson.int_of(AlchemJson.get(j, "Column"))} else at end
+  end
+  def empty?(j: AlchemJson.J): boolean do
+    case j do
+      AlchemJson.J.list(items) -> items == []
+      AlchemJson.J.text(t) -> t == ""
+      AlchemJson.J.truth(t) -> not t
+      _ -> AlchemJson.null?(j)
+    end
+  end
+  # What a field says, "" where it only tells how the node was written.
+  def told(kind: string, key: string, v: AlchemJson.J): AlchemJson.J do
+    case v do
+      AlchemJson.J.text(t) ->
+        spelled = (key in ["Declared", "Name"] and t == "do:") or (key == "Op" and t in ["keywords", "bare", "=~"]) or (key == "Name" and (kind == "wildcard" or (kind == "value" and t == "match?") or (kind in ["output", "assert"] and t == "bare")))
+        # (A name the parser makes of a place.)
+        if spelled do AlchemJson.str("") else (if String.contains?(t, "$") do AlchemJson.str(Regex.replace(~r/\$[0-9]+_[0-9]+/, t, "$P")) else v end) end
+      _ -> v
+    end
+  end
+  # A body without its comments, and the statements of one that is a block
+  # in brackets, fn n -> (a = n; a) end.
+  def body(items: list[AlchemJson.J]): list[AlchemJson.J] do
+    kept = if Enum.any?(items, fn i -> remark?(i) end) do Enum.filter(items, fn i -> not remark?(i) end) else items end
+    case kept do
+      [only] ->
+        held = AlchemJson.get(only, "Expr")
+        if tx(only, "Kind") == "call" and tx(held, "Kind") == "value" and tx(held, "Name") == "block" do body(AlchemJson.items_of(AlchemJson.get(held, "Body"))) else kept end
+      _ -> kept
+    end
+  end
+  def remark?(j: AlchemJson.J): boolean do tx(j, "Kind") in ["comment", "blank"] end
+  def tx(j: AlchemJson.J, key: string): string do AlchemJson.text_of(AlchemJson.get(j, key)) end
+  # A statement that is the value of a form is the form; and IO.puts(x) is
+  # the output of x, assert(x) the assertion of it, however it was called.
+  def statement(j: AlchemJson.J): AlchemJson.J do
+    if tx(j, "Kind") != "call" or AlchemJson.null?(AlchemJson.get(j, "Expr")) do j else
+      held = AlchemJson.get(j, "Expr")
+      items = AlchemJson.items_of(AlchemJson.get(held, "Body"))
+      named = tx(held, "Name")
+      args = AlchemJson.items_of(AlchemJson.get(held, "Args"))
+      if tx(held, "Kind") == "value" and named != "block" and length(items) == 1 and tx(hd(items), "Kind") in ["if", "case", "cond", "with", "receive", "receive_block", "for", "try"] do hd(items) else
+        # ((a = n), a binding in brackets.)
+        if tx(held, "Kind") == "assign" do AlchemJson.put_all(j, [{"Kind", AlchemJson.str("bind")}, {"Pattern", AlchemJson.get(held, "Left")}, {"Name", AlchemJson.get(AlchemJson.get(held, "Left"), "Name")}, {"Expr", AlchemJson.get(held, "Right")}]) else
+        if tx(held, "Kind") == "call" and named in ["IO.puts", "assert"] and length(args) == 1 do
+          AlchemJson.put_all(j, [{"Kind", AlchemJson.str(if named == "assert" do "assert" else "output" end)}, {"Expr", hd(args)}])
+        else j end
+        end
+      end
+    end
+  end
+  # not (a in b), which is a not in b.
+  def denied(j: AlchemJson.J): AlchemJson.J do
+    held = AlchemJson.get(j, "Left")
+    if tx(j, "Kind") == "unary" and tx(j, "Op") == "not" and tx(held, "Kind") == "in" and tx(held, "Op") == "" do AlchemJson.put(held, "Op", AlchemJson.str("not")) else j end
+  end
+  # assert_receive and its kin, which the parser makes a receive where they
+  # have brackets: the name, and what they are given.
+  def mailbox(j: AlchemJson.J): string do
+    names = ["assert_receive", "refute_receive", "assert_received", "refute_received"]
+    called = tx(AlchemJson.get(j, "Expr"), "Name")
+    if tx(j, "Kind") == "call" and called in names do called else
+      if tx(j, "Kind") == "receive_block" and tx(j, "Declared") in names do tx(j, "Declared") else "" end
+    end
+  end
+  def messages(j: AlchemJson.J): list[AlchemJson.J] do
+    if tx(j, "Kind") == "call" do
+      case AlchemJson.items_of(AlchemJson.get(AlchemJson.get(j, "Expr"), "Args")) do
+        [first | rest] -> [message(first) | rest]
+        [] -> []
+      end
+    else
+      arms = AlchemJson.items_of(AlchemJson.get(j, "Arms"))
+      [message(if arms == [] do AlchemJson.J.null else AlchemJson.get(hd(arms), "Pattern") end) | AlchemJson.items_of(AlchemJson.get(j, "Then"))]
+    end
+  end
+  # A pattern as it is read, and as the expression a call without brackets
+  # reads it as: its shape.
+  def message(p: AlchemJson.J): AlchemJson.J do
+    kind = tx(p, "Kind")
+    children = AlchemJson.items_of(AlchemJson.get(p, "Children"))
+    if kind == "as" and length(children) == 2 and String.starts_with?(tx(List.last(children, AlchemJson.J.null), "Name"), "received_") do message(hd(children)) else
+      cond do
+        kind == "literal" -> shape("literal", [AlchemJson.get(p, "Value")])
+        kind == "tuple" -> shape("tuple", Enum.map(if children != [] do children else AlchemJson.items_of(AlchemJson.get(p, "Args")) end, fn c -> message(c) end))
+        kind in ["wildcard", "name"] -> shape("name", [AlchemJson.str(if tx(p, "Name") == "" do "_" else tx(p, "Name") end)])
+        true -> p
+      end
+    end
+  end
+  def shape(kind: string, held: list[AlchemJson.J]): AlchemJson.J do AlchemJson.J.object([{"Kind", AlchemJson.str(kind)}, {"Args", AlchemJson.J.list(held)}]) end
+end

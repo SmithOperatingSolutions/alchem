@@ -72,6 +72,22 @@ quoted as Go's `strconv.Quote` quotes it (`AlchemLexer.go_quote`): a rune
 pinned Go toolchain's tables. A float is written as `ast.FormatFloat`
 writes it, from the shortest digits the tree holds.
 
+Before it writes, each node is marked by where it stands
+(`AlchemFormat.stood`): `if c, do: a` and the other calls written without
+brackets take the comma, the `else:` or the `do` after them, so one within
+another is written with its own, and a block `do ... end` in brackets where a
+call without brackets takes it.
+
+What was written is then read again (`AlchemFormat.kept_program`).
+`AlchemSame.parted` (`tools/alchem-same.alc`) gives the first place where the
+two trees are not of one program, all that is only layout or spelling aside,
+and `AlchemSame.loose` where the text holds a form whose end Elixir finds
+elsewhere, though the parser here reads it as it was meant. Either is said
+with its place, and nothing is written. `harness/check_format.py` formats
+every form within every other (`harness/nested_forms.py`), compares
+Elixir's trees before and after, and holds that each that would lose its
+tree without brackets would have been refused.
+
 ## What is said of a refused program: `tools/alchem-check.alc`
 
 `AlchemCheck.load(entry, directory)` reads a program as the pinned

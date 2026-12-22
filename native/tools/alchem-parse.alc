@@ -120,6 +120,8 @@ defmodule AlchemParse do
     # ("" where it has none such); and the places of the \#{...} of the string
     # being read: its offset, line and column (hole_places).
     whole: string = ""
+    # Whether a \#{...} of several lines is read as if it stood on one.
+    flattened: boolean = false
     holes: list[tuple[integer, integer, integer]] = []
     # Each type read, where it starts and ends (line and column of its first
     # token, and of the end of its last), with what it was read as: the
@@ -1191,14 +1193,30 @@ end
   end
   # x |> case do ... end and x |> if do ... end, with do: between brackets
   # too: the form of what is piped, as Elixir reads it (case x do ... end).
+  # (And in brackets, |> (case do ... end), as mix format writes one that a
+  # call without brackets takes.)
   def piped_form?(p: P): boolean do
     t = peek(p)
     next = ahead(p, 1)
+    if t.kind == "(" and next.text in ["case", "if", "unless"] and ahead(p, 2).text == "do" and ahead(p, 2).kind == "identifier" do true else
     t.kind == "identifier" and t.text in ["case", "if", "unless"] and next.line == t.line and ((next.kind == "identifier" and next.text == "do") or next.kind == "(")
+    end
   end
   # The call of the form, piped, whose Body is the statement without what it
   # is given (Op "form").
   def piped_form(p: P, left: AlchemJson.J, stage_notes: list[string]): result[tuple[AlchemJson.J, P], string] do
+    if peek(p).kind == "(" do
+      with ok({made, p1}) <- piped_form(adv(p), left, stage_notes),
+           ok({_, p2}) <- expect(p1, ")", "") do
+        # (Told of the form, which alchem fmt asks: AlchemSame.loose.)
+        st = hd(AlchemJson.items_of(get(made, "Body")))
+        ok({set(made, [{"Body", AlchemJson.J.list([added(st, [{"InBrackets", b(true)}])])}]), p2})
+      else
+        error(why) -> error(why)
+      end
+    else piped_form_read(p, left, stage_notes) end
+  end
+  def piped_form_read(p: P, left: AlchemJson.J, stage_notes: list[string]): result[tuple[AlchemJson.J, P], string] do
     t = peek(p)
     bracketed = ahead(p, 1).kind == "("
     begun = plain(adv_n(p, if bracketed do 2 else 1 end))
@@ -1416,7 +1434,9 @@ end
                   (text(v, "Kind") == "binary" and text(v, "Op") in ["**", "++", "--"]) or
                   (text(v, "Kind") == "unary" and text(v, "Op") == "not"))
                 bracketed = if p.formatting and text(v, "Kind") in ["binary", "in", "range", "call"] do added(v, [{"Bracketed", b(true)}]) else v end
-                ok({if grouped do added(bracketed, [{"Grouped", b(true)}]) else bracketed end, p2})
+                # (What alchem fmt asks of what it wrote: AlchemSame.loose.)
+                told = if p.formatting and not p.spanned do added(bracketed, [{"InBrackets", b(true)}]) else bracketed end
+                ok({if grouped do added(told, [{"Grouped", b(true)}]) else told end, p2})
               else
                 error(why) -> error(why)
               end
@@ -2293,11 +2313,12 @@ end
                 known = from >= 0
                 moved = if known do hole_tokens(p.whole, from, line, column) else Enum.map(tokens, fn k -> %AlchemLexer.Token{k | line: t.line, column: k.column + offset} end) end
                 inner = %P{p | spanned: p.spanned and known, holes: [], whole: if known do p.whole else "" end, rest: moved, last: %AlchemLexer.Token{kind: "", text: "", line: 0, column: 0}, comments: [], in_arm: false, cond_arms: false, trying: 0, probing: false, keep: false, tags: [], noted: [], carry: []}
-                with ok({value0, p1}) <- hole_value(inner, if known do moved else Enum.map(Enum.zip(moved, tokens), fn {k, written} -> %AlchemLexer.Token{k | line: written.line} end) end),
+                with ok({value0, p1}) <- hole_value(inner, if known do moved else Enum.map(Enum.zip(moved, tokens), fn {k, written} -> %AlchemLexer.Token{k | line: t.line + written.line - 1} end) end),
                      ok({_, _}) <- expect(p1, "EOF", "") do
                   # (Statements within it stay as they are written, and are
                   # told apart where their places are not known.)
-                  value = if not p.formatting or not holds_block?(value0) do value0 else added(value0, [{"WrittenHole", s(binary_part(raw, i + 2, stop - i - 2))}]) end
+                  as_written = s(binary_part(raw, i + 2, stop - i - 2))
+                  value = if not p.formatting or p.spanned do value0 else added(value0, [{if holds_block?(value0) do "WrittenHole" else "HoleText" end, as_written}]) end
                   # (Where what is within it runs is kept, as of any
                   # expression, where its places are those of the text.)
                   kept = if String.contains?(raw, "\n") and not known do p.exprs else p1.exprs end
@@ -2329,7 +2350,7 @@ end
       error(why) -> error(why)
       ok({value, p1}) ->
         if not p.formatting do ok({value, p1}) else
-        if peek(p1).kind == "EOF" do (if p.spanned or peek(p1).line == 1 do ok({value, p1}) else expr_at(p, 0) end) else
+        if peek(p1).kind == "EOF" do (if p.spanned or peek(p1).line == peek(told).line do ok({value, p1}) else expr_at(%P{p | flattened: true}, 0) end) else
           first = peek(p)
           with ok({body, p2}) <- hole_statements(told, []) do
             ok({spanned(p2, expr_of("value", first.line, first.column, [{"Name", s("block")}, {"Body", AlchemJson.J.list(body)}]), first), p2})
@@ -2653,15 +2674,19 @@ end
 
   # A block statement an operator goes on from, as Elixir reads one:
   # if c do [a] else [] end ++ rest, or case ... end <> text, is that
-  # expression, the block its first operand ((if ... end) ++ rest). Not a
-  # - on a new line, which starts the next statement.
+  # expression, the block its first operand ((if ... end) ++ rest); and so
+  # are if(c, do: a, else: b) and rest, case ... end in list and
+  # case ... end[0]. Not a - on a new line, which starts the next statement.
   def compound_continued(p: P, st: AlchemJson.J, t: AlchemLexer.Token): result[tuple[AlchemJson.J, P], string] do
     case compound(p, st) do
       ok({made, p1}) ->
         next = peek(p1)
-        if next.kind == "operator" and precedence(next) >= 0 and not (next.text == "-" and new_line?(p1)) do
+        worded = next.kind == "identifier" and next.text in ["and", "or", "in", "not"] and AlchemLexer.word?(next, ahead(p1, 1)) and (next.text != "not" or ahead(p1, 1).text == "in")
+        held = next.kind == "." or (next.kind == "[" and not new_line?(p1))
+        if held or worded or (next.kind == "operator" and precedence(next) >= 0 and not (next.text == "-" and new_line?(p1))) do
           block_value = spanned(p1, expr_of("value", t.line, t.column, [{"Body", AlchemJson.J.list([made])}]), t)
-          with ok({whole, p2}) <- links(p1, 0, block_value, %AlchemLexer.Token{kind: "", text: "", line: 0, column: 0}, 0, if p.spanned do t else %AlchemLexer.Token{kind: "", text: "", line: 0, column: 0} end),
+          with ok({read, p0}) <- suffixes(p1, block_value, 0),
+               ok({whole, p2}) <- links(p0, 0, spanned(p0, read, t), %AlchemLexer.Token{kind: "", text: "", line: 0, column: 0}, 0, if p.spanned do t else %AlchemLexer.Token{kind: "", text: "", line: 0, column: 0} end),
                ok(called) <- call_statement(statement(t.line, t.column), whole) do
             ok({called, p2})
           else
@@ -2931,7 +2956,7 @@ end
       with ok({condition, p1}) <- expr_at(p0, 0),
            ok({_, p2}) <- expect(p1, "->", ""),
            ok({body, p3}) <- block(%P{p2 | cond_arms: true, arm_column: column}, true) do
-        cond_arms(p3, done ++ [spanned(p3, set(arm(), [{"Guard", condition}, {"Body", made(body)}, {"Comments", made_strs(above)}]), peek(p0))])
+        cond_arms(p3, done ++ [crowded(p, done, spanned(p3, set(arm(), [{"Guard", condition}, {"Body", made(body)}, {"Comments", made_strs(above)}]), peek(p0)))])
       else
         error(why) -> error(why)
       end
@@ -3036,6 +3061,15 @@ end
       end
     end
   end
+  # A form written with its brackets, and an arm on the line of the one
+  # before it with no ; between them: what alchem fmt asks of what it wrote
+  # (AlchemSame.loose).
+  def closed(p: P, bracketed: boolean, st: AlchemJson.J): AlchemJson.J do
+    if bracketed and p.formatting and not p.spanned do added(st, [{"Closed", b(true)}]) else st end
+  end
+  def crowded(p: P, done: list[AlchemJson.J], arm: AlchemJson.J): AlchemJson.J do
+    if done != [] and p.formatting and not p.spanned and not p.flattened and p.last.kind != ";" and not new_line?(p) do added(arm, [{"Crowded", b(true)}]) else arm end
+  end
   def if_parts(p: P, t: AlchemLexer.Token, st: AlchemJson.J, from: P, bracketed: boolean): result[tuple[AlchemJson.J, P], string] do
     base = set(st, [{"Kind", s("if")}, {"Name", s(if t.text == "unless" do "unless" else "" end)}])
     with ok({e, p1}) <- expr_at(from, 0) do
@@ -3055,7 +3089,7 @@ end
           else ok({[], p2}) end
           with ok({otherwise, p4}) <- elsed,
                ok({_, p5}) <- (if bracketed do expect(p4, ")", "") else ok({peek(p4), p4}) end) do
-            ok({set(with_condition, [{"Then", AlchemJson.J.list([then_st])}, {"Else", made(otherwise)}, {"Declared", s(if p.keep do "do:" else "" end)}]), p5})
+            ok({closed(p, bracketed, set(with_condition, [{"Then", AlchemJson.J.list([then_st])}, {"Else", made(otherwise)}, {"Declared", s(if p.keep do "do:" else "" end)}])), p5})
           else
             error(why) -> error(why)
           end
@@ -3091,7 +3125,7 @@ end
            ok(then_st) <- valued_statement(p2, then_e),
            ok({otherwise, p3}) <- piped_else(p2),
            ok({_, p4}) <- expect(p3, ")", "") do
-        ok({set(st, [{"Then", AlchemJson.J.list([then_st])}, {"Else", made(otherwise)}, {"Declared", s("do:")}]), p4})
+        ok({closed(p, true, set(st, [{"Then", AlchemJson.J.list([then_st])}, {"Else", made(otherwise)}, {"Declared", s("do:")}])), p4})
       else
         error(why) -> error(why)
       end
@@ -3221,14 +3255,14 @@ end
   end
   def receive_arms(p: P, done: list[AlchemJson.J]): result[tuple[list[AlchemJson.J], P], string] do
     if peek(p).text == "end" or peek(p).text == "after" or peek(p).kind == "EOF" do ok({done, p}) else
-      with ok({one, p1}) <- one_arm(p) do receive_arms(p1, done ++ [one]) else
+      with ok({one, p1}) <- one_arm(p) do receive_arms(p1, done ++ [crowded(p, done, one)]) else
         error(why) -> error(why)
       end
     end
   end
   def case_arms(p: P, done: list[AlchemJson.J]): result[tuple[list[AlchemJson.J], P], string] do
     if peek(p).text == "end" or peek(p).kind == "EOF" or (p.parened and peek(p).kind == ")") do ok({done, p}) else
-      with ok({one, p1}) <- one_arm(p) do case_arms(p1, done ++ [one]) else
+      with ok({one, p1}) <- one_arm(p) do case_arms(p1, done ++ [crowded(p, done, one)]) else
   error(why) -> error(why)
 end
     end
@@ -3335,7 +3369,7 @@ end
   end
   def arm_list(p: P, done: list[AlchemJson.J], many: boolean): result[tuple[list[AlchemJson.J], P], string] do
     if ends?(p) do ok({done, p}) else
-      with ok({one, p1}) <- one_arm_of(p, many) do arm_list(p1, done ++ [one], many) else
+      with ok({one, p1}) <- one_arm_of(p, many) do arm_list(p1, done ++ [crowded(p, done, one)], many) else
   error(why) -> error(why)
 end
     end
@@ -3442,7 +3476,7 @@ end
            ok({guard, p2}) <- guard_of(p1),
            ok({_, p3}) <- expect(p2, "->", ""),
            ok({body, p4}) <- block(%P{p3 | arm_column: t.column}, true) do
-        handler_list(p4, rescuing, done ++ [spanned(p4, set(arm(), [{"Pattern", pat}, {"Guard", guard}, {"Body", made(body)}, {"Comments", made_strs(above)}, {"Class", class}]), t)])
+        handler_list(p4, rescuing, done ++ [crowded(p, done, spanned(p4, set(arm(), [{"Pattern", pat}, {"Guard", guard}, {"Body", made(body)}, {"Comments", made_strs(above)}, {"Class", class}]), t))])
       else
         error(why) -> error(why)
       end
@@ -3614,7 +3648,7 @@ end
     with ok({{labels, args, arms}, p2}) <- for_clauses(p1, [], [], []) do
       if arms == [] or null?(get(hd(arms), "Pattern")) do error(problem(t.line, t.column, "for starts with a generator: pattern <- enumerable")) else
         st = set(statement(t.line, t.column), [{"Kind", s("for")}, {"Arms", AlchemJson.J.list(arms)}])
-        e = expr_of("for", t.line, t.column, [{"Labels", made_strs(labels)}, {"Args", made(args)}])
+        e = closed(p, parenthesized, expr_of("for", t.line, t.column, [{"Labels", made_strs(labels)}, {"Args", made(args)}]))
         keyword = peek(p2).text == "do" and ahead(p2, 1).kind == ":"
         if labels == ["reduce"] do
           if keyword or parenthesized do error(problem(t.line, t.column, "for with reduce: needs a do ... end block of accumulator -> body arms")) else
@@ -3826,7 +3860,7 @@ end
   end
   # (Where the comma before a do: stands, for what writes it anew.)
   def keyed_body(p: P, f: AlchemJson.J): AlchemJson.J do
-    if p.spanned do added(f, [{"Comma", place_of(peek(p))}]) else f end
+    if p.spanned do added(f, [{"Comma", place_of(peek(p))}]) else (if p.formatting do added(f, [{"KeywordBody", b(true)}]) else f end) end
   end
   def function_block(f: AlchemJson.J, guard: AlchemJson.J, p6: P): result[tuple[AlchemJson.J, P], string] do
     if p6.formatting do rescued_block(f, guard, p6) else plain_block(f, guard, p6) end

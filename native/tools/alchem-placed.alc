@@ -382,7 +382,7 @@ defmodule AlchemPlaced do
       kind == "value" and tx(e, "Name") != "match?" -> form(c, e, hd(its(e, "Body")), true)
       kind == "try" -> form(c, e, hd(its(e, "Body")), true)
       kind == "for" -> comprehension(c, e, hd(its(e, "Body")))
-      kind == "call" and tx(e, "Op") == "form" -> form(c, e, AlchemJson.put_all(hd(its(e, "Body")), [{"Expr", hd(its(e, "Args"))}]), true)
+      kind == "call" and tx(e, "Op") == "form" -> unclosed(hd(its(e, "Body")), to_of(c, e), form(c, e, AlchemJson.put_all(hd(its(e, "Body")), [{"Expr", hd(its(e, "Args"))}]), true))
       kind == "call" and tx(e, "Op") == "do" -> called_block(c, e)
       kind == "lambda" or kind == "closure" -> function(c, e)
       kind == "capture" -> if block_within?(e) do %Out{same(c, e) | wrong: said(e, "block expressions are not allowed inside the capture operator &")} else within(c, e, g(e, "Left")) end
@@ -390,10 +390,34 @@ defmodule AlchemPlaced do
       kind == "sigil" and lines_within(c, from_of(c, e), to_of(c, e)) > 0 -> sigil_below(c, e)
       kind == "template" and lines_within(c, from_of(c, e), to_of(c, e)) > 0 -> strict(c, e, held_in(e))
       mixed?(e) -> mixed(c, e)
+      # (case(n, do: (...)).a, a block once written anew.)
+      kind in ["field", "index"] and tx(g(e, "Left"), "Kind") in ["value", "try"] and AlchemLexer.byte(c.text, from_of(c, e)) != 40 ->
+        out = expression(c, g(e, "Left"))
+        rights = if kind == "index" do [part_of(c, g(e, "Right"), expression(c, g(e, "Right")))] else [] end
+        if not out.changed do strict(c, e, parts_of(c, e)) else strict_parts(c, e, [in_brackets(part_of(c, g(e, "Left"), out)) | rights]) end
+      kind == "in" and block_first?(c, e) -> strict_parts(c, e, [in_brackets(part_of(c, g(e, "Left"), expression(c, g(e, "Left")))), part_of(c, g(e, "Right"), expression(c, g(e, "Right")))])
       true -> strict(c, e, parts_of(c, e))
     end
   end
 
+  # What x |> (case do ... end) is, without the bracket it ends in: the one
+  # it starts with went with the |>.
+  def unclosed(st: AlchemJson.J, to: integer, out: Out): Out do
+    if not AlchemJson.truth_of(g(st, "InBrackets")) do out else
+      %Out{out | made: Enum.flat_map(out.made, fn p -> if p.from < p.to and p.to == to do [%Piece{p | to: to - 1}] else [p] end end)}
+    end
+  end
+  # case ... end in list, a block that starts what it is the left side of:
+  # in brackets, which the compiler reads there.
+  def block_first?(c: Source, e: AlchemJson.J): boolean do
+    left = g(e, "Left")
+    held = its(left, "Body")
+    tx(left, "Kind") == "value" and tx(left, "Name") == "" and held != [] and not keyed?(hd(held)) and AlchemLexer.byte(c.text, from_of(c, e)) != 40
+  end
+  def in_brackets(q: Part): Part do
+    out = q.out
+    %Part{q | out: %Out{out | made: put(q.from, "(") ++ out.made ++ put(q.to, ")"), changed: true}}
+  end
   # A sigil of several lines: ~s is the string it stands for (strung).
   def sigil_below(c: Source, e: AlchemJson.J): Out do
     out = strict(c, e, parts_of(c, e))
@@ -869,8 +893,8 @@ defmodule AlchemPlaced do
     from = from_of(c, e)
     to = to_of(c, g(st, "Expr"))
     if tx(e, "Op") == "form" do
-      after = place(c, st) + byte_size(word)
-      put(from, word <> " ") ++ out.made ++ blank(to, after) ++ (if keyed do instead(after, next, " do ") else gap(after, next) end)
+      # (Its do on the line of what it is given, which stands above it.)
+      put(from, word <> " ") ++ out.made ++ instead(to, next, " do ")
     else
       if keyed do instead_last(from, from_of(c, g(st, "Expr")), word <> " ") ++ out.made ++ instead(to, next, " do ") else gap(from, from_of(c, g(st, "Expr"))) ++ out.made ++ gap(to, next) end
     end
@@ -1279,10 +1303,12 @@ defmodule AlchemPlaced do
   def word_read(w: Walk, prev: AlchemLexer.Token, k: AlchemLexer.Token, next: AlchemLexer.Token): Walk do
     top = hd(w.frames)
     under = tl(w.frames)
+    # (case ... end in list, and not in: block_first?.)
+    if prev.text == "end" and k.text in ["in", "not"] and prev.kind == "identifier" do marked(w) else
     if prev.kind == "." or prev.kind == "&" do w else
       if k.text in ["if", "unless", "case", "cond", "with", "for", "try", "receive", "def", "defp", "test", "setup", "setup_all"] do
         formed = %Walk{w | frames: [%Frame{top | form: k.text} | under]}
-        if prev.text == "|>" and k.text in ["if", "unless", "case"] do marked(formed) else formed end
+        if k.text in ["if", "unless", "case"] and (prev.text == "|>" or (prev.kind == "(" and next.text == "do")) do marked(formed) else formed end
       else
         if k.text == "do" and top.kind == "fn" and top.head do headed(w) else
         if k.text == "do" do opened_by(%Walk{w | frames: [%Frame{top | form: if top.form == "" do "" else "done" end} | under]}, %Frame{kind: "do", word: top.form}) else
@@ -1301,6 +1327,7 @@ defmodule AlchemPlaced do
         end
         end
       end
+    end
     end
   end
 

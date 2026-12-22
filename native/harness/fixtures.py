@@ -460,7 +460,7 @@ KEPT_WITH = '''defmodule Guarded do
     end
   end
 
-  def short(x), do: (with n when n > 1 <- x, do: n + 1)
+  def short(x), do: with(n when n > 1 <- x, do: n + 1)
 
   def main() do
     IO.inspect({parse("7"), parse("-7"), parse("x")})

@@ -16,6 +16,7 @@ import textwrap
 
 import formatted
 import front_end
+import nested_forms
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -65,7 +66,8 @@ def normalized(node):
     out = {}
     for k, v in node.items():
         if k in ('Leading', 'Trailing', 'Spelling', 'PatternSigil', 'Signed',
-                 'Grouped', 'Bracketed', 'Dotted', 'Piped', 'Quoted', 'Output'):
+                 'Grouped', 'Bracketed', 'Dotted', 'Piped', 'Quoted', 'Output',
+                 'InBrackets', 'Closed', 'Crowded', 'KeywordBody', 'Called', 'HoleText'):
             continue
         if k == 'Name' and ((kind == 'value' and name == 'match?') or kind == 'wildcard'):
             v = ''
@@ -213,6 +215,52 @@ def elixir_scripts(alchem, base):
     print(f'{len(scripts)} formatted scripts retain their Elixir trees, output and exit status', flush=True)
 
 
+# How many of the forms within forms alchem fmt writes as mix format does,
+# to the byte: only ever grows. Of the others the layout alone differs.
+NESTED_AS_MIX = 3470
+
+
+def nested(alchem, compiler, base):
+    """Each form within each other: formatted, Elixir reads the same program,
+    a second pass changes nothing, and what Elixir would read otherwise
+    without its brackets alchem fmt would not have written."""
+    folders = {name: base / 'nested' / name for name in ('given', 'made', 'typed', 'bare')}
+    texts, bare = nested_forms.cases(), nested_forms.cases(False)
+    for name, folder in folders.items():
+        folder.mkdir(parents=True)
+        for case, text in (bare if name == 'bare' else texts).items():
+            (folder / f'{case}.{"alc" if name == "typed" else "exs"}').write_text(text)
+    for name in ('made', 'typed'):
+        names = sorted(path.name for path in folders[name].iterdir())
+        for check in (False, True):
+            done = subprocess.run([str(alchem), 'fmt'] + (['--check'] if check else []) + names, cwd=folders[name], capture_output=True, text=True, timeout=600)
+            assert done.returncode == 0, (name, check, (done.stdout + done.stderr)[-2000:])
+        for path in list(folders[name].glob('*.alc')):
+            path.rename(path.with_suffix('.exs'))
+
+    def read(folder):
+        said = subprocess.run(['elixir', ROOT / 'scripts/nested-forms.exs', folders['given'], folders[folder]], check=True, capture_output=True, text=True, timeout=600)
+        return dict(line.split() for line in said.stdout.splitlines())
+
+    for name in ('made', 'typed'):
+        wrong = sorted(case for case, said in read(name).items() if said not in ('mix', 'same'))
+        assert not wrong, (name, len(wrong), wrong[:40])
+    as_mix = sum(1 for said in read('made').values() if said == 'mix')
+    assert as_mix >= NESTED_AS_MIX, as_mix
+    # The guard of alchem fmt (tools/alchem-same.alc), asked of each case
+    # with the brackets of its inner form taken away.
+    builder = runpy.run_path(str(ROOT / 'scripts/build-alchem.py'))
+    dump = base / 'same-dump'
+    builder['build_tool'](compiler, ROOT / 'scripts/same-dump.alc', dump)
+    done = subprocess.run([str(dump), str(folders['given']), str(folders['bare'])], check=True, capture_output=True, text=True, timeout=600)
+    guarded = dict(line.split() for line in done.stdout.splitlines())
+    told = read('bare')
+    missed = sorted(case for case, said in told.items() if said in ('apart', 'refused') and guarded[case] == 'same')
+    assert not missed, ('alchem fmt would write these, which Elixir reads otherwise', len(missed), missed[:40])
+    caught = sum(1 for said in told.values() if said in ('apart', 'refused'))
+    print(f'{len(texts)} forms within forms formatted keep their Elixir trees, {as_mix} as mix format writes them; the {caught} that lose theirs without brackets would not be written', flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('alchem', type=Path)
@@ -225,6 +273,7 @@ def main():
         operator_table(args.compiler.resolve(), base)
         elixir_scripts(alchem, base)
         alchem_trees(alchem, args.compiler.resolve(), base)
+        nested(alchem, args.compiler.resolve(), base)
         if not args.trees_and_elixir:
             paths = formatted.programs(True)
             with ThreadPoolExecutor(4) as pool:
