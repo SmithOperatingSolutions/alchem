@@ -415,6 +415,10 @@ def unindexed(base, web, address, key, records, run, with_git):
     sums = {name: hash1(data) for name, data in zipped.items()}
     for name, data in zipped.items():
         publish(web / 'proxy-has', f'github.com/owner/{name}', 'v1.0.0', data)
+    # An index that knows the version and has not its archive.
+    half = web / 'proxy-half/github.com/owner/greeting/@v'
+    half.mkdir(parents=True)
+    shutil.copy(web / 'proxy-has/github.com/owner/greeting/@v/v1.0.0.info', half)
     # Databases that know both, with their hashes and with others, and one
     # whose tiles are not those of its signed tree.
     for database, sum_ in (('sumdb-knows', sums.get), ('sumdb-wrong', lambda name: 'h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')):
@@ -427,7 +431,7 @@ def unindexed(base, web, address, key, records, run, with_git):
     other = verifier('test.sumdb', keypair(b'another seed'.ljust(32, b'.'))[2])
 
     def index(kind):
-        return address + {'has': '/proxy-has', '404': '/proxy'}.get(kind, '/garbage' if kind == 'garbage' else '/hang' if kind == 'hang' else f'/status/{kind}')
+        return address + {'has': '/proxy-has', 'half': '/proxy-half', '404': '/proxy'}.get(kind, '/garbage' if kind == 'garbage' else '/hang' if kind == 'hang' else f'/status/{kind}')
 
     def database(kind):
         where = {'knows': '/sumdb-knows', 'wrong': '/sumdb-wrong', 'unproved': '/sumdb-unproved', 'unsigned': '/sumdb-knows', '404': '/sumdb'}.get(kind)
@@ -455,9 +459,10 @@ def unindexed(base, web, address, key, records, run, with_git):
     cases = [
             ('404', '404', 'fetched'), ('410', '404', 'fetched'), ('404', '410', 'fetched'),
             # The database knows it: its hash decides, wherever it came from.
-            ('404', 'knows', 'checked'), ('has', 'knows', 'checked'), ('404', 'wrong', 'checksum mismatch'), ('has', 'wrong', 'checksum mismatch'),
+            ('404', 'knows', 'checked'), ('has', 'knows', 'checked'), ('half', 'knows', 'checked'), ('404', 'wrong', 'checksum mismatch'), ('has', 'wrong', 'checksum mismatch'),
             # The index knows it and the database says it does not.
             ('has', '404', 'the index has this version and its checksum database does not'),
+            ('half', '404', 'the index has this version and its checksum database does not'),
             # Not an answer that they do not have it.
             ('500', '404', '500 Internal Server Error'), ('403', '404', '403 Forbidden'), ('404', '500', '500 Internal Server Error'), ('404', '403', '403 Forbidden'),
             ('garbage', '404', 'not a valid zip file'), ('404', 'garbage', 'malformed lookup response'),
@@ -487,7 +492,7 @@ def unindexed(base, web, address, key, records, run, with_git):
             judge(*case)
     # An index that failed and was passed over (|) has not said so, nor has
     # one that was never asked; of two, both must.
-    for proxies, fetched in [(index('500') + '|direct', False), ('direct', False), (index('404') + ',' + index('410') + ',direct', True), (index('500') + '|' + index('404') + ',direct', False), (index('404'), False), ('off', False)]:
+    for proxies, fetched in [(index('500') + '|direct', False), ('direct', False), (index('404') + ',' + index('410') + ',direct', True), (index('500') + '|' + index('404') + ',direct', False), (index('half') + ',' + index('404') + ',direct', False), (index('404'), False), ('off', False)]:
         status, out, err = go(folder(), GOPROXY=proxies)
         assert (status == 0) == fetched and ('not in the public index' in err) == fetched, (proxies, status, out, err)
     # One that imports another: each is said once, and the lock holds both.
@@ -758,7 +763,7 @@ def verify(compiler):
         finally:
             server.shutdown()
             os.chdir(ROOT)
-    print('PASS fetch: a package fetched from a module proxy over HTTP and from files, proved in a signed checksum database by its tiles, kept in alchem\'s cache and read from it offline; two fetches at once; a program checked by the command that fetches its package; doc of a package file; GOPROXY lists, off and fall-through; a differing hash, another key, trees grown, older and forked against the latest one seen, a tile not the tree\'s, an unrecorded package, GONOSUMDB, private packages fetched with git as Go fetches them (asked of no server), a public one neither the index nor its database has, and fifteen pairs of answers that do not say so, GOPROXY=direct, three bad archives and the default cache directory')
+    print('PASS fetch: a package fetched from a module proxy over HTTP and from files, proved in a signed checksum database by its tiles, kept in alchem\'s cache and read from it offline; two fetches at once; a program checked by the command that fetches its package; doc of a package file; GOPROXY lists, off and fall-through; a differing hash, another key, trees grown, older and forked against the latest one seen, a tile not the tree\'s, an unrecorded package, GONOSUMDB, private packages fetched with git as Go fetches them (asked of no server), a public one neither the index nor its database has, and seventeen pairs of answers that do not say so, GOPROXY=direct, three bad archives and the default cache directory')
 
 
 if __name__ == '__main__':
