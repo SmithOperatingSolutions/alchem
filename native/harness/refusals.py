@@ -152,6 +152,11 @@ def verify(compiler):
             place = held[key].split(': ordering requires')[0]
             assert seen[key].startswith(place + ': ordering requires values with an order, found '), (text, seen[key])
             departed += 1
+        elif held[key] and seen[key] == '' and key in loose and held[key].endswith(', or pass it where a function type is expected'):
+            # A case or a try whose ways out are functions of no written
+            # types, given where a function is taken: each is typed by what
+            # it is given there.
+            departed += 1
         elif key in loose:
             # Some of these are programs.
             assert seen[key] == held[key], (text, seen[key], held[key])
@@ -242,11 +247,6 @@ def verify(compiler):
             # an assignment, which gives its value, and a list of code
             # points put into a string or given to to_string: taken, as
             # Elixir takes them.
-            departed += 1
-        elif held[key] and seen[key] == '' and key in loose and held[key].endswith(', or pass it where a function type is expected'):
-            # A case or a try whose ways out are functions of no written
-            # types, given where a function is taken: each is typed by what
-            # it is given there.
             departed += 1
         elif held[key] and '~s(' in text and ': interpolation requires' in held[key]:
             # What stands in a #{...} of a sigil has its own column.
