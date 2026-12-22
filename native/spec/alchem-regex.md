@@ -16,9 +16,9 @@ against Go's `regexp` on some 5,000 more patterns while this was written.
 | `text =~ regex` | `String.match?(text, regex)`; binds like the comparisons |
 | `Regex.compile(string)` | `result[regex, string]`, the error being Go's text (`error parsing regexp: missing closing ): \`a(\``) |
 | `Regex.compile!(string)` | the regex, or the program ends with that text |
-| `Regex.match?`, `run`, `scan`, `split`, `source`, `named_captures` | as upstream: `run` and `scan` give the whole match and then each group, `""` for a group that took no part |
+| `Regex.match?`, `run`, `scan`, `split`, `source`, `named_captures` | `run` and `scan` give the whole match and then each group, `""` for a group that took no part, the last of these left out; every match is found as Erlang's `re` finds them all, an empty one directly after another match too. `split` is Elixir's, with `parts:`, `trim:` and `include_captures:` |
 | `Regex.replace(regex, text, replacement)` | the replacement a string (`\1` and Go's `$1`, `${1}`, `$name`, `$$`), a function of the match, or one declared to take `list[string]`, of the match and its groups |
-| `String.match?(text, regex)`, `String.split(text, regex)`, `String.split(text, regex, [parts: n])`, `[trim: true]`, `String.replace(text, regex, replacement)` | the `Regex` functions; `split/2` and `replace/3` take a regex only written as a `~r`, a name or `Regex.compile!(...)` (in parentheses or not), as upstream |
+| `String.match?(text, regex)`, `String.split(text, regex)`, `String.split(text, regex, options)`, `String.replace(text, regex, replacement)` | the `Regex` functions; `split/2` and `replace/3` take a regex only written as a `~r`, a name or `Regex.compile!(...)` (in parentheses or not), as upstream |
 
 The type is written `regex`. A regex is not compared, not a map key, not
 put into a string; `inspect` writes `#Regexp<>`.

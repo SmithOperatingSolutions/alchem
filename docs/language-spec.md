@@ -20,22 +20,27 @@ end
 assert(count == 15)
 ```
 
-Operators, from highest to lowest precedence:
+Operators, from the tightest to the loosest, each row binding as Elixir's do:
 
 | Operators | Behavior |
 | --- | --- |
 | postfix `[key]`, `(arguments)`, `.(arguments)` | Map access; invocation of a function-valued expression |
-| unary `-`, `not`, `!` | Negation of a number; boolean negation; truthy negation |
+| unary `-`, `+`, `not`, `!`, `~~~` | Negation of a number; boolean negation; truthy negation; bitwise complement |
+| `**` | Power |
 | `*`, `/`, `%` | Multiplication, checked for integers; division, which always gives a float, as Elixir's; integer remainder |
 | `+`, `-` | Addition and subtraction, checked for integers |
-| `|>` | Insert the left value as the first call argument |
-| `==`, `!=`, `<`, `<=`, `>`, `>=` | Equality of any two values; ordering of two values of one type |
-| `and`, `&&` | Conjunction, short-circuits on false |
-| `or`, `\|\|` | Disjunction, short-circuits on true |
+| `++`, `--`, `<>`, `..`, `..//` | Lists joined and taken away; strings joined; ranges. These group from the right |
+| `^^^` | Bitwise exclusive or |
+| `in`, `not in` | Membership and its negation |
+| `|>`, `<<<`, `>>>` | Insert the left value as the first call argument; shifts |
+| `<`, `<=`, `>`, `>=` | Ordering of two values of one type |
+| `==`, `!=`, `===`, `!==`, `=~` | Equality of any two values; a text matched by a pattern |
+| `and`, `&&`, `&&&` | Conjunction, short-circuits on false; bitwise and |
+| `or`, `\|\|`, `\|\|\|` | Disjunction, short-circuits on true; bitwise or |
 
-Arithmetic operators associate left to right. Comparisons cannot be chained; use boolean operators between comparisons. Parentheses group any expression. Unary minus is separate from subtraction, so `n-1` is valid. Leading-zero integer literals are decimal. An `integer` runs from `-9223372036854775808` to `9223372036854775807`; a literal past either end is a `BigInt`.
+Operators of one row group from the left, but for those that join lists and strings: `2 ** 3 ** 2` is `64`, and `[1] -- [2] ++ [1]` is `[1] -- ([2] ++ [1])`. Comparisons may be chained as any other operators, `1 < 2 == true` being `(1 < 2) == true`. `not a in b` and `!a in b` are the negation of `a in b`, and an `in` after a `not in` needs brackets. Parentheses group any expression. Unary minus is separate from subtraction, so `n-1` is valid. Leading-zero integer literals are decimal. An `integer` runs from `-9223372036854775808` to `9223372036854775807`; a literal past either end is a `BigInt`.
 
-All integer arithmetic detects overflow and fails with `integer overflow: use a BigInt operand for results outside 64-bit range`; a value of the library's type `BigInt` grows instead. An integer meets a float as a float, as in Elixir: `1 + 1.5` is `2.5`, and `1 == 1.0` is true. `/` gives a float (`7 / 2` is `3.5`); `div(a, b)` is the integer quotient, truncated toward zero, and `rem(a, b)` or `a % b` the remainder, with the dividend's sign. Zero divisors fail with `division by zero`. Minimum integer divided by -1 overflows; its remainder modulo -1 is zero. Conditions are truthy, as in Elixir: `nil` and `false` are false and every other value is true, `0` and `""` included. `and`, `or` and `not` need a boolean on the left and fail on another value; `&&`, `||` and `!` take any value (see Ranges, membership and more operators). There is no implicit conversion between numbers and strings. Untaken branches and short-circuited operands are not evaluated, but are still type-checked. Language-defined runtime failures exit with status 1, as an Elixir script that fails does, and print a source diagnostic.
+All integer arithmetic detects overflow and fails with `integer overflow: use a BigInt operand for results outside 64-bit range`; a value of the library's type `BigInt` grows instead. An integer meets a float as a float, as in Elixir: `1 + 1.5` is `2.5`, and `1 == 1.0` is true. `/` gives a float (`7 / 2` is `3.5`); `div(a, b)` is the integer quotient, truncated toward zero, and `rem(a, b)` or `a % b` the remainder, with the dividend's sign. Zero divisors fail with `bad argument in arithmetic expression`, Elixir's `ArithmeticError`. Minimum integer divided by -1 overflows; its remainder modulo -1 is zero. Conditions are truthy, as in Elixir: `nil` and `false` are false and every other value is true, `0` and `""` included. `and`, `or` and `not` need a boolean on the left and fail on another value; `&&`, `||` and `!` take any value (see Ranges, membership and more operators). There is no implicit conversion between numbers and strings. Untaken branches and short-circuited operands are not evaluated, but are still type-checked. Language-defined runtime failures exit with status 1, as an Elixir script that fails does, and print a source diagnostic.
 
 ## Statements and conditionals
 
@@ -134,7 +139,7 @@ end
 
 `case` evaluates its subject once, selects the first matching arm in source order, and runs that arm only. Each arm has a nonempty body and its own scope; captures cannot escape the arm, and one named as an outer binding leaves the outer binding as it was. Nested `if`/`case` and returns are supported. A function using a terminal `case` must return from every arm.
 
-A value no arm of a `case` takes fails where the case is, `no case clause matching: value`, as Elixir's `CaseClauseError` does, and one no clause of a `fn` takes fails its call (`FunctionClauseError`). The compiler does not ask for a catch-all: a `case` over a boolean, an atom, an integer or a sum type may leave values out. Duplicate branches, branches subsumed by an earlier pattern, and branches after proven complete coverage are rejected (`unreachable case branch`) when the checker can prove them unreachable. Other overlaps retain first-match semantics. Guard conditions are described below, and `case` as a value under If and case as values.
+A value no arm of a `case` takes fails where the case is, `no case clause matching:` and the value, as Elixir's `CaseClauseError` does, and one no clause of a `fn` takes fails its call (`FunctionClauseError`). The compiler does not ask for a catch-all: a `case` over a boolean, an atom, an integer or a sum type may leave values out. Duplicate branches, branches subsumed by an earlier pattern, and branches after proven complete coverage are rejected (`unreachable case branch`) when the checker can prove them unreachable. Other overlaps retain first-match semantics. Guard conditions are described below, and `case` as a value under If and case as values.
 
 ## Pin patterns
 
@@ -185,7 +190,7 @@ ready
 Assertions, checked arithmetic, failed lookups and failed destructuring emit a diagnostic line on stderr, followed by the frames of the calls that led to it:
 
 ```text
-program.alc:12:8: division by zero
+program.alc:12:8: bad argument in arithmetic expression
   at Example.main (program.alc:12)
 ```
 
@@ -267,7 +272,7 @@ These operations never mutate their arguments and compose with pipes. `List` joi
 | `Time.monotonic()` | Microseconds since the program started, from a clock that never goes backwards; use it to measure intervals |
 | `Time.now()` | Milliseconds since the Unix epoch from the system clock; use it to report when something happened |
 
-`String.slice` fails for a negative count as Elixir's does, a `FunctionClauseError` to a `rescue` (uncaught, the program prints `slice bounds must be nonnegative`; a negative start counts from the end), and `String.split` at an empty separator splits between the graphemes, with an empty text at each end, as Elixir's does; a failure carries the call's source location. `Integer`, `String` and `Time` are reserved module names. There is no implicit conversion: `"n=" <> 1` is a compile error.
+`String.slice` fails for a negative count as Elixir's does, a `FunctionClauseError` to a `rescue` (a negative start counts from the end), and `String.split` at an empty separator splits between the graphemes, with an empty text at each end, as Elixir's does; a failure carries the call's source location. `Integer`, `String` and `Time` are reserved module names. There is no implicit conversion: `"n=" <> 1` is a compile error.
 
 ## Program input
 
@@ -502,7 +507,7 @@ Each branch ends in a value. Where the branches end in values of different types
 
 ## Floats
 
-`float` literals need digits on both sides of the point and may carry an exponent: `1.5`, `0.25`, `1.0e21`, `1.5e-7`. `+`, `-`, `*`, `/` and unary minus work on floats and integers; an integer that meets a float is taken as a float, so `1 + 1.5` is `2.5`, as in Elixir. Float division by zero fails with `division by zero`. `%` is integer-only. Floats compare with `==` and the ordering operators, can be literal patterns and map keys, and sort with `Enum.sort`. A float result too large for a float (an infinity or a NaN, as from `1.0e308 * 10.0`, a sum, a product, `**` or `Float.pow`) fails with `bad argument in arithmetic expression`, an `ArithmeticError`, as Elixir's does; one too small to be told from zero is `0.0`.
+`float` literals need digits on both sides of the point and may carry an exponent: `1.5`, `0.25`, `1.0e21`, `1.5e-7`. `+`, `-`, `*`, `/` and unary minus work on floats and integers; an integer that meets a float is taken as a float, so `1 + 1.5` is `2.5`, as in Elixir. Float division by zero fails as an integer's does. `%` is integer-only. Floats compare with `==` and the ordering operators, can be literal patterns and map keys, and sort with `Enum.sort`. A float result too large for a float (an infinity or a NaN, as from `1.0e308 * 10.0`, a sum, a product, `**` or `Float.pow`) fails with `bad argument in arithmetic expression`, an `ArithmeticError`, as Elixir's does; one too small to be told from zero is `0.0`.
 
 ## Strings
 
@@ -639,7 +644,7 @@ defmodule Example do
 end
 ```
 
-A sum type lists its variants; each has zero or more typed fields. `Shape.circle(2.0)` and `Shape.empty` build values, and the same forms are patterns: `Shape.circle(r)`, `Shape.empty`. A `case` or set of function clauses over a sum type that leaves a variant out fails on it as on any other value they do not take (`no case clause matching: Shape.empty`). Sum types may be recursive.
+A sum type lists its variants; each has zero or more typed fields. `Shape.circle(2.0)` and `Shape.empty` build values, and the same forms are patterns: `Shape.circle(r)`, `Shape.empty`. A `case` or set of function clauses over a sum type that leaves a variant out fails on it as on any other value they do not take (`no case clause matching:` and `Shape.empty`). Sum types may be recursive.
 
 A sum type may also be written as Elixir writes a union of atoms and tagged tuples:
 
@@ -759,14 +764,14 @@ assert(quiet.() == :ok)
 
 `value in enumerable` is true when the list, map, set, range or stream contains the value; the element type must support equality. For a map the elements are its `{key, value}` entries. `value not in enumerable` is its negation, `not (value in enumerable)`, and binds as `in` does. The enumerable is computed before the value.
 
-`left ++ right` concatenates two lists and `left -- right` removes, for each element of `right`, its first occurrence in `left`. `base ** exponent` raises integers (checked for overflow; a negative exponent fails with `integer power needs a nonnegative exponent`) or floats. `&&`, `||` and a prefix `!` are Elixir's truthy operators: `nil` and `false` are false and any other value true; `a || b` gives `a` when it is true, else `b`; `a && b` gives `a` when it is false, else `b`; the right side runs only when the left does not decide. A value that may be nil on the left gives a value that may be nil (`x && y`) or the value (`x || default`); where the left is a name, the right reads its value (`user && user.name`). `and`, `or` and `not` take a boolean on the left, as Elixir's do: `true and 5` is `5`, and a left side that is not a boolean, nil included, fails when it runs, `expected a boolean on left-side of "and"`, Elixir's `BadBooleanError`. `||` and `&&` are not allowed in a guard. `if` takes any value as `!` does. `..`, `++`, `--` and `<>` bind alike, below arithmetic and above comparison and `|>`; `**` binds tighter than `*` and associates to the right.
+`left ++ right` concatenates two lists and `left -- right` removes, for each element of `right`, its first occurrence in `left`. `base ** exponent` raises integers (checked for overflow; a negative exponent fails with `bad argument in arithmetic expression`) or floats. `&&`, `||` and a prefix `!` are Elixir's truthy operators: `nil` and `false` are false and any other value true; `a || b` gives `a` when it is true, else `b`; `a && b` gives `a` when it is false, else `b`; the right side runs only when the left does not decide. A value that may be nil on the left gives a value that may be nil (`x && y`) or the value (`x || default`); where the left is a name, the right reads its value (`user && user.name`). `and`, `or` and `not` take a boolean on the left, as Elixir's do: `true and 5` is `5`, and a left side that is not a boolean, nil included, fails when it runs, `expected a boolean on left-side of "and"`, Elixir's `BadBooleanError`. `||` and `&&` are not allowed in a guard. `if` takes any value as `!` does. `..`, `++`, `--` and `<>` bind alike, below arithmetic and above `in`, `|>` and comparison, and group from the right; `**` binds tighter than `*` and groups from the left.
 
 ```elixir
 assert(Enum.to_list(1..3) == [1, 2, 3] and Enum.to_list(3..1) == [3, 2, 1])
 assert(Enum.to_list(1..10//3) == [1, 4, 7, 10] and Enum.to_list(1..3//-1) == [])
 assert(2 in 1..3 and 5 not in 1..3 and {"a", 1} in %{"a" => 1})
 assert([1, 2] ++ [3] == [1, 2, 3] and [1, 2, 3, 2] -- [2] == [1, 3, 2])
-assert(2 ** 10 == 1024 and 2 ** 3 ** 2 == 512)
+assert(2 ** 10 == 1024 and 2 ** 3 ** 2 == 64)
 assert((nil || 5) == 5 and (1 || 2) == 1 and (1 && 2) == 2 and (nil && 2) == nil)
 assert(!nil and !false and not !0)
 assert((true and 5) == 5)
@@ -826,7 +831,7 @@ assert(size == "small")
 
 `unless condition do ... end` is an `if` on the opposite condition: its body runs when the condition is false, it may have an `else`, and it is a statement or a value.
 
-`cond` runs the body of the first condition that is true (any value but `nil` and `false`), as a statement or as a value. Without a final `true ->` arm, a `cond` in which nothing matches fails with `no cond clause matched`.
+`cond` runs the body of the first condition that is true (any value but `nil` and `false`), as a statement or as a value. Without a final `true ->` arm, a `cond` in which nothing matches fails with `no cond clause evaluated to a truthy value`.
 
 `raise(message)`, or `raise message`, fails the current process with the message, a `RuntimeError` to a `rescue`. It never returns, so it is accepted wherever any type is expected, including as the value of a branch.
 
@@ -893,7 +898,7 @@ defmodule Example do
     value = try do
       risky(Enum.count([]))
     rescue
-      "division by zero" -> 0
+      "bad argument in arithmetic expression" -> 0
       message when String.contains?(message, "timeout") -> -1
     after
       cleanup()
@@ -919,7 +924,7 @@ A rescue arm is one of:
 
 - `e in NotFound`, which matches an exception of that type and binds it; the type may be one of Elixir's (`e in ArithmeticError`, `e in KeyError`, `e in RuntimeError`) or a list of the runtime's failures, `e in [KeyError, ArithmeticError]`;
 - a struct pattern of an exception type, such as `%NotFound{id: id}`;
-- a string literal, which matches the message of any failure: of `raise("message")`, of an exception (its `message` field), or of a runtime failure such as `division by zero`;
+- a string literal, which matches the message of any failure: of `raise("message")`, of an exception (its `message` field), or of a runtime failure such as `bad argument in arithmetic expression`;
 - a name or `_`, with an optional guard, which takes any failure. The name is bound to the exception (`inspect` writes `%RuntimeError{message: "boom"}`) and stands for its message where a string is used, as in `String.contains?(message, "timeout")`.
 
 An exception is a struct with a kind, a message and its fields. One is declared with `defexception`, like a struct, and must have a `message: string` field, or as Elixir declares one, a module with `defexception message: "...", field: default` (see Structs):

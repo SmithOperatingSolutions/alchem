@@ -13,7 +13,7 @@ trace) and 98 it rejects.
 | --- | --- |
 | `float` in annotations | parameters, results, bindings, fields, type arguments |
 | literals | digits on both sides of the point, underscores between the digits before it, an optional exponent `e`, sign, digits: `1.5`, `1_000.25`, `1.0e3`, `2.5e-7`. `1..3` is a range and `1.` and `1.5e` are no floats. A literal too large for 64 bits is rejected; one too small is zero |
-| `+` `-` `*` `/` | two floats; `1 + 1.5` is rejected. `/` by `0.0` or `-0.0` ends the program with `division by zero`, naming the operator. Nothing is checked for overflow: results may be `+Inf`, `-Inf` and `NaN` |
+| `+` `-` `*` `/` | two floats; `1 + 1.5` is rejected. `/` by `0.0` or `-0.0` ends the program with `bad argument in arithmetic expression`, naming the operator. Nothing is checked for overflow: results may be `+Inf`, `-Inf` and `NaN` |
 | `**` | two floats: glibc's `pow`, as Elixir's `:math.pow` is on Linux (below) |
 | unary `-` | flips the sign, also of zero |
 | `==` `!=` `<` `<=` `>` `>=` | IEEE: `NaN` equals and orders nothing, `0.0 == -0.0` |

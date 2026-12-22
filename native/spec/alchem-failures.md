@@ -29,7 +29,7 @@ that spells its length twice (`nc_literal_emit`, `nc_text_emit`,
 
 | Status | Message | Raised by |
 | --- | --- | --- |
-| 80 | `slice needs a nonnegative amount` | `Enum.slice(list, start, count)` |
+| 80 | `no function clause matching in Enum.slice/3`, Elixir's `FunctionClauseError` | `Enum.slice(list, start, count)` |
 | 81 | `duplicate needs a nonnegative count and a result under 1 GiB` | `String.duplicate` |
 | 82 | `errors were found at the given arguments:` and `* 2nd argument: not an integer in the range 2 through 36` on its own line, Elixir's `ArgumentError` | `Integer.to_string/2`, `String.to_integer/2` |
 | 83 | `no function clause matching in Integer.digits/2`, Elixir's `FunctionClauseError` | `Integer.digits/2` |
@@ -37,14 +37,16 @@ that spells its length twice (`nc_literal_emit`, `nc_text_emit`,
 | 84 | `digit out of range for the base` | `Integer.undigits` |
 | 85 | `integer overflow: use a BigInt operand for results outside 64-bit range` | `Integer.undigits` |
 | 86 | `separator must not be empty` | `String.split/2` |
-| 87 | `slice bounds must be nonnegative`, to a `rescue` Elixir's `FunctionClauseError`, `no function clause matching in String.slice/3` | `String.slice/3` with a negative count |
+| 87 | `no function clause matching in String.slice/3`, Elixir's `FunctionClauseError` | `String.slice/3` with a negative count |
 | 88 | `input line exceeds 1048576 bytes` | `IO.read_line` |
 | 89 | `input is not valid UTF-8` | `IO.read_line`, `IO.read_all` |
 | 90 | `cannot read standard input` | `IO.read_all` |
-| 91 | the string RSI points at | `String.to_integer` (`"zz" is not an integer`) |
+| 91 | the string RSI points at | none now |
+| 94 | `errors were found at the given arguments:` and `* 1st argument: not a textual representation of an integer` on its own line, Elixir's `ArgumentError` | `String.to_integer` |
+| 95 | the same, `not a textual representation of a float` | `String.to_float` |
 | 96 | `panic: strings: Repeat output length overflow` | `String.duplicate` whose length leaves 64 bits |
 | 97 | the string RSI points at, as a panic | `String.slice` of plain bytes whose `start+count` overflows |
-| 98 | `panic: strings: negative Repeat count` | `String.pad_leading`, `pad_trailing`: a width whose difference from the length wraps |
+| 98 | `a system limit has been reached`, Elixir's `SystemLimitError` | `String.pad_leading`, `pad_trailing`: a width whose difference from the length wraps |
 | 99 | `panic: runtime error: makeslice: len out of range` | the same, for a fill past 2^48 bytes |
 
 ## Bytes
@@ -56,7 +58,7 @@ word, which is how every failure of the compiler itself looked:
 | Status | Message | Raised by |
 | --- | --- | --- |
 | 92 (was 72) | `byte must be between 0 and 255` | a value of `b[...]` that is no byte |
-| 80 (was 73) | `slice needs a nonnegative amount` | `Enum.slice(bytes, start, count)` with a negative count |
+| 80 (was 73) | `no function clause matching in Enum.slice/3` | `Enum.slice(bytes, start, count)` with a negative count |
 
 In a traced program the routine's exit is given the status of the failure
 (`zf_restatus`) and made a failure at the list or the call as the others

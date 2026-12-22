@@ -70,7 +70,6 @@ Save it as `hello.alc`, then `alchem build hello.alc && ./hello`.
 - A file holds one module, or several as Elixir's do, each naming the others; other files are brought in with `import "file.alc"`, not `alias` or `require`. A `.exs` file is a script, run by `alchem file.exs`.
 - Protocols are resolved when the program is compiled (`alchem syntax protocols`), and macros are templates that substitute their arguments (`alchem syntax macros`): no code runs inside the compiler.
 - The keys of one map are of one type, or a mix of integers, floats, strings, atoms and booleans. `inspect` writes a map's atom keys as they were written, or sorted, where Elixir's order depends on its virtual machine.
-- `**` groups from the right, where Elixir groups it from the left: `2 ** 3 ** 2` is `2 ** 9`.
 - Processes exchange messages with `spawn`, `send` and `receive`, as Elixir's do, and may have typed mailboxes (`pid[T]`). A module that says `use GenServer` defines Elixir's callbacks, with typed parameters, and returns Elixir's tuples, `{:reply, reply, state}` and the rest (`alchem syntax genserver`); `Task` and `Agent` cover what Elixir's do, and `Server` is a lighter typed request/reply process.
 - Nodes connect with `Node.start` and `Node.connect`, and messages between them are copied (`alchem syntax nodes`); a process is reached by a registered name, not by an Erlang-style pid from another system.
 - Hex packages do not work: a program uses the library and packages written in Alchem (`alchem syntax packages`).

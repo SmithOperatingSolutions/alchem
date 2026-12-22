@@ -22,7 +22,7 @@ A process has one mailbox type, fixed by its spawn callback or first `Process.se
 | `Process.send(pid, value, milliseconds)` | Boolean enqueue success; false on timeout, stopped or dead target |
 | `Process.receive(self, milliseconds)` | `tuple[boolean,T]`; false on timeout; the second field is unspecified unless true |
 | `Process.await(pid, milliseconds)` | `tuple[boolean,string]`; true plus exit reason after the full owned subtree terminates; awaiting self is rejected |
-| `Process.stop(pid)` | Request cancellation; boolean indicates whether a new stop was requested |
+| `Process.stop(pid)` | Request cancellation; boolean indicates whether a new stop was requested. A linked caller that traps exits is told of the end |
 | `Process.loop(initial,callback)` | Constant-stack state loop; callback `fn[State,tuple[boolean,State]]` returns continue flag/new state; return final state when false |
 | `Process.sleep(milliseconds)` | Cancellable sleep; returns `:ok`; duration must be nonnegative. `Process.sleep(0)` yields to other processes without sleeping, which is the right pause inside a polling loop |
 | `Process.crash(reason)` | Raise a recoverable process failure; typed as integer so it can be returned from a worker |
@@ -40,8 +40,9 @@ Long-lived workers should use `Process.loop` instead of recursive server calls. 
 | --- | --- |
 | `Process.monitor(pid)` | New positive reference; one termination notification, including for an already terminated process |
 | `Process.demonitor(pid, reference)` | Remove the subscription and flush a queued matching notification; boolean indicates removal/flush |
-| `Process.link(pid)` | Register a symmetric link; false for self or an already terminated target |
-| `Process.unlink(pid)` | Remove both directions; boolean indicates a prior link |
+| `Process.demonitor(reference)` | The same of the caller's monitor alone, as Elixir's; true |
+| `Process.link(pid)` | Register a symmetric link; false for self or an already terminated target. Of a process started with `spawn`, true, and an `ErlangError` for one that has ended |
+| `Process.unlink(pid)` | Remove both directions; boolean indicates a prior link, true of a process started with `spawn` |
 | `Process.trap_exits(boolean)` | Set exit trapping and return the old setting (default false) |
 | `Process.event(milliseconds)` | `tuple[boolean,integer,integer,string]`: available, reference, process ID, reason |
 

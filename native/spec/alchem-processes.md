@@ -31,7 +31,11 @@ holds none of this.
   are bounded and first in, first out; a full one makes the sender wait its
   milliseconds. Exit reasons are the pinned ones: `normal`, `exit:N`,
   `shutdown`, the message of a failure (`error: normal` and `error:
-  shutdown` for a failure so named), `uncaught throw`, `linked: reason`.
+  shutdown` for a failure so named), `uncaught throw`, `linked: reason`
+  (`Process._cause` gives the reason of the process it was linked to, which
+  is what Elixir's messages have). A process that traps exits is told of the
+  end of each linked one: by an event, or where `Process.flag` made it trap
+  by a message, word 400 of its record holding the function that makes one.
 - **Types**: `pid[t]`, `task[a]`, `agent[s]`, `server[q, r]`,
   `supervisor[t]`, `registry[k, v]`, `dynamic_supervisor`, `port`,
   `PortEvent` and `Port.Info`. `inspect` writes `#PID<>`, `#Task<>`,

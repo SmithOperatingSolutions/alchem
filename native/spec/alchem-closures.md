@@ -134,7 +134,7 @@ parts of the type expected of it (`nf_part`).
     compiled again with an integer expected of that argument, then a float,
     a string and a boolean, and the first the function takes is the
     parameter's type (`nf_guessed`). `String.duplicate(hd([]), 3)` fails
-    when it runs, with `the list is empty`. A function that takes all four
+    when it runs, as `hd` of an empty list does. A function that takes all four
     says nothing of the list, and `IO.inspect(Enum.max([]))` is refused;
     so is a call with more behind it (`IO.inspect(hd([]) + 1)`), and one
     given more than the list (`Integer.to_string(Enum.reduce([], 0, f))`),

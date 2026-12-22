@@ -36,6 +36,7 @@ and results are integers except where said.
 | `Sys.stack()` | The initial stack pointer (R14): argc, argv, 0, envp, 0 |
 | `Sys.top()`, `Sys.limit()` | Where the free part of the arena starts and ends (R12, R13) |
 | `Sys.errno(number)` | Go's text for an error number, from the file runtime (`spec/file-read-x86_64.s`, entry 4); on Windows Windows' text for the error behind it (`spec/windows.md`) |
+| `Sys.atoms()` | The atoms the program holds, one text of them each between two bytes 31, which the front end writes behind a program that asks (`tools/alchem-atoms.alc`, with those of `spec/elixir-atoms.txt`); `""` where it did not |
 | `Sys.windows()` | 1 in a program for Windows, else 0: a constant of the compiler (`nc_win()`, `spec/windows.md`) |
 
 `library/Sys.alc` holds what the library shares, written on these: system
@@ -56,7 +57,10 @@ the pad (a mapped buffer that grows and is reused: files, command output
 and lines are gathered there and copied to the arena once), 120 the last
 `System.unique_integer`, 128 the functions `System.at_exit` was given (run
 by `Process._close` as `main` returns or fails), 136 the monitors
-`Process.demonitor` let go (Elixir's monitors, `Kernel._monitor`), 512 small
+`Process.demonitor` let go (Elixir's monitors, `Kernel._monitor`), 184 the
+atoms the program has made (`Kernel._atom_made`), 192 what `Enum.random`
+and the like draw from (`Enum.o_draw`: 0 until the first, then the state of
+a xorshift generator, of `ALCHEM_SEED` or the system's source), 512 small
 results, 496 the table of the CRC-32 (`Sys.crc`), 1024 a stat record, 4096 a buffer of 12288 bytes.
 
 ### The environment

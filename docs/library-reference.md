@@ -2116,7 +2116,7 @@ alx> Enum.product_by([1, 2, 3], &(&1 + 1))
 Enum.random(enum[a]) -> a
 ```
 
-Returns a random element; raises Enum.EmptyError on an empty enumerable. The source is seeded afresh in each run: ALCHEM_SEED does not repeat its values.
+Returns a random element; raises Enum.EmptyError on an empty enumerable. A run with ALCHEM_SEED set to a number, as each test of alchem test --seed is, draws the same values each time.
 
 ```elixir
 alx> Enum.random([7, 7, 7])
@@ -2218,7 +2218,7 @@ alx> Enum.scan([100, 200], 1000, &(&1 + &2))
 Enum.shuffle(enum[a]) -> list[a]
 ```
 
-Returns the elements in random order. The source is seeded afresh in each run: ALCHEM_SEED does not repeat its values.
+Returns the elements in random order. A run with ALCHEM_SEED set to a number, as each test of alchem test --seed is, draws the same values each time.
 
 ```elixir
 alx> Enum.sort(Enum.shuffle([3, 1, 2]))
@@ -2409,7 +2409,7 @@ alx> Enum.take_every([1, 2, 3, 4, 5], 2)
 Enum.take_random(enum[a], integer) -> list[a]
 ```
 
-Takes count random elements, or all of them in random order when there are fewer. The source is seeded afresh in each run: ALCHEM_SEED does not repeat its values.
+Takes count random elements, or all of them in random order when there are fewer. A run with ALCHEM_SEED set to a number, as each test of alchem test --seed is, draws the same values each time.
 
 ```elixir
 alx> length(Enum.take_random([1, 2, 3, 4], 2))
@@ -3071,11 +3071,11 @@ alx> Stream.with_index(["a", "b"], 10) |> Enum.to_list()
 ### Stream.zip
 
 ```
-Stream.zip(enum[list[a]]) -> stream[list[a]]
+Stream.zip(enum[list[a]]) -> stream[tuple]
 Stream.zip(enum[a], enum[b]) -> stream[tuple[a,b]]
 ```
 
-Lazily pairs elements of two enumerables.
+Lazily pairs elements of two enumerables. Given one list of enumerables, gives the tuples of their elements at each position, as Elixir's does.
 
 ```elixir
 alx> Stream.zip(Stream.from_index(), ["a", "b"]) |> Enum.to_list()
@@ -5491,7 +5491,7 @@ String.split(string, string, list[tuple[atom,boolean]]) -> list[string]
 String.split(string, string, list[tuple[atom,integer]]) -> list[string]
 ```
 
-Splits on whitespace, on a separator, on any of a list of separators, or wherever a regular expression matches. [parts: n] stops after n pieces, the last holding the rest; [trim: true] leaves out empty pieces. One of the two options is given at a time.
+Splits on whitespace, on a separator, on any of a list of separators, or wherever a regular expression matches. [parts: n] stops after n pieces, the last holding the rest; [trim: true] leaves out empty pieces; and with a regular expression [include_captures: true] keeps the matches between them. Where several separators match at one place, the longest is taken.
 
 ```elixir
 alx> String.split("k=v=w", "=", [parts: 2])
@@ -5596,7 +5596,7 @@ alx> String.to_charlist("hé")
 String.to_existing_atom(string) -> atom
 ```
 
-The atom a text names, as String.to_atom gives it.
+The atom a text names, where the program has one of that name; any other text raises ArgumentError. The program has the atoms written in it, its modules, functions, variables and fields, those String.to_atom made before, and Elixir's own.
 
 ```elixir
 alx> String.to_existing_atom("ok")
@@ -5842,7 +5842,7 @@ alx> Regex.replace(~r/(\w)=(\d)/, "a=1 b=2", fn(found: list[string]): string do 
 Regex.run(regex, string) -> option[list[string]]
 ```
 
-The first match followed by its groups, or nil when there is none. A group that took no part in the match is "".
+The first match followed by its groups, or nil when there is none. A group that took no part in the match is "", and left out where no group after it did.
 
 ```elixir
 alx> Regex.run(~r/(\w+)@(\w+)/, "mail joe@example now")
@@ -5883,13 +5883,17 @@ alx> Regex.source(~r/a+b/i)
 
 ```
 Regex.split(regex, string) -> list[string]
+Regex.split(regex, string, list[tuple[atom,boolean]]) -> list[string]
+Regex.split(regex, string, list[tuple[atom,integer]]) -> list[string]
 ```
 
-Splits the string wherever the pattern matches.
+Splits the string wherever the pattern matches. [parts: n] stops after n pieces, [trim: true] leaves out empty pieces and [include_captures: true] keeps the matches between them, together or alone.
 
 ```elixir
 alx> Regex.split(~r/\s*,\s*/, "a , b,c")
 ["a", "b", "c"]
+alx> Regex.split(~r/\d/, "a1b2c", include_captures: true)
+["a", "1", "b", "2", "c"]
 ```
 
 ## Integer
@@ -6707,7 +6711,7 @@ Converts between JSON text, the builtin JSON type and declared types.
 JSON.decode(string) -> result[JSON,JSON.decode_error_reason]
 ```
 
-Parses JSON text as Elixir's JSON.decode does into the JSON type, whose constructors are JSON.null, JSON.boolean, JSON.integer, JSON.float, JSON.string, JSON.list and JSON.object, and which inspect writes as Elixir's terms: {:ok, value}, or {:error, reason}. Text that is not JSON gives Elixir's reason: {:unexpected_end, offset}, {:invalid_byte, offset, byte}, {:unexpected_sequence, offset, bytes} or {:integer_too_large, digits}. An integer outside 64 bits is read as the nearest float, where Elixir has the integer.
+Parses JSON text as Elixir's JSON.decode does into the JSON type, whose constructors are JSON.null, JSON.boolean, JSON.integer, JSON.bigint, JSON.float, JSON.string, JSON.list and JSON.object, and which inspect writes as Elixir's terms: {:ok, value}, or {:error, reason}. Text that is not JSON gives Elixir's reason: {:unexpected_end, offset}, {:invalid_byte, offset, byte}, {:unexpected_sequence, offset, bytes} or {:integer_too_large, digits}. An integer outside 64 bits is a JSON.bigint, which holds a BigInt.
 
 ```elixir
 alx> JSON.decode("[1, true]")
@@ -6715,7 +6719,7 @@ alx> JSON.decode("[1, true]")
 alx> JSON.decode("[1,x]")
 {:error, {:invalid_byte, 3, 120}}
 alx> JSON.decode("18446744073709551616")
-{:ok, 1.8446744073709552e19}
+{:ok, 18446744073709551616}
 alx> case JSON.decode("{") do
 ...>   {:ok, _} -> "valid"
 ...>   {:error, {:unexpected_end, at}} -> "ends at #{at}"
@@ -7684,7 +7688,7 @@ alx> NaiveDateTime.end_of_day(~N[2024-02-29 13:04:05])
 NaiveDateTime.from_erl(tuple[tuple[integer,integer,integer],tuple[integer,integer,integer]]) -> result[NaiveDateTime,atom]
 ```
 
-The date and time of an Erlang {{year, month, day}, {hour, minute, second}}: {:ok, value}, or {:error, reason} for one that is none, :invalid_date for a date that does not exist. Where the program uses the reason as a string, it is the library's message instead.
+The date and time of an Erlang {{year, month, day}, {hour, minute, second}}: {:ok, value}, or {:error, reason} for one that is none, :invalid_date for a date that does not exist and :invalid_time for such a time. Where the program uses the reason as a string, it is the library's message instead.
 
 ```elixir
 alx> NaiveDateTime.from_erl({{2024, 2, 29}, {13, 4, 5}})
@@ -9350,7 +9354,7 @@ alx> File.rm_rf!("doc_rm_rf_bang")
 File.rmdir(string) -> :ok | {:error, atom}
 ```
 
-Deletes an empty directory: :ok, or {:error, reason}; a file is not one, {:error, :enotdir}.
+Deletes an empty directory: :ok, or {:error, reason}; a file is not one, {:error, :enotdir}, and one that is not empty is {:error, :eexist}.
 
 ```elixir
 alx> File.mkdir("doc_rmdir")
@@ -9528,7 +9532,7 @@ alx> File.read!("doc_write_bang.txt")
 File.write_stat(string, File.Stat) -> :ok | {:error, atom}
 ```
 
-Sets what a File.Stat holds that can be set, the permission bits and the time of the last change: :ok, or {:error, reason}.
+Sets what a File.Stat holds that can be set, the permission bits and the times of the last access and the last change: :ok, or {:error, reason}.
 
 ```elixir
 alx> File.write!("doc_write_stat.txt", "a")
@@ -9722,7 +9726,7 @@ Path.safe_relative(string) -> {:ok, string} | :error
 Path.safe_relative(string, string) -> {:ok, string} | :error
 ```
 
-A relative path cleaned of . and .., when it stays inside the directory it is relative to, {:ok, path}; :error when it would leave it or is absolute. Given a directory, an absolute path inside it is made relative to it first.
+A relative path cleaned of . and .., when it stays inside the directory it is relative to, {:ok, path}; :error when it would leave it or is absolute. The links on the way are followed, from the directory given or the working directory, and one that leads out of it is :error too.
 
 ```elixir
 alx> Path.safe_relative("a/../b")
@@ -10936,7 +10940,7 @@ alx> OptionParser.parse_head!(["--x", "1", "cmd", "--y"], strict: [x: :integer])
 OptionParser.split(string) -> list[string]
 ```
 
-Splits a command line into arguments as a shell does: at spaces outside quotes, with backslash escapes.
+Splits a command line into arguments as a shell does: at spaces outside quotes, with backslash escapes. A quote that is not closed raises.
 
 ```elixir
 alx> OptionParser.split("a 'b c' \"d e\"")
@@ -11029,7 +11033,7 @@ Logger.configure(list[tuple[atom,string]]) -> :ok
 Logger.configure(list[tuple[atom,atom]]) -> :ok
 ```
 
-Sets the lowest level that is written: debug, info, notice, warning, error, critical, alert, emergency or none, as text or, as Elixir's, level: :warning. It starts at debug, or at what the ALCHEM_LOG_LEVEL environment variable names. In the keyword list, format: is how a message is written, a text with $time, $date, $level, $metadata and $message in it, and metadata: the keys $metadata shows, their names in one text with commas between, or all. Another level or option raises.
+Sets the lowest level that is written: debug, info, notice, warning, error, critical, alert, emergency or none, as text or, as Elixir's, level: :warning. It starts at debug, or at what the ALCHEM_LOG_LEVEL environment variable names. In the keyword list, format: is how a message is written, a text with $time, $date, $level, $metadata and $message in it, and metadata: the keys $metadata shows, their names in one text with commas between, or all; it shows them in the order written. Another level or option raises.
 
 ```elixir
 alx> Logger.configure("warning")
@@ -11173,7 +11177,7 @@ Logger.metadata(list[tuple[atom,string]]) -> :ok
 Logger.metadata() -> list[tuple[atom,string]]
 ```
 
-Adds name: value pairs to the calling process's metadata, which goes with every message it logs; without arguments, the metadata so far.
+Adds name: value pairs to the calling process's metadata, which goes with every message it logs; without arguments, the metadata so far. A key given again takes its new value, and the pairs come in the order of their keys.
 
 ```elixir
 alx> Logger.metadata(request_id: "r1")
@@ -11816,15 +11820,15 @@ alx> Process.await(worker, 1000)
 ### Process.cancel_timer
 
 ```
-Process.cancel_timer(integer) -> boolean
+Process.cancel_timer(integer) -> integer | false
 ```
 
-Cancels a timer from Process.send_after or Server.send_after; false when it had already fired or been cancelled.
+Cancels a timer from Process.send_after or Server.send_after: the milliseconds it had left, or false when it had already fired or been cancelled.
 
 ```elixir
 alx> me: pid[string] = Process.self(4)
 alx> timer = Process.send_after(me, "late", 60000)
-alx> Process.cancel_timer(timer)
+alx> Process.cancel_timer(timer) > 50000
 true
 alx> Process.cancel_timer(timer)
 false
@@ -11872,7 +11876,7 @@ Process.demonitor(pid[t], integer) -> boolean
 Process.demonitor(integer) -> boolean
 ```
 
-Cancels a monitor and discards its notification if already queued; false when there was none to cancel. Given the reference alone, as Elixir writes it, it cancels the monitor of a process started with spawn, whose {:DOWN, ...} message then does not come, and gives true.
+Cancels a monitor and discards its notification if already queued; false when there was none to cancel. Given the reference alone, as Elixir writes it, it cancels the monitor, whose {:DOWN, ...} message or notification then does not come, and gives true.
 
 ```elixir
 alx> worker: pid[integer] = Process.spawn(fn(self: pid[integer]): integer do Process.sleep(60000) end, 1)
@@ -11924,7 +11928,7 @@ false
 Process.flag(atom, boolean) -> boolean
 ```
 
-Sets a flag of the current process and gives the value it had: Process.flag(:trap_exit, true) makes exit signals arrive as messages.
+Sets a flag of the current process and gives the value it had: Process.flag(:trap_exit, true) makes exit signals, and the end of each process linked to this one, arrive as {:EXIT, pid, reason} messages.
 
 ```elixir
 alx> Process.flag(:trap_exit, true)
@@ -11953,7 +11957,7 @@ true
 Process.link(pid[t]) -> boolean
 ```
 
-Links the current process with another: when either fails or is stopped, the other is stopped too unless it traps exits. false when the other process has already ended: if it failed or was stopped, the caller is stopped too, unless it traps exits.
+Links the current process with another: when either fails or is stopped, the other is stopped too unless it traps exits. false when the other process has already ended: if it failed or was stopped, the caller is stopped too, unless it traps exits. Of a process started with spawn it gives true, as Elixir's does, and one that has ended is an ErlangError, or an {:EXIT, pid, :noproc} message where the caller traps exits.
 
 ```elixir
 alx> Process.trap_exits(true)
@@ -12001,6 +12005,25 @@ alx> receive do
 ...>   1000 -> :timeout
 ...> end
 :normal
+```
+
+### Process.read_timer
+
+```
+Process.read_timer(integer) -> integer | false
+```
+
+The milliseconds a timer from Process.send_after or Server.send_after has left, or false when it has fired or been cancelled.
+
+```elixir
+alx> me: pid[string] = Process.self(4)
+alx> timer = Process.send_after(me, "late", 60000)
+alx> Process.read_timer(timer) > 50000
+true
+alx> Process.cancel_timer(timer) > 50000
+true
+alx> Process.read_timer(timer)
+false
 ```
 
 ### Process.receive
@@ -12151,7 +12174,7 @@ alx> Process.receive(parent, 1000)
 Process.stop(pid[t]) -> boolean
 ```
 
-Asks a process to stop; true when this request was the first.
+Asks a process to stop; true when this request was the first. A caller that is linked to it and traps exits is told of its end by an event.
 
 ```elixir
 alx> worker: pid[integer] = Process.spawn(fn(self: pid[integer]): integer do Process.sleep(60000) end, 1)
@@ -12182,7 +12205,7 @@ true
 Process.unlink(pid[t]) -> boolean
 ```
 
-Removes a link in both directions; true when there was one.
+Removes a link in both directions; true when there was one. Of a process started with spawn it gives true either way, as Elixir's does.
 
 ```elixir
 alx> worker: pid[integer] = Process.spawn(fn(self: pid[integer]): integer do Process.sleep(60000) end, 1)
@@ -12404,16 +12427,16 @@ false
 ### Node.start
 
 ```
-Node.start(string, string) -> result[tuple[],string]
-Node.start(string, string, string) -> result[tuple[],string]
-Node.start(string, string, string, list[tuple[atom,boolean]]) -> result[tuple[],string]
+Node.start(string, string) -> :ok | {:error, string}
+Node.start(string, string, string) -> :ok | {:error, string}
+Node.start(string, string, string, list[tuple[atom,boolean]]) -> :ok | {:error, string}
 ```
 
-Makes this program a node: it listens at the address for other nodes, under a name, and accepts those that know the same cookie. It gives {:ok, {}}, or {:error, reason}. Port 0 picks a free port. With two arguments the cookie comes from the ALCHEM_COOKIE environment variable. Connections are encrypted; a fourth argument, [encrypted: false], turns that off for a trusted network, and only nodes with the same setting connect. A program becomes a node once.
+Makes this program a node: it listens at the address for other nodes, under a name, and accepts those that know the same cookie. It gives :ok, or {:error, reason}. Port 0 picks a free port. With two arguments the cookie comes from the ALCHEM_COOKIE environment variable. Connections are encrypted; a fourth argument, [encrypted: false], turns that off for a trusted network, and only nodes with the same setting connect. A program becomes a node once.
 
 ```elixir
 alx> Node.start("docs", "127.0.0.1:0", "secret")
-{:ok, {}}
+:ok
 alx> Node.self()
 "docs"
 alx> Node.start("docs", "127.0.0.1:0", "secret")
@@ -13295,7 +13318,7 @@ Task.yield(task[a]) -> Task.yield_result[a]
 Task.yield(task[a], integer) -> Task.yield_result[a]
 ```
 
-Waits up to the given milliseconds, 5000 when none are given: {:ok, value} when the task finished, {:exit, reason} when it failed, nil when it is still running.
+Waits up to the given milliseconds, 5000 when none are given: {:ok, value} when the task finished, {:exit, reason} when it failed, nil when it is still running. The reason is what exit was given, or the message of the failure.
 
 ```elixir
 alx> Task.yield(Task.async(fn -> 42 end), 1000)
@@ -13680,7 +13703,7 @@ assert_raise(Module, string, fn[a])
 Fails unless the function raises. Given a text, the failure's message must contain it. Given an exception's module, as Elixir writes it, the exception must be of that kind; with a text after the module its message must be that text exactly. It gives no value.
 
 ```elixir
-alx> assert_raise("division by zero", fn -> div(1, 0) end)
+alx> assert_raise("bad argument in arithmetic expression", fn -> div(1, 0) end)
 alx> assert_raise(ArithmeticError, fn -> div(1, 0) end)
 alx> assert_raise(ArgumentError, "not a number", fn -> raise(ArgumentError, "not a number") end)
 ```
@@ -14240,7 +14263,7 @@ alx> server = Task.async(fn ->
 ...> end)
 alx> {:ok, conn} = TCP.connect(TCP.address(listener), 1000)
 alx> TCP.send(conn, "hi\n")
-{:ok, {}}
+:ok
 alx> TCP.recv_line(conn, 1000)
 {:ok, "HI"}
 ```
@@ -14327,7 +14350,7 @@ alx> server = Task.async(fn ->
 ...> end)
 alx> {:ok, conn} = TCP.connect(TCP.address(listener), 1000)
 alx> TCP.send(conn, "xy\n")
-{:ok, {}}
+:ok
 alx> TCP.recv(conn, 0, 1000)
 {:ok, "XY\n"}
 alx> TCP.recv(conn, 0, 1000)
@@ -14351,7 +14374,7 @@ alx> server = Task.async(fn ->
 ...> end)
 alx> {:ok, conn} = TCP.connect(TCP.address(listener), 1000)
 alx> TCP.send(conn, "line\r\n")
-{:ok, {}}
+:ok
 alx> TCP.recv_line(conn, 1000)
 {:ok, "LINE"}
 ```
@@ -14359,10 +14382,10 @@ alx> TCP.recv_line(conn, 1000)
 ### TCP.send
 
 ```
-TCP.send(socket, string) -> result[tuple[],string]
+TCP.send(socket, string) -> :ok | {:error, string}
 ```
 
-Writes text to a connection: {:ok, {}}, or {:error, reason}, as {:error, "closed"} for a socket this program has closed.
+Writes text to a connection: :ok, or {:error, reason}, as {:error, "closed"} for a socket this program has closed.
 
 ```elixir
 alx> {:ok, listener} = TCP.listen("127.0.0.1:0")
@@ -14373,7 +14396,7 @@ alx> server = Task.async(fn ->
 ...> end)
 alx> {:ok, conn} = TCP.connect(TCP.address(listener), 1000)
 alx> TCP.send(conn, "abc\n")
-{:ok, {}}
+:ok
 alx> TCP.recv(conn, 4, 1000)
 {:ok, "ABC\n"}
 ```
@@ -14381,11 +14404,11 @@ alx> TCP.recv(conn, 4, 1000)
 ### TCP.setopts
 
 ```
-TCP.setopts(socket, list[tuple[atom,atom]]) -> result[tuple[],string]
-TCP.setopts(socket, list[tuple[atom,integer]]) -> result[tuple[],string]
+TCP.setopts(socket, list[tuple[atom,atom]]) -> :ok | {:error, string}
+TCP.setopts(socket, list[tuple[atom,integer]]) -> :ok | {:error, string}
 ```
 
-Sets socket options: {:ok, {}}, or {:error, reason}. active: true sends every packet to the controlling process as TCP.Event.data(text), then TCP.Event.closed or TCP.Event.error(reason); active: :once sends one and makes the socket passive again; active: n sends n; active: false stops, and the sending has stopped when setopts returns: a read is taken at once. The controlling process is the one given to controlling_process, or the opener, and its messages must be TCP.Event. packet: :raw (the default) delivers what has arrived, packet: :line a line with its newline, and packet: 1, 2 or 4 a packet with a length header of that many bytes, which TCP.send adds. TCP.recv with length 0 reads one packet.
+Sets socket options: :ok, or {:error, reason}. active: true sends every packet to the controlling process as TCP.Event.data(text), then TCP.Event.closed or TCP.Event.error(reason); active: :once sends one and makes the socket passive again; active: n sends n; active: false stops, and the sending has stopped when setopts returns: a read is taken at once. The controlling process is the one given to controlling_process, or the opener, and its messages must be TCP.Event. packet: :raw (the default) delivers what has arrived, packet: :line a line with its newline, and packet: 1, 2 or 4 a packet with a length header of that many bytes, which TCP.send adds. TCP.recv with length 0 reads one packet.
 
 ```elixir
 alx> {:ok, listener} = TCP.listen("127.0.0.1:0")
@@ -14397,22 +14420,22 @@ alx> server = Task.async(fn ->
 alx> {:ok, conn} = TCP.connect(TCP.address(listener), 1000)
 alx> me: pid[TCP.Event] = Process.self(8)
 alx> TCP.setopts(conn, [active: :once])
-{:ok, {}}
+:ok
 alx> TCP.send(conn, "hi\n")
-{:ok, {}}
+:ok
 alx> Process.receive(me, 1000)
 {true, TCP.Event.data("HI\n")}
 alx> TCP.setopts(conn, [packet: 4])
-{:ok, {}}
+:ok
 ```
 
 ### TCP.shutdown
 
 ```
-TCP.shutdown(socket, atom) -> result[tuple[],string]
+TCP.shutdown(socket, atom) -> :ok | {:error, string}
 ```
 
-Closes one direction of a connection: :write tells the other end there is no more to read, :read stops reading, :read_write closes it. {:ok, {}}, or {:error, reason}.
+Closes one direction of a connection: :write tells the other end there is no more to read, :read stops reading, :read_write closes it. :ok, or {:error, reason}.
 
 ```elixir
 alx> {:ok, listener} = TCP.listen("127.0.0.1:0")
@@ -14423,9 +14446,9 @@ alx> server = Task.async(fn ->
 ...> end)
 alx> {:ok, conn} = TCP.connect(TCP.address(listener), 1000)
 alx> TCP.send(conn, "bye\n")
-{:ok, {}}
+:ok
 alx> TCP.shutdown(conn, :write)
-{:ok, {}}
+:ok
 alx> TCP.recv_line(conn, 1000)
 {:ok, "BYE"}
 ```
@@ -14513,16 +14536,16 @@ alx> UDP.recv(socket, 10)
 ### UDP.send
 
 ```
-UDP.send(socket, string, string) -> result[tuple[],string]
+UDP.send(socket, string, string) -> :ok | {:error, string}
 ```
 
-Sends a datagram to an address: {:ok, {}}, or {:error, reason}.
+Sends a datagram to an address: :ok, or {:error, reason}.
 
 ```elixir
 alx> {:ok, a} = UDP.open("127.0.0.1:0")
 alx> {:ok, b} = UDP.open("127.0.0.1:0")
 alx> UDP.send(a, UDP.address(b), "ping")
-{:ok, {}}
+:ok
 alx> case UDP.recv(b, 1000) do
 ...>   {:ok, {_, text}} -> text
 ...>   {:error, reason} -> reason
@@ -14533,19 +14556,19 @@ alx> case UDP.recv(b, 1000) do
 ### UDP.setopts
 
 ```
-UDP.setopts(socket, list[tuple[atom,atom]]) -> result[tuple[],string]
-UDP.setopts(socket, list[tuple[atom,integer]]) -> result[tuple[],string]
+UDP.setopts(socket, list[tuple[atom,atom]]) -> :ok | {:error, string}
+UDP.setopts(socket, list[tuple[atom,integer]]) -> :ok | {:error, string}
 ```
 
-active: true, :once, false or a number sends datagrams to the controlling process as UDP.Event.datagram(from, text), as TCP.setopts does for TCP: {:ok, {}}, or {:error, reason} when the controlling process's messages are not UDP.Event.
+active: true, :once, false or a number sends datagrams to the controlling process as UDP.Event.datagram(from, text), as TCP.setopts does for TCP: :ok, or {:error, reason} when the controlling process's messages are not UDP.Event.
 
 ```elixir
 alx> me: pid[UDP.Event] = Process.self(8)
 alx> {:ok, socket} = UDP.open("127.0.0.1:0")
 alx> UDP.setopts(socket, [active: :once])
-{:ok, {}}
+:ok
 alx> UDP.send(socket, UDP.address(socket), "self")
-{:ok, {}}
+:ok
 alx> case Process.receive(me, 1000) do
 ...>   {true, UDP.Event.datagram(_, text)} -> text
 ...>   _ -> "nothing"
@@ -16274,7 +16297,7 @@ Registry.register(registry[k,v], k, v) -> Registry.registered
 Registry.register(atom, k, v) -> Registry.registered
 ```
 
-Registers the calling process under a key with a value, until it ends or unregisters: {:ok, pid}. In a unique registry a key a living process holds gives {:error, {:already_registered, pid}}.
+Registers the calling process under a key with a value, until it ends or unregisters: {:ok, pid}. In a unique registry a key a living process holds gives {:error, {:already_registered, pid}}. In a registry that is a supervisor's child the process is linked to the registry, as Elixir's is, and ends with it.
 
 Requires: k is a map key type.
 
@@ -16645,17 +16668,17 @@ alx> DiskStore.put(store, "k", "v")
 ### DiskStore.commit
 
 ```
-DiskStore.commit(disk_store, list[tuple[string,string]], list[string]) -> result[tuple[],string]
+DiskStore.commit(disk_store, list[tuple[string,string]], list[string]) -> :ok | {:error, string}
 ```
 
-Makes several changes as one: the {key, value} pairs are stored and the listed keys removed, and after a crash either all of it is there or none. {:ok, {}}, or {:error, text}.
+Makes several changes as one: the {key, value} pairs are stored and the listed keys removed, and after a crash either all of it is there or none. :ok, or {:error, text}.
 
 ```elixir
 alx> {:ok, store} = DiskStore.open("doc.store")
 alx> DiskStore.put(store, "cart:7", "pen")
-{:ok, {}}
+:ok
 alx> DiskStore.commit(store, [{"order:1", "pen"}, {"stock:pen", "4"}], ["cart:7"])
-{:ok, {}}
+:ok
 alx> DiskStore.keys(store)
 ["order:1", "stock:pen"]
 alx> DiskStore.close(store)
@@ -16665,19 +16688,19 @@ true
 ### DiskStore.compact
 
 ```
-DiskStore.compact(disk_store) -> result[tuple[],string]
+DiskStore.compact(disk_store) -> :ok | {:error, string}
 ```
 
-Writes the file afresh with only what the store holds now, dropping the record of earlier values. A store does this by itself when its file has grown well past what it holds, so calling it is seldom needed. {:ok, {}}, or {:error, text}.
+Writes the file afresh with only what the store holds now, dropping the record of earlier values. A store does this by itself when its file has grown well past what it holds, so calling it is seldom needed. :ok, or {:error, text}.
 
 ```elixir
 alx> {:ok, store} = DiskStore.open("doc.store")
 alx> DiskStore.put(store, "k", "old")
-{:ok, {}}
+:ok
 alx> DiskStore.put(store, "k", "new")
-{:ok, {}}
+:ok
 alx> DiskStore.compact(store)
-{:ok, {}}
+:ok
 alx> DiskStore.get(store, "k")
 "new"
 alx> DiskStore.close(store)
@@ -16687,17 +16710,17 @@ true
 ### DiskStore.delete
 
 ```
-DiskStore.delete(disk_store, string) -> result[tuple[],string]
+DiskStore.delete(disk_store, string) -> :ok | {:error, string}
 ```
 
-Removes a key; a key that holds nothing is left as it is. {:ok, {}}, or {:error, text}.
+Removes a key; a key that holds nothing is left as it is. :ok, or {:error, text}.
 
 ```elixir
 alx> {:ok, store} = DiskStore.open("doc.store")
 alx> DiskStore.put(store, "k", "v")
-{:ok, {}}
+:ok
 alx> DiskStore.delete(store, "k")
-{:ok, {}}
+:ok
 alx> DiskStore.get(store, "k")
 nil
 alx> DiskStore.close(store)
@@ -16715,7 +16738,7 @@ The value under a key, or nil.
 ```elixir
 alx> {:ok, store} = DiskStore.open("doc.store")
 alx> DiskStore.put(store, "k", "v")
-{:ok, {}}
+:ok
 alx> DiskStore.get(store, "k")
 "v"
 alx> DiskStore.get(store, "missing")
@@ -16735,7 +16758,7 @@ Reports whether a key holds a value.
 ```elixir
 alx> {:ok, store} = DiskStore.open("doc.store")
 alx> DiskStore.put(store, "k", "")
-{:ok, {}}
+:ok
 alx> {DiskStore.has_key?(store, "k"), DiskStore.has_key?(store, "other")}
 {true, false}
 alx> DiskStore.close(store)
@@ -16753,7 +16776,7 @@ Every key, in order.
 ```elixir
 alx> {:ok, store} = DiskStore.open("doc.store")
 alx> DiskStore.commit(store, [{"b", "2"}, {"a", "1"}], [])
-{:ok, {}}
+:ok
 alx> DiskStore.keys(store)
 ["a", "b"]
 alx> DiskStore.close(store)
@@ -16771,7 +16794,7 @@ Opens the store in a file, making the file when there is none: {:ok, store}, or 
 ```elixir
 alx> {:ok, store} = DiskStore.open("doc.store")
 alx> DiskStore.put(store, "greeting", "hello")
-{:ok, {}}
+:ok
 alx> DiskStore.close(store)
 true
 alx> {:ok, again} = DiskStore.open("doc.store")
@@ -16795,7 +16818,7 @@ The {key, value} pairs whose keys begin with a prefix, in key order: with keys w
 ```elixir
 alx> {:ok, store} = DiskStore.open("doc.store")
 alx> DiskStore.commit(store, [{"user:1", "al"}, {"user:2", "bo"}, {"visit:1", "x"}], [])
-{:ok, {}}
+:ok
 alx> DiskStore.prefix(store, "user:")
 [{"user:1", "al"}, {"user:2", "bo"}]
 alx> DiskStore.close(store)
@@ -16805,15 +16828,15 @@ true
 ### DiskStore.put
 
 ```
-DiskStore.put(disk_store, string, string) -> result[tuple[],string]
+DiskStore.put(disk_store, string, string) -> :ok | {:error, string}
 ```
 
-Stores a value under a key, replacing what the key held, and returns when the change is on the disk: {:ok, {}}, or {:error, text}, "closed" for a closed store.
+Stores a value under a key, replacing what the key held, and returns when the change is on the disk: :ok, or {:error, text}, "closed" for a closed store.
 
 ```elixir
 alx> {:ok, store} = DiskStore.open("doc.store")
 alx> DiskStore.put(store, "user:1", "al")
-{:ok, {}}
+:ok
 alx> DiskStore.get(store, "user:1")
 "al"
 alx> DiskStore.close(store)
@@ -16831,7 +16854,7 @@ The {key, value} pairs whose keys are at or after the first key and before the s
 ```elixir
 alx> {:ok, store} = DiskStore.open("doc.store")
 alx> DiskStore.commit(store, [{"a", "1"}, {"b", "2"}, {"c", "3"}], [])
-{:ok, {}}
+:ok
 alx> DiskStore.range(store, "a", "c")
 [{"a", "1"}, {"b", "2"}]
 alx> DiskStore.close(store)
@@ -16849,7 +16872,7 @@ The number of keys.
 ```elixir
 alx> {:ok, store} = DiskStore.open("doc.store")
 alx> DiskStore.put(store, "k", "v")
-{:ok, {}}
+:ok
 alx> DiskStore.size(store)
 1
 alx> DiskStore.close(store)
@@ -16969,7 +16992,7 @@ alx> {:ok, server} = HTTP.serve("127.0.0.1:0", fn request ->
 ...> end)
 alx> {:ok, ws} = WebSocket.connect("ws://" <> HTTP.address(server) <> "/echo", 1000)
 alx> WebSocket.send(ws, "hi")
-{:ok, {}}
+:ok
 alx> WebSocket.recv(ws, 1000)
 {:ok, WebSocket.Event.text("HI")}
 alx> case WebSocket.connect("http://" <> HTTP.address(server), 1000) do
@@ -17069,7 +17092,7 @@ alx> {:ok, ws} = WebSocket.connect("ws://" <> HTTP.address(server) <> "/echo", 1
 alx> WebSocket.recv(ws, 10)
 {:error, "timeout"}
 alx> WebSocket.send(ws, "x")
-{:ok, {}}
+:ok
 alx> WebSocket.recv(ws, 1000)
 {:ok, WebSocket.Event.text("X")}
 alx> WebSocket.close(ws)
@@ -17083,10 +17106,10 @@ alx> WebSocket.recv(ws, 1000)
 ### WebSocket.send
 
 ```
-WebSocket.send(websocket, string) -> result[tuple[],string]
+WebSocket.send(websocket, string) -> :ok | {:error, string}
 ```
 
-Sends a text message: {:ok, {}}, or {:error, "closed"}.
+Sends a text message: :ok, or {:error, "closed"}.
 
 ```elixir
 alx> {:ok, server} = HTTP.serve("127.0.0.1:0", fn request ->
@@ -17106,7 +17129,7 @@ alx> {:ok, server} = HTTP.serve("127.0.0.1:0", fn request ->
 ...> end)
 alx> {:ok, ws} = WebSocket.connect("ws://" <> HTTP.address(server) <> "/echo", 1000)
 alx> WebSocket.send(ws, "abc")
-{:ok, {}}
+:ok
 alx> WebSocket.recv(ws, 1000)
 {:ok, WebSocket.Event.text("ABC")}
 ```
@@ -17114,10 +17137,10 @@ alx> WebSocket.recv(ws, 1000)
 ### WebSocket.send_binary
 
 ```
-WebSocket.send_binary(websocket, string) -> result[tuple[],string]
+WebSocket.send_binary(websocket, string) -> :ok | {:error, string}
 ```
 
-Sends a binary message: any bytes, which arrive as WebSocket.Event.binary. {:ok, {}}, or {:error, "closed"}.
+Sends a binary message: any bytes, which arrive as WebSocket.Event.binary. :ok, or {:error, "closed"}.
 
 ```elixir
 alx> {:ok, server} = HTTP.serve("127.0.0.1:0", fn request ->
@@ -17137,7 +17160,7 @@ alx> {:ok, server} = HTTP.serve("127.0.0.1:0", fn request ->
 ...> end)
 alx> {:ok, ws} = WebSocket.connect("ws://" <> HTTP.address(server) <> "/echo", 1000)
 alx> WebSocket.send_binary(ws, "\x01\xff")
-{:ok, {}}
+:ok
 alx> WebSocket.recv(ws, 1000)
 {:ok, WebSocket.Event.binary(<<1, 255>>)}
 ```
@@ -17145,10 +17168,10 @@ alx> WebSocket.recv(ws, 1000)
 ### WebSocket.setopts
 
 ```
-WebSocket.setopts(websocket, list[tuple[atom,atom]]) -> result[tuple[],string]
+WebSocket.setopts(websocket, list[tuple[atom,atom]]) -> :ok | {:error, string}
 ```
 
-active: true sends every event to the controlling process as a WebSocket.Event message, active: :once sends one, and active: false stops, the sending having stopped when setopts returns: {:ok, {}}, or {:error, reason}. The controlling process is the one given to controlling_process, or the socket's maker, and its messages must be WebSocket.Event.
+active: true sends every event to the controlling process as a WebSocket.Event message, active: :once sends one, and active: false stops, the sending having stopped when setopts returns: :ok, or {:error, reason}. The controlling process is the one given to controlling_process, or the socket's maker, and its messages must be WebSocket.Event.
 
 ```elixir
 alx> {:ok, server} = HTTP.serve("127.0.0.1:0", fn request ->
@@ -17169,9 +17192,9 @@ alx> {:ok, server} = HTTP.serve("127.0.0.1:0", fn request ->
 alx> {:ok, ws} = WebSocket.connect("ws://" <> HTTP.address(server) <> "/echo", 1000)
 alx> me: pid[WebSocket.Event] = Process.self(8)
 alx> WebSocket.setopts(ws, [active: :once])
-{:ok, {}}
+:ok
 alx> WebSocket.send(ws, "hi")
-{:ok, {}}
+:ok
 alx> Process.receive(me, 1000)
 {true, WebSocket.Event.text("HI")}
 ```
@@ -17204,7 +17227,7 @@ alx> {:ok, server} = HTTP.serve("127.0.0.1:0", fn request ->
 ...> end)
 alx> {:ok, ws} = WebSocket.connect("ws://" <> HTTP.address(server) <> "/echo", 1000)
 alx> WebSocket.send(ws, "hello")
-{:ok, {}}
+:ok
 alx> WebSocket.recv(ws, 1000)
 {:ok, WebSocket.Event.text("HELLO")}
 alx> {:ok, plain} = HTTP.get("http://" <> HTTP.address(server) <> "/echo")
