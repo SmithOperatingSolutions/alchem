@@ -1,0 +1,660 @@
+defmodule AlchemRuns do
+  # The programs alchem runs, and what it leaves when it is ended.
+  #
+  # A command that has nothing to do after a program becomes it (become:
+  # execve), so that there is one process, and its status, its signals, its
+  # terminal and its input are the program's. A command that goes on after
+  # its programs (test, alx), and every command on Windows, which has no
+  # execve, stands between them and whoever ends it. Then
+  #
+  # - a signal that ends alchem (HUP, INT, QUIT, TERM) is held back while a
+  #   program runs (hold), passed on to the program and whatever it started,
+  #   which are a process group of their own, and waited for (followed); what
+  #   is left of them after grace() is killed. alchem then ends by that same
+  #   signal (ended_by). A signal it was started to ignore stays ignored.
+  # - for one that nothing can hold back (KILL), and for all the time no
+  #   program runs, there is a second process, the watcher (watching). It
+  #   holds the reading end of a pipe whose other end closes with alchem,
+  #   however alchem ends or becomes another program. It has been told what
+  #   there is to put away (told): programs, which it ends as alchem would
+  #   have, and files and folders, which it removes. On Linux the system also
+  #   ends a program whose alchem is gone (PR_SET_PDEATHSIG), for the case
+  #   that both are killed at once.
+  #
+  # On Windows alchem and all it starts are in a job that Windows ends with
+  # alchem (join, pseudo call 1000110), and Ctrl+C and Ctrl+Break, which
+  # reach each program of a console, are held back like a signal (1000111,
+  # spec/windows.md). There is no watcher: what is left in the temporary
+  # folder by TerminateProcess stays.
+
+  # How a program ended: its status, -1 where a signal ended it (signal);
+  # what it wrote; and whether its time ran out (late).
+  struct Ran do
+    status: integer
+    signal: integer
+    said: string
+    late: boolean
+  end
+
+  # How one is run: what is added to its environment, the folder it runs in
+  # ("": this one), where its errors go ("": where this program's do, "=":
+  # with its output, else a file), whether it is a process group of its own,
+  # and the milliseconds it may take (0: any).
+  struct How do
+    more: list[string]
+    dir: string
+    errors: string
+    group: boolean
+    ms: integer
+  end
+
+  # The signals held back, and those that were before.
+  struct Held do
+    signals: integer
+    before: integer
+  end
+
+  # A program that runs: number, what a signal for it is sent to (target),
+  # the descriptor of its output (-1 at its end), what it wrote (the last
+  # first), and until when it may run (0: any time).
+  struct Run do
+    number: integer
+    target: integer
+    from: integer
+    room: integer
+    said: list[string]
+    until: integer
+    passed: integer
+    killed: boolean
+    late: boolean
+    ended: boolean
+    word: integer
+    pause: integer
+    over: boolean
+  end
+
+  # The seconds a program has to end once a signal is passed on to it, and
+  # what the alchem of one test file has, whose program has those.
+  def grace(): integer do 10 end
+  def grace_of_alchem(): integer do 15 end
+
+  # ---- Becoming a program ----
+
+  # This process becomes the program at path; where that fails, the error.
+  def become(path: string, args: list[string]): integer do
+    g = given([path] ++ args, [])
+    why = Sys.call(59, ended_text(path), g.words, g.settings)
+    Sys.call(11, g.words, g.size)
+    why
+  end
+
+  # A program's arguments and environment as execve takes them, more being
+  # what is added to the environment: of two with one name the first is the
+  # one a program sees, and on Windows the last (sys_spawn). They are in
+  # memory of their own (room, size). (This module calls no routine of Sys
+  # but the machine's own: the library has the others only where a program
+  # uses what needs them.)
+  struct Given do
+    words: integer
+    settings: integer
+    size: integer
+  end
+  def given(words: list[string], more: list[string]): Given do
+    {held, n} = environment()
+    lists = 8 * (length(words) + length(more) + n + 2)
+    size = Enum.reduce(words ++ more, lists, fn text, sum -> sum + byte_size(text) + 16 end)
+    room = Sys.call(9, 0, size, 3, 34, -1, 0)
+    {settings, texts} = placed(words, room, room + lists)
+    if Sys.windows() == 1 do
+      copied(held, n, settings + 8)
+      placed(more, settings + 8 + 8 * n, texts)
+    else
+      {rest, _} = placed(more, settings + 8, texts)
+      copied(held, n, rest)
+    end
+    %Given{words: room, settings: settings + 8, size: size}
+  end
+  # The texts put at texts, each with a zero byte after it, and where each is
+  # from at on; where the next of both go. (The memory is zero: so is the
+  # word after the last of a list.)
+  def placed(these: list[string], at: integer, texts: integer): tuple[integer, integer] do
+    Enum.reduce(these, {at, texts}, fn text, {to, place} ->
+      n = byte_size(text)
+      written(text, place, 0, n)
+      Sys.poke(to, place)
+      {to + 8, place + div(n, 8) * 8 + 8}
+    end)
+  end
+  # Eight bytes at a time, and what is left of them.
+  def written(text: string, place: integer, from: integer, n: integer): integer do
+    if from + 8 <= n do
+      Sys.poke(place + from, Sys.peek(Sys.addr(text) + from))
+      written(text, place, from + 8, n)
+    else
+      Sys.poke(place + from, tail_word(text, from, n - 1, 0))
+    end
+  end
+  def tail_word(text: string, from: integer, k: integer, word: integer): integer do
+    if k < from do word else tail_word(text, from, k - 1, word * 256 + Sys.byte(Sys.addr(text) + k)) end
+  end
+  def copied(from: integer, n: integer, to: integer): integer do
+    if n == 0 do to else
+      Sys.poke(to, Sys.peek(from))
+      copied(from + 8, n - 1, to + 8)
+    end
+  end
+  # Where the environment is, and how many it has: the one System.put_env
+  # made (words 0 and 8 of the state block), else the one it started with.
+  def environment(): tuple[integer, integer] do
+    s = Sys.state()
+    if Sys.peek(s) != 0 do {Sys.peek(s), Sys.peek(s + 8)} else
+      start = Sys.stack() + 8 * (Sys.peek(Sys.stack()) + 2)
+      {start, until_zero(start, 0)}
+    end
+  end
+  def until_zero(at: integer, n: integer): integer do
+    if Sys.peek(at + 8 * n) == 0 do n else until_zero(at, n + 1) end
+  end
+  # A text's address with a zero byte after it.
+  def ended_text(text: string): integer do Sys.addr(text <> "\x00") end
+  # read (0) or wait4 (61), again where a signal came between.
+  def again(call: integer, a: integer, b: integer, c: integer): integer do
+    got = Sys.call(call, a, b, c, 0)
+    if got == -4 do again(call, a, b, c) else got end
+  end
+
+  # ---- Running one and going on after it ----
+
+  # The program at path run with no input to its end, its output gathered;
+  # a status below -1 is why it could not be started. A signal that ends
+  # alchem meanwhile does not come back from here (ended_by).
+  def program(path: string, args: list[string], how: How): Ran do
+    join()
+    h = hold()
+    {number, from} = begun(path, args, how, h)
+    if number < 0 do
+      let_go(h)
+      %Ran{status: if number == -1 do -2 else number end, signal: 0, said: "", late: false}
+    else
+      target = if how.group and Sys.windows() == 0 do 0 - number else number end
+      told("p", Integer.to_string(target))
+      room = Sys.call(9, 0, 65536, 3, 34, -1, 0)
+      nothing: list[string] = []
+      r = followed(%Run{number: number, target: target, from: from, room: room, said: nothing, until: if how.ms > 0 do now() + how.ms else 0 end, passed: 0, killed: false, late: false, ended: false, word: 0, pause: 1, over: false}, h)
+      if r.from >= 0 do Sys.call(3, r.from) end
+      Sys.call(11, room, 65536)
+      told("q", Integer.to_string(target))
+      if r.passed > 0 do ended_by(r.passed, h) end
+      let_go(h)
+      signal = if Sys.windows() == 1 do 0 else rem(r.word, 128) end
+      %Ran{status: if signal != 0 or r.word < 0 do -1 else div(r.word, 256) end, signal: signal, said: Enum.join(Enum.reverse(r.said), ""), late: r.late}
+    end
+  end
+
+  # A command found on the path, which may ask at the terminal: it stays in
+  # this program's process group. What it wrote, with its errors where
+  # merged, and its status, -1 where there is none.
+  def command(name: string, args: list[string], more: list[string], merged: boolean): tuple[string, integer] do
+    case System.find_executable(name) do
+      none -> {"", -1}
+      some(path) ->
+        ran = program(path, args, %How{more: more, dir: "", errors: if merged do "=" else "" end, group: false, ms: 0})
+        {ran.said, ran.status}
+    end
+  end
+
+  # Started: its number and the descriptor its output is read from, or why
+  # it was not.
+  def begun(path: string, args: list[string], how: How, h: Held): tuple[integer, integer] do
+    g = given([path] ++ args, how.more)
+    got = begun_with(g, path, how, h)
+    Sys.call(11, g.words, g.size)
+    got
+  end
+  def begun_with(g: Given, path: string, how: How, h: Held): tuple[integer, integer] do
+    program = ended_text(path)
+    place = if how.dir == "" do 0 else ended_text(how.dir) end
+    named = how.errors != "" and how.errors != "="
+    errors = if named do ended_text(how.errors) else 0 end
+    if Sys.windows() == 1 do
+      # (Pseudo call 1000104, spec/windows.md.)
+      o = Sys.state() + 512
+      Sys.poke(o, errors)
+      Sys.poke(o + 8, 0)
+      number = Sys.call(1000104, program, g.words, g.settings, place, if named do 8 else if how.errors == "=" do 2 else 0 end end, o)
+      {number, if number < 0 do -1 else Sys.peek(o) end}
+    else
+      begun_here(program, g, place, errors, how, h)
+    end
+  end
+  def begun_here(program: integer, g: Given, place: integer, errors: integer, how: How, h: Held): tuple[integer, integer] do
+    mine = Sys.call(39)
+    Sys.call(293, slot(12), 0x80000)
+    Sys.call(293, slot(13), 0x80000)
+    {from, out} = ends(slot(12))
+    {why, tell} = ends(slot(13))
+    none_in = Sys.call(257, -100, Sys.addr("/dev/null\x00"), 0x80000, 0)
+    file = if errors == 0 do -1 else Sys.call(257, -100, errors, 0x80241, 420) end
+    number = Sys.call(57)
+    if number == 0 do
+      if how.group do Sys.call(109, 0, 0) end
+      if linux?() do Sys.call(157, 1, 15) end
+      masked(2, h.before)
+      moved = if place == 0 do 0 else Sys.call(80, place) end
+      said = Sys.call(72, out, 1030, 3)
+      Sys.call(33, Sys.call(72, none_in, 1030, 3), 0)
+      if file >= 0 do Sys.call(33, file, 2) end
+      Sys.call(33, said, 1)
+      if how.errors == "=" do Sys.call(33, said, 2) end
+      # (An alchem that ended before the system was asked to end this one
+      # with it.)
+      failed = if Sys.call(110) != mine do -3 else if moved < 0 do moved else Sys.call(59, program, g.words, g.settings) end end
+      Sys.poke(slot(11), 0 - failed)
+      Sys.call(1, tell, slot(11), 8)
+      Sys.call(231, 253)
+    end
+    if number > 0 and how.group do Sys.call(109, number, number) end
+    Sys.call(3, none_in)
+    Sys.call(3, out)
+    Sys.call(3, tell)
+    if file >= 0 do Sys.call(3, file) end
+    n = if number < 0 do 0 else again(0, why, slot(11), 8) end
+    problem = if number < 0 do number else if n > 0 do 0 - Sys.peek(slot(11)) else 0 end end
+    Sys.call(3, why)
+    if problem == 0 do {number, from} else
+      Sys.call(3, from)
+      if number > 0 do again(61, number, slot(11), 0) end
+      {problem, -1}
+    end
+  end
+
+  # The program followed to its end: what it writes, the signals that come
+  # for alchem, and the time it has.
+  def followed(r: Run, h: Held): Run do
+    a = attended(r, h)
+    b = if a.from >= 0 do heard(a, 50) else a end
+    # (Its end is looked for once its output has ended, or it is to end:
+    # another program may have the output still.)
+    c = if b.from < 0 or b.passed > 0 or b.killed do looked(b) else b end
+    if c.over do emptied(c) else
+      if c.from >= 0 do followed(c, h) else
+        rest(c.pause)
+        followed(%Run{c | pause: if c.pause < 32 do c.pause * 2 else 50 end}, h)
+      end
+    end
+  end
+
+  def attended(r: Run, h: Held): Run do
+    came = if r.passed == 0 do came(h) else 0 end
+    a = if came == 0 do r else
+      if came == 20 do
+        stopped(r.target)
+        r
+      else
+        send_signal(r.target, came)
+        %Run{r | passed: came, until: now() + 1000 * grace()}
+      end
+    end
+    if a.until == 0 or a.killed or now() < a.until do a else
+      send_signal(a.target, 9)
+      %Run{a | killed: true, late: a.passed == 0}
+    end
+  end
+
+  # What it wrote, waited for ms milliseconds at most.
+  def heard(r: Run, ms: integer): Run do
+    if polled(r.from, ms) <= 0 do r else
+      n = Sys.call(0, r.from, r.room, 65536)
+      if n == -4 or n == -11 do r else
+        if n > 0 do %Run{r | said: [Sys.text(r.room, n) | r.said]} else
+          Sys.call(3, r.from)
+          %Run{r | from: -1}
+        end
+      end
+    end
+  end
+  def emptied(r: Run): Run do
+    more = if r.from >= 0 do heard(r, 0) else r end
+    if more.from >= 0 and length(more.said) > length(r.said) do emptied(more) else more end
+  end
+
+  # Whether it has ended, and where it was told to, all it started too.
+  def looked(r: Run): Run do
+    a = if r.ended do r else
+      Sys.poke(slot(11), 0)
+      got = Sys.call(61, r.number, slot(11), 1, 0)
+      word = if Sys.windows() == 1 do Sys.peek(slot(11)) else rem(Sys.peek(slot(11)), 65536) end
+      if got == 0 or got == -4 do r else %Run{r | ended: true, word: if got < 0 do -1 else word end} end
+    end
+    if not a.ended do a else
+      left = a.target < 0 and (a.passed > 0 or a.killed) and there?(a.target)
+      # (The first process of a container is given what others leave.)
+      if left do Sys.call(61, a.target, slot(11), 1, 0) end
+      %Run{a | over: not left}
+    end
+  end
+
+  # ---- Signals ----
+
+  # HUP, INT, QUIT, TERM and TSTP (Ctrl+Z) held back, but for those this
+  # program was started to ignore.
+  def hold(): Held do
+    if Sys.windows() == 1 do
+      Sys.call(1000111, 1)
+      %Held{signals: 0, before: 0}
+    else
+      wanted = Enum.reduce([1, 2, 3, 15, 20], 0, fn n, set -> if ignored?(n) do set else set + bit(n) end end)
+      %Held{signals: wanted, before: masked(0, wanted)}
+    end
+  end
+
+  # As it was: a signal that came since ends this program here.
+  def let_go(h: Held): integer do
+    if Sys.windows() == 0 do masked(2, h.before) else
+      if Sys.call(1000111, 0) > 0 do ended_by(2, h) else 0 end
+    end
+  end
+
+  # The signals an alchem that holds them back passed on to one it started
+  # are its own again; and it goes with the one that started it.
+  def own_signals(): integer do
+    if Sys.windows() == 0 do masked(1, bit(1) + bit(2) + bit(3) + bit(15) + bit(20)) end
+    if linux?() do Sys.call(157, 1, 15) end
+    0
+  end
+
+  # The signal that waits, or 0.
+  def came(h: Held): integer do
+    if Sys.windows() == 1 do (if Sys.call(1000111, 2) > 0 do 2 else 0 end) else
+      Sys.poke(slot(2), 0)
+      Sys.call(127, slot(2), 8)
+      here = Bitwise.band(Sys.peek(slot(2)), h.signals)
+      Enum.reduce([20, 15, 3, 2, 1], 0, fn n, found -> if Bitwise.band(here, bit(n)) != 0 do n else found end end)
+    end
+  end
+
+  # This program ends by the signal, once what it leaves is put away.
+  def ended_by(signal: integer, h: Held): integer do
+    over(true)
+    if Sys.windows() == 1 do Sys.call(231, 3221225786) end
+    # (It waits still, and comes now.)
+    masked(2, h.before)
+    Sys.call(62, Sys.call(39), signal)
+    # (The first process of a container is not ended by it.)
+    Sys.call(231, 128 + signal)
+  end
+
+  # To a process, or to a group (below 0). One that is stopped goes on, to
+  # see it.
+  def send_signal(target: integer, signal: integer): integer do
+    sent = Sys.call(62, target, signal)
+    if signal != 9 and signal < 18 and Sys.windows() == 0 do Sys.call(62, target, 18) end
+    sent
+  end
+  def there?(target: integer): boolean do Sys.call(62, target, 0) == 0 end
+
+  # Ctrl+Z: the program is stopped, then this one, and both go on together.
+  def stopped(target: integer): integer do
+    Sys.call(62, target, 19)
+    stopped_here()
+    Sys.call(62, target, 18)
+  end
+  # (By STOP: the TSTP that waits is dropped by the system when CONT comes.
+  # Let through, it does not stop this program on macOS.)
+  def stopped_here(): integer do Sys.call(62, Sys.call(39), 19) end
+
+  # rt_sigprocmask, how 0 adds to what is held back, 1 takes from it and 2
+  # sets it; what was before. (macOS counts from 1: the layer's call 9009.)
+  def masked(how: integer, set: integer): integer do
+    Sys.poke(slot(0), set)
+    Sys.poke(slot(1), 0)
+    if mac?() do Sys.call(9009, how + 1, slot(0), slot(1)) else Sys.call(14, how, slot(0), slot(1), 8) end
+    Sys.peek(slot(1))
+  end
+  def ignored?(n: integer): boolean do
+    Sys.poke(slot(2), 0)
+    Sys.call(13, n, 0, slot(2), 8)
+    Sys.peek(slot(2)) == 1
+  end
+  # A signal's place in a set of them. (Ctrl+Z's is 18 on macOS.)
+  def bit(n: integer): integer do
+    case n do
+      1 -> 1
+      2 -> 2
+      3 -> 4
+      15 -> 16384
+      _ -> if mac?() do 131072 else 524288 end
+    end
+  end
+
+  # ---- What is left to put away ----
+
+  # A folder of its own, as os.MkdirTemp makes one: a name with random bytes
+  # in it, made only where none was, so that two runs at once never share
+  # one. It goes when alchem does, if it was not put away before (tidied).
+  def fresh(prefix: string): string do fresh_try(prefix, 0) end
+  def fresh_try(prefix: string, tries: integer): string do
+    path = System.tmp_dir!() <> "/" <> prefix <> unique()
+    leaves(path)
+    case File.mkdir(path) do
+      ok(_) -> path
+      error(message) -> if tries < 16 and File.exists?(path) do fresh_try(prefix, tries + 1) else raise(message) end
+    end
+  end
+  def unique(): string do
+    "#{System.os_time(:nanosecond)}-" <> Base.encode16(Crypto.strong_rand_bytes(6), [case: :lower])
+  end
+
+  # A file or folder that is to go with alchem; and one that is gone, or
+  # that is to stay.
+  def leaves(path: string): integer do told("+", Path.expand(path)) end
+  def keeps(path: string): integer do told("-", Path.expand(path)) end
+  def tidied(path: string): integer do
+    File.rm_rf(path)
+    keeps(path)
+  end
+
+  # Everything is put away, now: at the end of a command.
+  def over(signalled: boolean): integer do
+    s = Sys.state()
+    life = Sys.peek(s + 448) - 1
+    if Sys.windows() == 1 do
+      if life >= 0 do Enum.each(left(noted()).paths, fn path -> File.rm_rf(path) end) end
+      # (A program ends with what it started; one that ended by itself may
+      # have left another to go on.)
+      if signalled or Sys.peek(s + 464) == 1 do 0 else Sys.call(1000110, 0) end
+    else
+      if life < 0 do 0 else
+        told("!", "")
+        # (The watcher's end closes its end of this pipe.)
+        again(0, Sys.peek(s + 456), slot(11), 8)
+        Sys.call(3, Sys.peek(s + 456))
+        Sys.call(3, life)
+        Sys.poke(s + 448, 0)
+        if Sys.call(39) == 1 do reaped(50) else 0 end
+      end
+    end
+  end
+  # The first process of a container is given the watcher, which has ended.
+  def reaped(tries: integer): integer do
+    if tries == 0 or Sys.call(61, -1, slot(11), 1, 0) > 0 do 0 else
+      rest(1)
+      reaped(tries - 1)
+    end
+  end
+
+  # Said to the watcher: "+" a path to remove, "-" one to leave, "p" a
+  # program that runs (a process, or below 0 a group), "a" an alchem, "q"
+  # one that ended, "!" that this is the end. Words 448 and 456 of the state
+  # block hold the writing end of its pipe, one more, and the reading end of
+  # the pipe it closes. A watcher that is gone holds nobody up.
+  def told(kind: string, what: string): integer do
+    pipe = watching()
+    text = kind <> what <> "\x00"
+    if Sys.windows() == 0 do Sys.call(1, pipe, Sys.addr(text), byte_size(text)) else
+      # No watcher: the pipe is this program's own notebook, with what is
+      # still to put away in it.
+      l = left(noted() <> text)
+      note(pipe, Enum.join(Enum.map(l.paths, fn path -> "+" <> path <> "\x00" end), ""))
+    end
+  end
+  def noted(): string do
+    room = Sys.call(9, 0, 65536, 3, 34, -1, 0)
+    n = Sys.call(0, Sys.peek(Sys.state() + 456), room, 65536)
+    text = if n > 0 do Sys.text(room, n) else "" end
+    Sys.call(11, room, 65536)
+    text
+  end
+  # (Never empty, so that a read never waits.)
+  def note(pipe: integer, text: string): integer do
+    whole = "\x00" <> text
+    Sys.call(1, pipe, Sys.addr(whole), byte_size(whole))
+  end
+
+  # What is left to put away, of all that was said.
+  struct Left do
+    paths: list[string]
+    programs: list[integer]
+    alchems: boolean
+  end
+  def left(said: string): Left do
+    no_paths: list[string] = []
+    no_programs: list[integer] = []
+    Enum.reduce(String.split(said, "\x00"), %Left{paths: no_paths, programs: no_programs, alchems: false}, fn entry, l ->
+      if entry == "" do l else
+        kind = binary_part(entry, 0, 1)
+        what = binary_part(entry, 1, byte_size(entry) - 1)
+        number = case Integer.parse(what) do
+          ok(n) -> n
+          error(_) -> 0
+        end
+        if kind == "+" do %Left{l | paths: [what | l.paths]} else
+          if kind == "-" do %Left{l | paths: Enum.filter(l.paths, fn path -> path != what end)} else
+            if number == 0 do l else
+              if kind == "q" do %Left{l | programs: Enum.filter(l.programs, fn n -> n != number end)} else
+                %Left{l | programs: [number | l.programs], alchems: l.alchems or kind == "a"}
+              end
+            end
+          end
+        end
+      end
+    end)
+  end
+
+  # The writing end of the watcher's pipe, the watcher made where there is
+  # none yet: a process of its own session, given to the system's first
+  # process, that no signal but KILL reaches.
+  def watching(): integer do
+    s = Sys.state()
+    if Sys.peek(s + 448) == 0 do
+      Sys.call(293, slot(12), 0x80000)
+      {hears, life} = ends(slot(12))
+      if Sys.windows() == 1 do
+        Sys.poke(s + 456, hears)
+        note(life, "")
+      else
+        Sys.call(293, slot(13), 0x80000)
+        {done, closes} = ends(slot(13))
+        # (Its reading end stays open here too, and a full pipe is passed
+        # over: a watcher that is gone neither ends nor holds up alchem.)
+        Sys.call(72, life, 4, 2049)
+        before = masked(2, every_signal())
+        number = Sys.call(57)
+        if number == 0 do
+          if Sys.call(57) != 0 do Sys.call(231, 0) end
+          Sys.call(112)
+          watched(hears, closes)
+          Sys.call(231, 0)
+        end
+        again(61, number, slot(11), 0)
+        masked(2, before)
+        Sys.call(3, closes)
+        Sys.poke(s + 456, done)
+      end
+      Sys.poke(s + 448, life + 1)
+    end
+    Sys.peek(s + 448) - 1
+  end
+  # (But for the faults, which are the program's own.)
+  def every_signal(): integer do -1 - 8 - 16 - 128 - 1024 - (if mac?() do 512 else 64 end) end
+
+  # What the watcher does.
+  def watched(hears: integer, closes: integer): integer do
+    Enum.each(0..255, fn fd -> if fd != hears and fd != closes do Sys.call(3, fd) end end)
+    room = Sys.call(9, 0, 65536, 3, 34, -1, 0)
+    said = all_said(hears, room, "")
+    l = left(said)
+    if not String.ends_with?(said, "!\x00") do put_out(l.programs, if l.alchems do grace_of_alchem() else grace() end) end
+    Enum.each(l.paths, fn path -> File.rm_rf(path) end)
+    0
+  end
+  # (Kept short: what is put away already is left out.)
+  def all_said(hears: integer, room: integer, sofar: string): string do
+    n = Sys.call(0, hears, room, 65536)
+    if n == -4 do all_said(hears, room, sofar) else
+      if n <= 0 do sofar else
+        said = sofar <> Sys.text(room, n)
+        if String.ends_with?(said, "!\x00") do said else all_said(hears, room, shortened(said)) end
+      end
+    end
+  end
+  def shortened(said: string): string do
+    if byte_size(said) < 4096 or not String.ends_with?(said, "\x00") do said else
+      l = left(said)
+      Enum.join(Enum.map(l.paths, fn path -> "+" <> path <> "\x00" end) ++ Enum.map(l.programs, fn n -> (if l.alchems do "a" else "p" end) <> Integer.to_string(n) <> "\x00" end), "")
+    end
+  end
+  # Programs whose alchem is gone: TERM, the time they have, then KILL.
+  def put_out(programs: list[integer], seconds: integer): integer do
+    Enum.each(programs, fn target -> send_signal(target, 15) end)
+    if programs != [] and still_there(programs, now() + 1000 * seconds) do
+      Enum.each(programs, fn target -> send_signal(target, 9) end)
+      still_there(programs, now() + 2000)
+    end
+    0
+  end
+  def still_there(programs: list[integer], until: integer): boolean do
+    if not Enum.any?(programs, fn target -> there?(target) end) do false else
+      if now() >= until do true else
+        rest(10)
+        still_there(programs, until)
+      end
+    end
+  end
+
+  # ---- The system ----
+
+  # Windows: whatever is left of what this process started ends with it
+  # (word 464 of the state block).
+  def taking_all(): integer do
+    Sys.poke(Sys.state() + 464, 1)
+    0
+  end
+  # Windows: this process and every one it starts are ended together.
+  def join(): integer do if Sys.windows() == 1 do Sys.call(1000110, 1) else 0 end end
+
+  def mac?(): boolean do Sys.arm() == 3 end
+  def linux?(): boolean do Sys.windows() == 0 and Sys.arm() != 3 end
+  def now(): integer do System.monotonic_time(:millisecond) end
+
+  # Words of the state block for a call's arguments and what it gives
+  # (spec/alchem-system.md, 640 to 767).
+  def slot(n: integer): integer do Sys.state() + 640 + 8 * n end
+  # The two descriptors of a pipe.
+  def ends(at: integer): tuple[integer, integer] do
+    both = Sys.peek(at)
+    {rem(both, 4294967296), div(both, 4294967296)}
+  end
+
+  # Whether there is something to read, waited for ms milliseconds.
+  def polled(fd: integer, ms: integer): integer do
+    Sys.poke(slot(8), fd + 4294967296)
+    waited(slot(8), 1, ms)
+  end
+  def rest(ms: integer): integer do waited(0, 0, ms) end
+  def waited(what: integer, count: integer, ms: integer): integer do
+    Sys.poke(slot(9), div(ms, 1000))
+    Sys.poke(slot(10), rem(ms, 1000) * 1000000)
+    Sys.call(271, what, count, slot(9), 0, 8)
+  end
+end

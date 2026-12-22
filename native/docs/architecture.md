@@ -17,7 +17,7 @@ does and where it still differs from Elixir.
 | The compiler | `implementations/alchem/native-*.alc` | Reads one source from standard input and writes an executable to standard output |
 | The library | `library/*.alc` | `Enum`, `String`, `File`, `Process`, `TLS` and the rest, written in Alchem and compiled into a program that uses them |
 | The front end | `tools/alchem-lexer.alc`, `alchem-parse.alc`, `alchem-check.alc`, `alchem-typing.alc`, `alchem-format.alc`, `alchem-tagged.alc`, `alchem-genserver.alc` | A second reading of a source file that gives the tokens, the tree, the formatter and the messages, and gives the compiler `@type` unions and tagged tuples as the sum types and constructors they stand for, and a module that uses GenServer or Supervisor with the code that runs its callbacks |
-| The commands | `tools/alchem.alc` with `alchem-bundle.alc`, `alchem-turn.alc`, `alchem-fetch.alc`, `alchem-guide.alc`, `alchem-lsp.alc`, `alchem-alx.alc` | `alchem`: one program that holds the bundler, the front end and the compiler |
+| The commands | `tools/alchem.alc` with `alchem-bundle.alc`, `alchem-turn.alc`, `alchem-runs.alc`, `alchem-fetch.alc`, `alchem-guide.alc`, `alchem-lsp.alc`, `alchem-alx.alc` | `alchem`: one program that holds the bundler, the front end and the compiler |
 | The gates | `harness/*.py`, `scripts/verify-quick.py`, `scripts/verify-darwin.py` | Programs with Elixir's output and status recorded where they are Elixir programs, and `alchem`'s own elsewhere, run against the compiler |
 
 ## The compiler

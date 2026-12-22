@@ -289,12 +289,29 @@ where the entry's arena grows past 2 GB.
   (`name.test.alc` only has to pass, or to fail with an assertion); `PASS
   name` for each, and the first that differs ends the run with upstream's
   message.
-- **`run`** builds into `$TMPDIR/alchem-run-N` and runs the program with
-  the arguments, its standard input, output and errors this program's own,
-  whatever they are (a terminal, a pipe, a socket): the program is a child
-  that keeps the command's descriptors (fork and execve; on Windows the
-  handles), so it reads and writes as it runs. Its status is the
-  command's, 255 for one a signal ended.
+- **`run`** builds into `$TMPDIR/alchem-run-N`, keeps the program in the
+  cache, puts that folder away and becomes the program with the arguments
+  (execve): its input, output and errors, whatever they are, its status and
+  the signals it gets are the command's. One the cache cannot keep, or whose
+  copy there cannot be started, is run from the folder, which goes as soon
+  as the command is the program. On Windows the program is started with the
+  command's handles and waited for, and its exit code is the command's.
+- **Ending a command that has programs** is `tools/alchem-runs.alc`. The
+  programs of `test`, `alx` and the fixtures are process groups of their
+  own, so a signal reaches each once, from alchem: HUP, INT, QUIT and TERM
+  are held back while a program runs (`rt_sigprocmask`, `rt_sigpending`;
+  not those alchem was started to ignore), sent to the group, and waited
+  for; after 10 seconds the group is killed. With the temporary files put
+  away the signal is let through, so the command ends by it. TSTP stops the
+  group and then alchem, and both go on together. With `-jobs` the alchem
+  of each file does this for its program, and the first one for them, with
+  15 seconds.
+- **What nothing can hold back** is the watcher's: a second process in a
+  session of its own, made with the first temporary file, that reads a pipe
+  whose other end closes with alchem. It has been told the programs and
+  the files, gives the programs TERM and the same time, and removes the
+  files. On Linux a program also has `PR_SET_PDEATHSIG`, for a KILL that
+  takes both. A command that ends by itself ends the watcher first.
 - **`build`** of a file with no `def main` gives the pinned `FILE:1:1:
   missing main/0`; otherwise it writes the executable to `-o OUT`, or beside the working
   directory under the file's name without `.alc`. `-target` must be

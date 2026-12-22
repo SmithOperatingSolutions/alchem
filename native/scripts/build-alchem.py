@@ -141,6 +141,7 @@ def program(darwin=False, windows=False, version='devel', platform='linux/amd64'
         (work / 'alchem-sources.alc').write_text((ROOT / 'tools/alchem-sources.alc').read_text())
         (work / 'alchem-library-places.alc').write_text((ROOT / 'tools/alchem-library-places.alc').read_text())
         (work / 'alchem-turn.alc').write_text((ROOT / 'tools/alchem-turn.alc').read_text())
+        (work / 'alchem-runs.alc').write_text((ROOT / 'tools/alchem-runs.alc').read_text())
         (work / 'alchem-alx.alc').write_text((ROOT / 'tools/alchem-alx.alc').read_text())
         (work / 'alchem-fetch.alc').write_text(system_stamped((ROOT / 'tools/alchem-fetch.alc').read_text(), platform))
         for name in FRONT_END:
@@ -165,6 +166,7 @@ def program(darwin=False, windows=False, version='devel', platform='linux/amd64'
                  here + '/alchem-guide.alc': 'tools/alchem-guide.alc', here + '/alchem-guide-data.alc': 'tools/alchem-guide-data.alc',
                  here + '/alchem-sources.alc': 'tools/alchem-sources.alc', here + '/alchem-alx.alc': 'tools/alchem-alx.alc',
                  here + '/alchem-library-places.alc': 'tools/alchem-library-places.alc', here + '/alchem-turn.alc': 'tools/alchem-turn.alc',
+                 here + '/alchem-runs.alc': 'tools/alchem-runs.alc',
                  here + '/alchem-fetch.alc': 'tools/alchem-fetch.alc',
                  **{here + '/' + name: 'tools/' + name for name in FRONT_END}}
     head, _, body = text.partition(b'\n')
