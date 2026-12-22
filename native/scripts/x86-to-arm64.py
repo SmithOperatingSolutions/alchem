@@ -1464,7 +1464,7 @@ DARWIN_IMPORTS = ['_exit', '_mmap', '_write', '_read', '_close', '_munmap', '_mp
                   '_shutdown', '_setsockopt', '_getsockopt', '_getsockname', '_getpeername', '_mkdirat',
                   '_unlinkat', '_readlinkat', '_fchmodat', '_utimensat', '_faccessat', '_fchownat',
                   '_dlopen', '_dlsym', '_dlerror', '_pthread_jit_write_protect_np', '_sys_icache_invalidate', '_select',
-                  '_sysconf', '_flock']
+                  '_sysconf', '_flock', '_getppid', '_setpgid', '_setsid', '_sigpending', '_sigprocmask']
 
 
 def darwin_head():
@@ -1490,6 +1490,7 @@ DARWIN_CALLS = [
     (82, '_rename', 'plain'), (83, '_mkdir', 'plain'), (84, '_rmdir', 'plain'), (86, '_link', 'plain'),
     (87, '_unlink', 'plain'), (88, '_symlink', 'plain'), (89, '_readlink', 'plain'), (90, '_chmod', 'plain'),
     (217, '___getdirentries64', 'dents'), (228, '_clock_gettime', 'clock'), (231, '_exit', 'plain'),
+    (109, '_setpgid', 'plain'), (110, '_getppid', 'plain'), (112, '_setsid', 'plain'), (127, '_sigpending', 'plain'),
     (257, '_openat', 'openat'), (258, '_mkdirat', 'atfd'), (262, '_fstatat', 'fstatat'), (263, '_unlinkat', 'unlinkat'),
     (260, '_fchownat', 'atfd'), (267, '_readlinkat', 'atfd'), (268, '_fchmodat', 'atflags'), (271, '_poll', 'ppoll'),
     (280, '_utimensat', 'utimensat'), (288, '_accept', 'accept4'), (293, '_pipe', 'pipe2'),
@@ -1497,6 +1498,10 @@ DARWIN_CALLS = [
     # Not Linux's: sysconf(name), which alchem test asks for the processors
     # (_SC_NPROCESSORS_ONLN, 58), where Linux has sched_getaffinity.
     (9008, '_sysconf', 'plain'),
+    # sigprocmask(how, set, old), how as macOS counts it and the sets its own
+    # (32 bits, Ctrl+Z's signal 18), for the signals alchem holds back
+    # (tools/alchem-runs.alc).
+    (9009, '_sigprocmask', 'plain'),
 ]
 DARWIN_KINDS = ['plain', 'mmap', 'open', 'openat', 'stat', 'lstat', 'fstat', 'fstatat', 'fcntl', 'getcwd', 'dents',
                 'clock', 'random', 'ppoll', 'pipe2', 'mremap', 'madvise', 'sigaction', 'memfd', 'kill', 'wait4', 'atfd',
@@ -2900,7 +2905,7 @@ x86_sysno:
  .word 186,178, 202,98, 217,61, 218,96, 228,113, 229,114, 230,115, 231,94, 233,21, 234,131, 257,56, 258,34
  .word 260,54, 262,79, 263,35, 264,38, 265,37, 266,36, 267,78, 268,53, 269,48, 270,72, 271,73, 280,88
  .word 281,22, 288,242, 290,19, 291,20, 292,24, 293,59, 302,261, 316,276, 318,278, 319,279, 332,291
- .word 326,285, 439,439, 435,435, 424,424, 425,425, 426,426, 427,427, 204,123
+ .word 326,285, 127,136, 439,439, 435,435, 424,424, 425,425, 426,426, 427,427, 204,123
  .word -1,-1'''
 
 
