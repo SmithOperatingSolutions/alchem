@@ -114,7 +114,7 @@ in its environment (a record with no name, type 42), which an `if` or
 
 A binding's pattern may be a literal or a pinned binding: `1 = x`,
 `"a" = s`, `:ok = f()`, `true = (1 == 1)`, `-1 = n`, `^x = y`. A value that
-does not match ends the program with `pattern match failed`, and one of
+does not match ends the program with a message that says it, and one of
 another type is rejected. A string that holds a value (`"a#{1}"`) is no
 pattern. A map pattern compares atom keys as the strings they are.
 

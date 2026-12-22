@@ -157,7 +157,7 @@ Differences that remain:
   the function and the library's own calls are left out of the trace, as
   the pinned runtime has it (`alchem-sets-streams.md`). Where a library
   function does not `raise` the pinned message, the message is that of the
-  code that failed there (often `pattern match failed`).
+  code that failed there (often `pattern match failed`, without the value).
 - `step[a]` is a sum type the library declares (`library/Kernel.alc`); its
   variants are written `cont(x)` and `halt(x)`, or `{:cont, x}` and
   `{:halt, x}`, as values and as patterns, and `inspect` writes them as
