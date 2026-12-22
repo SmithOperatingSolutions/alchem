@@ -2141,6 +2141,58 @@ end
     starts
   end
 
+  # The text of a doc: a string, a heredoc or ~s and ~S on one line, with
+  # nothing put into it; none for what is no such text.
+  def doc_text(t: AlchemLexer.Token): option[string] do
+    if t.kind == "string" do some(unquote(t.text)) else
+      pieces = String.split(t.text, "\u{0}")
+      letter = Enum.at(pieces, 0, "")
+      body = Enum.at(pieces, 1, "")
+      if t.kind != "sigil" or not (letter in ["s", "S"]) do none else
+        if letter == "S" do some(body) else (if String.contains?(body, "\#{") do none else some(sigil_pattern_text(body)) end) end
+      end
+    end
+  end
+  def some_text(text: option[string]): string do
+    case text do
+      some(t) -> t
+      none -> ""
+    end
+  end
+  # What follows a doc's text where the source is formatted: how it was
+  # written, a heredoc or a sigil, which alchem fmt keeps (doc_parts takes
+  # the two apart).
+  def doc_written(p: P, t: AlchemLexer.Token): string do
+    if not p.keep do "" else
+      heredoc = heredoc_of(p, t)
+      written = if heredoc != "" or t.kind != "sigil" do heredoc else
+        pieces = String.split(t.text, "\u{0}")
+        open = sigil_delimiter(p, t)
+        close = case open do
+          "(" -> ")"
+          "[" -> "]"
+          "{" -> "}"
+          "<" -> ">"
+          _ -> open
+        end
+        "~" <> Enum.at(pieces, 0, "") <> open <> Enum.at(pieces, 1, "") <> close
+      end
+      # (Nothing where alchem fmt writes the text so as it is: ~S for one
+      # with a backslash or an interpolation's mark, and else no sigil.)
+      text = some_text(doc_text(t))
+      marked = String.contains?(text, "\\") or String.contains?(text, "\#{")
+      same = (if marked do "~S\"\"\"\n" else "\"\"\"\n" end) <> text <> "\"\"\""
+      if written == "" or written == same do "" else "\u{1F}written\u{1F}" <> written end
+    end
+  end
+  # A doc's fields: its text, and how it was written where that is known.
+  def doc_parts(name: string, held: string): list[tuple[string, AlchemJson.J]] do
+    case String.split(held, "\u{1F}written\u{1F}", [parts: 2]) do
+      [text, written] -> [{name, s(text)}, {name <> "Written", s(written)}]
+      _ -> [{name, s(held)}]
+    end
+  end
+
   # How a string or sigil at a token was written when it is a heredoc.
   def heredoc_of(p: P, t: AlchemLexer.Token): string do
     case offset(p, t) do
@@ -4245,12 +4297,11 @@ end
     else
     if kind.text in ["moduledoc", "doc", "typedoc"] do
       p1 = adv_n(p, 2)
-      read = if peek(p1).text != "false" do
-        case expect(p1, "string", "") do
-          error(_) -> error(problem(kind.line, kind.column, "@" <> kind.text <> " takes a string, usually a heredoc"))
-          ok({value, p2}) -> ok({unquote(value.text), p2})
-        end
-      else ok({"", adv(p1)}) end
+      given = peek(p1)
+      read = if given.text == "false" and given.kind == "identifier" do ok({"", adv(p1)}) else
+        text = doc_text(given)
+        if text == none do error(problem(kind.line, kind.column, "@" <> kind.text <> " takes a string, usually a heredoc")) else ok({some_text(text) <> doc_written(p1, given), adv(p1)}) end
+      end
       with ok({value, p2}) <- read do
         if kind.text == "moduledoc" do
           {p3, m1} = attach(p2, m, doc, "moduledoc")
@@ -4606,7 +4657,7 @@ end
           none -> v
         end
         case Map.get(texts, k) do
-          some(text_value) -> set(with_note, [{"Doc", s(text_value)}])
+          some(text_value) -> added(set(with_note, [hd(doc_parts("Doc", text_value))]), tl(doc_parts("Doc", text_value)))
           none -> with_note
         end
       end)
@@ -4765,13 +4816,13 @@ end
     functions = if text(one, "Kind") == "output" and text(e, "Kind") == "literal" do
       replace_at(m.functions, last_main, fn f -> set(f, [{"Body", AlchemJson.J.list(shown_output)}]) end)
     else m.functions end
-    obj([{"Leading", made_strs(m.leading)}, {"Trailing", made_strs(m.trailing)}, {"Doctests", made_strs(m.doctests)}, {"ModuleDoc", s(m.module_doc)},
+    obj([{"Leading", made_strs(m.leading)}, {"Trailing", made_strs(m.trailing)}, {"Doctests", made_strs(m.doctests)}, hd(doc_parts("ModuleDoc", m.module_doc)),
       {"Library", b(false)}, {"Protocols", made(m.protocols)}, {"Macros", made(m.macros)}, {"Uses", made(m.uses)}, {"GroupTags", map_of(m.group_tags)},
       {"Constants", made(m.constants)}, {"Remotes", nul()}, {"Fetched", b(false)}, {"Replaced", nul()}, {"Types", made((if p.keep do [] else record_decls(p.records) end) ++ m.types)},
       {"Requires", made(m.requires)}, {"Imports", made_strs(m.imports)}, {"ImportPositions", made(m.import_positions)},
       {"ModuleLine", n(m.line)}, {"ModuleColumn", n(m.column)}, {"Source", s("")}, {"Functions", made(Enum.map(if p.keep do functions else specced(headed(functions), m.specs) end, fn f -> imported_from(texts_dropped(f), Enum.filter(Enum.map(m.directives, fn d -> text(d, "Spec") end), fn spec -> spec != "" end)) end))},
       {"Statements", if null?(statements) do nul() else AlchemJson.J.list(shown_output) end}, {"Module", s(m.name)}, {"Output", s(output)},
-      {"Comparison", comparison}, {"Assertion", assertion}, {"Notes", map_of(p.noted)}] ++ (if m.directives == [] do [] else [{"Directives", made(m.directives)}] end))
+      {"Comparison", comparison}, {"Assertion", assertion}, {"Notes", map_of(p.noted)}] ++ tl(doc_parts("ModuleDoc", m.module_doc)) ++ (if m.directives == [] do [] else [{"Directives", made(m.directives)}] end))
   end
   # The structs of the records the module's types name (P.records).
   def record_decls(records: list[tuple[string, list[tuple[string, string]]]]): list[AlchemJson.J] do
