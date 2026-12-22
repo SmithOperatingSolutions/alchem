@@ -40,7 +40,7 @@ defmodule WithGuards do
     end
   end
 
-  def short(x), do: (with n when n > 1 <- x, do: n + 1)
+  def short(x), do: with(n when n > 1 <- x, do: n + 1)
   def mixed(m) do
     with {:ok, x} <- Map.fetch(m, "x"), 5 <- x do
       1

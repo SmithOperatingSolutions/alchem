@@ -54,20 +54,31 @@ defmodule AlchemTagged do
       ["bound", typ] ->
         stop = name_end(text, at)
         if at < 0 or stop <= at do [] else [%Edit{start: stop, stop: stop, text: ": " <> compiled_type(typ, module, tables)}] end
-      ["void", _] ->
-        open = name_end(text, at)
-        if at < 0 or AlchemLexer.byte(text, open) != 40 do [] else
-          close = bracket_end(text, open + 1, 1)
-          tokens = case AlchemLexer.scan(text) do
-            ok({found, _}) ->
-              starts = line_starts(text)
-              Enum.filter(Enum.map(found, fn k -> {offset(text, starts, k.line, k.column), k} end), fn {o, _} -> o >= at end)
-            error(_) -> []
-          end
-          {opened, ended} = block_end(tokens, 0, -1)
-          if opened < 0 or ended < 0 do [] else [%Edit{start: close, stop: close, text: ": tuple[]"}, %Edit{start: ended, stop: ended, text: "{} "}] end
-        end
       _ -> []
+    end
+  end
+  # The functions of no value ("void"): each gives {}, written after its
+  # head and before its end. The text's tokens are read once and walked with
+  # the functions, in their order.
+  def void_edits(text: string, starts: map[integer, integer], noted: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
+    voids = Enum.filter(noted, fn {_, _, _, made, fields} -> fields == -52 and String.starts_with?(made, "void\u{1F}") end)
+    if voids == [] do [] else
+      tokens = case AlchemLexer.scan(text) do
+        ok({found, _}) -> Enum.map(found, fn k -> {offset(text, starts, k.line, k.column), k} end)
+        error(_) -> []
+      end
+      places = Enum.sort(Enum.map(voids, fn {_, line, column, _, _} -> offset(text, starts, line, column) end))
+      none_made: list[Edit] = []
+      {_, made} = Enum.reduce(places, {tokens, none_made}, fn at, {left, sofar} ->
+        open = name_end(text, at)
+        if at < 0 or AlchemLexer.byte(text, open) != 40 do {left, sofar} else
+          ahead = Enum.drop_while(left, fn {o, _} -> o < at end)
+          close = bracket_end(text, open + 1, 1)
+          {opened, ended} = block_end(ahead, 0, -1)
+          {ahead, if opened < 0 or ended < 0 do sofar else sofar ++ [%Edit{start: close, stop: close, text: ": tuple[]"}, %Edit{start: ended, stop: ended, text: "{} "}] end}
+        end
+      end)
+      made
     end
   end
   # Where a parameter's pattern written from at ends: before the comma, the
@@ -76,19 +87,22 @@ defmodule AlchemTagged do
   # fit its line: a pattern goes on over the lines its brackets hold, and
   # one whose line ends ends there where the bracket or the comma that
   # closes it starts the next.)
-  def param_end(text: string, at: integer, depth: integer): integer do
+  def param_end(text: string, at: integer, depth: integer): integer do param_ended(text, max(at, 0), at, depth) end
+  # (from: where the parameter starts, before which no comment is looked
+  # for: the file was read again from its first line for each.)
+  def param_ended(text: string, from: integer, at: integer, depth: integer): integer do
     b = AlchemLexer.byte(text, at)
     if b < 0 do -1 else
       if b == 10 do
-        if depth > 0 do param_end(text, at + 1, depth) else
+        if depth > 0 do param_ended(text, from, at + 1, depth) else
           next = unspaced(text, at)
-          if AlchemLexer.byte(text, next) == 41 or AlchemLexer.byte(text, next) == 44 do trimmed_end(text, 0, at) else -1 end
+          if AlchemLexer.byte(text, next) == 41 or AlchemLexer.byte(text, next) == 44 do trimmed_end(text, from, at) else -1 end
         end
       else
-      if b == 34 do param_end(text, string_end(text, at), depth) else
-        if depth == 0 and (b == 44 or b == 41 or AlchemLexer.starts?(text, at, "\\\\")) do trimmed_end(text, 0, at) else
-          if b == 40 or b == 91 or b == 123 do param_end(text, at + 1, depth + 1) else
-            if b == 41 or b == 93 or b == 125 do param_end(text, at + 1, depth - 1) else param_end(text, at + 1, depth) end
+      if b == 34 do param_ended(text, from, string_end(text, at), depth) else
+        if depth == 0 and (b == 44 or b == 41 or AlchemLexer.starts?(text, at, "\\\\")) do trimmed_end(text, from, at) else
+          if b == 40 or b == 91 or b == 123 do param_ended(text, from, at + 1, depth + 1) else
+            if b == 41 or b == 93 or b == 125 do param_ended(text, from, at + 1, depth - 1) else param_ended(text, from, at + 1, depth) end
           end
         end
       end
@@ -1571,6 +1585,10 @@ defmodule AlchemTagged do
       _ -> none
     end
   end
+  # The calls of a name by their places, LINE:COLUMN, the first of each.
+  def placed_calls(calls: list[AlchemJson.J], name: string): map[string, AlchemJson.J] do
+    Map.new(Enum.reverse(Enum.flat_map(calls, fn e -> if text(e, "Name") == name do [{Integer.to_string(number(e, "Line")) <> ":" <> Integer.to_string(number(e, "Column")), e}] else [] end end)))
+  end
   def named_nodes(j: AlchemJson.J, name: string): list[AlchemJson.J] do
     case j do
       AlchemJson.J.list(items) -> Enum.flat_map(items, fn i -> named_nodes(i, name) end)
@@ -1634,11 +1652,16 @@ defmodule AlchemTagged do
     case tree do
       none -> []
       some(t) ->
+        # (Each IO.inspect, and each inspect, by its place, found in one
+        # walk.)
+        inspecting = if noted == [] do [] else Enum.filter(erlang_calls(t), fn e -> text(e, "Name") in ["IO.inspect", "inspect"] end) end
+        inspected = placed_calls(inspecting, "IO.inspect")
+        shown = placed_calls(inspecting, "inspect")
         calls = Enum.flat_map(noted, fn {_, line, column, how, _} ->
-          if how == "options" or String.starts_with?(how, "options:") do optioned_edits(text, starts, t, line, column, if how == "options" do "" else binary_part(how, 8, byte_size(how) - 8) end) else
+          if how == "options" or String.starts_with?(how, "options:") do optioned_edits(text, starts, inspected, shown, line, column, if how == "options" do "" else binary_part(how, 8, byte_size(how) - 8) end) else
           if how == "version" do versioned_edits(text, starts, line, column) else
           if String.starts_with?(how, "fetch\u{1E}") do [] else
-          case found_named(t, line, column, "IO.inspect") do
+          case Map.get(inspected, Integer.to_string(line) <> ":" <> Integer.to_string(column)) do
             some(call) ->
               at = offset(text, starts, line, column)
               args = AlchemJson.items_of(AlchemJson.get(call, "Args"))
@@ -1739,9 +1762,10 @@ defmodule AlchemTagged do
   # IO.inspect writes it after its label, by a function the module is
   # given. A call a value is piped into has no value written: the layout
   # is piped after it.
-  def optioned_edits(text: string, starts: map[integer, integer], t: AlchemJson.J, line: integer, column: integer, show: string): list[tuple[string, Edit]] do
-    io = found_named(t, line, column, "IO.inspect")
-    case (if io != none do io else found_named(t, line, column, "inspect") end) do
+  def optioned_edits(text: string, starts: map[integer, integer], inspected: map[string, AlchemJson.J], shown: map[string, AlchemJson.J], line: integer, column: integer, show: string): list[tuple[string, Edit]] do
+    place = Integer.to_string(line) <> ":" <> Integer.to_string(column)
+    io = Map.get(inspected, place)
+    case (if io != none do io else Map.get(shown, place) end) do
       none -> []
       some(call) ->
         at = offset(text, starts, line, column)
@@ -3503,6 +3527,7 @@ defmodule AlchemTagged do
         end
       end
     end)
+    voided = void_edits(text, starts, Enum.uniq(here))
     gaps = Enum.filter(calls, fn e -> e.stop > e.start end)
     options = case tree do
       some(t) -> keyword_edits(text, starts, t, gaps)
@@ -3534,7 +3559,7 @@ defmodule AlchemTagged do
     # match? copies its pattern into a case. Give it the pin edit
     # before that copy, so the two edits never overlap.
     pins = settled_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, how, fields} -> fields == -56 and String.starts_with?(how, "pin\u{1F}") end))
-    all = pins ++ declarations ++ kept ++ calls ++ modules ++ options ++ keyed ++ emptied_edits(text, starts, here) ++ port_edits(text, starts, here) ++ wraps ++ serving ++ impl_edits(text) ++ somed_edits(text, starts, here) ++ led_edits(text, starts, here)
+    all = pins ++ declarations ++ kept ++ calls ++ modules ++ voided ++ options ++ keyed ++ emptied_edits(text, starts, here) ++ port_edits(text, starts, here) ++ wraps ++ serving ++ impl_edits(text) ++ somed_edits(text, starts, here) ++ led_edits(text, starts, here)
     unread_shut = Enum.flat_map(wrapped, fn edits -> if Enum.any?(edits, fn e -> e.text == "Kernel._to_ok(" end) do Enum.map(Enum.filter(edits, fn e -> String.trim(e.text) == ")" end), fn e -> e.start end) else [] end end)
     outside = Enum.filter(all, fn e -> rescued_bind?(e) or around_unread?(e, unread_shut, settled) or not Enum.any?(settled, fn s -> e.start >= s.start and e.stop <= s.stop and not (e.start == s.start and e.stop == s.stop) and not closes_before?(e, s) and not wraps_settled?(e, s, all) end) end)
     # (%Name{...} written as the struct's whole name, which a function a
@@ -5763,7 +5788,27 @@ defmodule AlchemTagged do
     # (Or a shorter one from where it starts: %{ of a pattern the whole
     # clause's head is written anew over.)
     kept_edits = Enum.filter(edits, fn e -> not Enum.any?(replacing, fn o -> (e.start > o.start and e.start < o.stop and e.stop <= o.stop) or (e.start == o.start and e.stop > e.start and e.stop < o.stop) end) end)
-    Enum.reduce(enclosed(nested(kept_edits)), text, fn e, sofar -> AlchemLexer.part(sofar, 0, e.start) <> e.text <> AlchemLexer.part(sofar, e.stop, byte_size(sofar)) end)
+    made = enclosed(nested(kept_edits))
+    # (Each stands before the one made before it, so the text is put
+    # together of its pieces once; made one after another, each edit copied
+    # the whole text.)
+    if apart?(made, byte_size(text)) do Enum.join(edited_pieces(text, made, byte_size(text), []), "") else
+      Enum.reduce(made, text, fn e, sofar -> AlchemLexer.part(sofar, 0, e.start) <> e.text <> AlchemLexer.part(sofar, e.stop, byte_size(sofar)) end)
+    end
+  end
+  # Whether each edit, last first, ends where the one before it starts or
+  # sooner.
+  def apart?(edits: list[Edit], stop: integer): boolean do
+    case edits do
+      [] -> true
+      [e | rest] -> e.start >= 0 and e.start <= e.stop and e.stop <= stop and apart?(rest, e.start)
+    end
+  end
+  def edited_pieces(text: string, edits: list[Edit], stop: integer, done: list[string]): list[string] do
+    case edits do
+      [] -> [AlchemLexer.part(text, 0, stop) | done]
+      [e | rest] -> edited_pieces(text, rest, e.start, [e.text, AlchemLexer.part(text, e.stop, stop) | done])
+    end
   end
   # A wrap of a capture's argument, &1 written c1__ where the capture is
   # written as a function: it stands around the name, which it does not
@@ -6013,13 +6058,14 @@ defmodule AlchemTagged do
     if found < 0 or found >= stop do best else last_before(text, found + 1, stop, word, found) end
   end
   # Where a with clause's value ends: its comma or do, outside brackets.
-  def clause_value_end(text: string, at: integer, depth: integer, stop: integer): integer do
-    if at >= stop do trimmed_end(text, 0, stop) else
+  def clause_value_end(text: string, at: integer, depth: integer, stop: integer): integer do clause_value_ended(text, max(at, 0), at, depth, stop) end
+  def clause_value_ended(text: string, from: integer, at: integer, depth: integer, stop: integer): integer do
+    if at >= stop do trimmed_end(text, from, stop) else
       b = AlchemLexer.byte(text, at)
-      if b == 34 do clause_value_end(text, string_end(text, at), depth, stop) else
-        if b == 40 or b == 91 or b == 123 do clause_value_end(text, at + 1, depth + 1, stop) else
-          if b == 41 or b == 93 or b == 125 do clause_value_end(text, at + 1, depth - 1, stop) else
-            if depth == 0 and (b == 44 or AlchemLexer.starts?(text, at, " do")) do trimmed_end(text, 0, at) else clause_value_end(text, at + 1, depth, stop) end
+      if b == 34 do clause_value_ended(text, from, string_end(text, at), depth, stop) else
+        if b == 40 or b == 91 or b == 123 do clause_value_ended(text, from, at + 1, depth + 1, stop) else
+          if b == 41 or b == 93 or b == 125 do clause_value_ended(text, from, at + 1, depth - 1, stop) else
+            if depth == 0 and (b == 44 or AlchemLexer.starts?(text, at, " do")) do trimmed_end(text, from, at) else clause_value_ended(text, from, at + 1, depth, stop) end
           end
         end
       end
