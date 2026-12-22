@@ -798,7 +798,7 @@ defmodule AlchemTyping do
   def headed_field?(c: Ctx, want: string, i: integer, kind: string): boolean do
     case field_types(c, want, i) do
       # (A struct is a map too, to is_map: of the two, neither alone.)
-      some({_, [only]}) -> elem(split(only), 0) == kind or (kind == "map" and struct_type?(c, only)) or (kind == "struct" and struct_type?(c, only)) or (kind == "exception" and exception?(c, only))
+      some({_, [only]}) -> elem(split(only), 0) == kind or ((kind == "map" or kind == "struct") and built_struct?(c, elem(split(only), 0))) or (kind == "exception" and exception?(c, only))
       _ -> false
     end
   end
@@ -14824,7 +14824,7 @@ defmodule AlchemTyping do
           none -> false
         end
         mixed = variants != none and (Enum.any?(elem_or(variants), fn v -> String.starts_with?(v.name, "__") end) or ((n == "is_atom" or n == "is_tuple" or n == "is_nil") and not atoms and not tuples))
-        if typ == "Binary.switch" and n in ["is_integer", "is_float", "is_binary", "is_boolean", "is_atom", "is_number"] and said_ok(c, e, "Kernel._switch_" <> n) do typed("boolean", f1) else
+        if typ == "Binary.switch" and n in ["is_integer", "is_float", "is_binary", "is_bitstring", "is_boolean", "is_atom", "is_number"] and said_ok(c, e, "Kernel._switch_" <> n) do typed("boolean", f1) else
         # (A message of the program: tested by its variant where the value is,
         # AlchemMessages' TEST__.)
         if mixed and typ == message_type() and n != "is_function" and said_ok(c, e, "AlchemMessages." <> n <> "__") do typed("boolean", f1) else
@@ -14832,6 +14832,9 @@ defmodule AlchemTyping do
           # (A value whose type each call gives, a type variable: what it is
           # is not known when compiling, unknown_tested.)
           if tvar?(typ) do unknown_tested(e, n <> "(" <> arg_text(arg) <> ")", n) else
+          # (A decoded value is what its text said: tested as it stands.)
+          if typ == "JSON" and json_test?(n) and said_ok(c, e, "Kernel._json_" <> n) do typed("boolean", f1) else
+          if stream_test?(n, head) do fail(e, stream_tested(n)) else
           if head == "option" do maybe_tested(c, e, n, typ, f1) else
           if n == "is_nil" and (typ == "atom" or atoms) do
             note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -11))
@@ -14843,29 +14846,11 @@ defmodule AlchemTyping do
             note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "is_boolean\u{1E}Kernel._atom_boolean", -49))
             typed("boolean", f1)
           else
-            answer = case n do
-              "is_integer" -> typ == "integer"
-              "is_float" -> typ == "float"
-              "is_number" -> typ == "integer" or typ == "float"
-              "is_binary" -> typ == "string"
-              "is_bitstring" -> typ == "string"
-              "is_atom" -> typ == "atom" or typ == "boolean" or atoms
-              "is_boolean" -> typ == "boolean"
-              "is_list" -> head == "list"
-              "is_map" -> head == "map" or (case Map.get(c.types, head) do
-                some(d) -> d.kind == "struct"
-                none -> false
-              end)
-              "is_tuple" -> head == "tuple" or tuples
-              "is_function" -> head == "fn"
-              "is_pid" -> head in ["pid", "task", "agent", "server", "supervisor", "dynamic_supervisor", "registry", "Supervisor.supervisor"]
-              "is_port" -> head == "port"
-              "is_struct" -> failure or struct_type?(c, head)
-              "is_exception" -> failure or exception?(c, typ) or typ == "Kernel.Raised"
-              _ -> false
-            end
+            answer = tests_true?(c, n, typ) or (failure and n in ["is_map", "is_struct", "is_exception"]) or (n == "is_atom" and atoms) or (n == "is_tuple" and tuples)
             note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if answer do "true" else "false" end, -10))
             typed("boolean", f1)
+          end
+          end
           end
           end
           end
@@ -14873,6 +14858,75 @@ defmodule AlchemTyping do
         end
         end
     end
+    end
+  end
+  # The types that are structs in Elixir: those a module declares, and a
+  # set, a pattern and a task, which are types of their own here.
+  def built_struct?(c: Ctx, head: string): boolean do
+    head in ["set", "regex", "task"] or struct_type?(c, head)
+  end
+  def json_test?(n: string): boolean do
+    n in ["is_integer", "is_float", "is_number", "is_binary", "is_bitstring", "is_boolean", "is_atom", "is_nil", "is_list", "is_map"]
+  end
+  # A stream is a struct or a function in Elixir by which function made it
+  # (Stream.map, Stream.iterate), which its type does not say.
+  def stream_test?(n: string, head: string): boolean do
+    head == "stream" and n in ["is_map", "is_struct", "is_function"]
+  end
+  def stream_tested(n: string): string do
+    n <> " of a stream is not known here: Elixir's streams are structs or functions by the function that made them, Stream.map or Stream.iterate; take the values with Enum.to_list, or leave the test out"
+  end
+  # Whether every value of a type passes a test, a type that says so by
+  # itself (a value of another passes it never).
+  def tests_true?(c: Ctx, n: string, typ: string): boolean do
+    {head, _} = split(typ)
+    case n do
+      "is_integer" -> typ == "integer" or typ == "BigInt"
+      "is_float" -> typ == "float"
+      "is_number" -> typ == "integer" or typ == "BigInt" or typ == "float"
+      "is_binary" -> typ == "string"
+      "is_bitstring" -> typ == "string"
+      "is_atom" -> typ == "atom" or typ == "boolean"
+      "is_boolean" -> typ == "boolean"
+      "is_list" -> head == "list"
+      "is_map" -> head == "map" or built_struct?(c, head)
+      "is_tuple" -> head == "tuple" or head == "result"
+      "is_function" -> head == "fn"
+      "is_pid" -> head in ["pid", "agent", "server", "supervisor", "dynamic_supervisor", "registry", "Supervisor.supervisor"]
+      "is_port" -> head == "port"
+      "is_struct" -> built_struct?(c, head)
+      "is_exception" -> exception?(c, typ) or typ == "Kernel.Raised"
+      _ -> false
+    end
+  end
+  # The test of a value that may be nil and is else one of several types: a
+  # function of the value that is there, which asks for each variant that
+  # passes. "" where a variant does not say by itself.
+  def variants_tested(c: Ctx, n: string, inner: string): string do
+    case Map.get(c.types, elem(split(inner), 0)) do
+      none -> ""
+      some(d) ->
+        said = Enum.map(Enum.with_index(d.variants), fn {v, i} ->
+          if v.fields == [] do (if n == "is_atom" or (n == "is_boolean" and v.tag in ["true", "false"]) do "yes" else "no" end) else
+            if v.tag != "" do (if n == "is_tuple" do "yes" else "no" end) else
+              case field_types(c, inner, i) do
+                some({_, [only]}) ->
+                  {head, _} = split(only)
+                  open = tvar?(only) or only == "JSON" or only == "Binary.switch" or head == "option" or head == "stream" or (only == "atom" and n == "is_boolean") or (case Map.get(c.types, head) do
+                    some(o) -> o.tagged
+                    none -> false
+                  end)
+                  if open do "" else (if tests_true?(c, n, only) do "yes" else "no" end) end
+                _ -> ""
+              end
+            end
+          end
+        end)
+        if not d.tagged or "" in said do "" else
+          arms = Enum.flat_map(Enum.zip(Enum.with_index(d.variants), said), fn {{v, i}, s} -> if s == "yes" do [written_constructor(c, d, i) <> (if v.fields == [] do "" else "(" <> Enum.join(Enum.map(v.fields, fn _ -> "_" end), ", ") <> ")" end) <> " -> true"] else [] end end)
+          rest = if length(arms) == length(d.variants) do [] else ["_ -> false"] end
+          "fn(x__: \u{18}" <> inner <> "\u{18}): \u{18}boolean\u{18} do case x__ do " <> Enum.join(arms ++ rest, "; ") <> " end end"
+        end
     end
   end
   # A test of a value that may be nil: is_nil whether it is nil, the test
@@ -14884,28 +14938,33 @@ defmodule AlchemTyping do
       none -> ""
     end
     {head, _} = split(inner)
-    own = case n do
-      "is_integer" -> inner == "integer"
-      "is_float" -> inner == "float"
-      "is_number" -> inner == "integer" or inner == "float"
-      "is_binary" -> inner == "string"
-      "is_bitstring" -> inner == "string"
-      "is_atom" -> inner == "atom" or inner == "boolean"
-      "is_boolean" -> inner == "boolean"
-      "is_list" -> head == "list"
-      "is_map" -> head == "map" or struct_type?(c, head)
-      "is_tuple" -> head == "tuple"
-      "is_function" -> head == "fn"
-      "is_struct" -> struct_type?(c, head)
-      "is_exception" -> exception?(c, inner) or inner == "Kernel.Raised"
-      _ -> false
-    end
+    own = tests_true?(c, n, inner)
     # (A value of nils only, [nil] or %{k: nil}, holds the atom: nil where
     # it is there too, _absent_atom.)
     # (is_boolean of an atom that may be nil: whether it is true or false.)
     made = if n == "is_nil" and inner == "atom" do "Kernel._absent_atom" else if n == "is_nil" do "Kernel._absent" else if n == "is_atom" do (if own do "Kernel._always" else "Kernel._absent" end) else if n == "is_boolean" and inner == "atom" do "Kernel._atom_boolean_held" else if own do "Kernel._given" else "" end end end end end
+    decoded = if inner == "JSON" and json_test?(n) do "Kernel._json_held_" <> n else if inner == "Binary.switch" and n in ["is_integer", "is_float", "is_binary", "is_bitstring", "is_boolean", "is_atom", "is_number"] do "Kernel._switch_held_" <> n else "" end end
+    # (One of several types: which it holds is its variant's, but for nil,
+    # which is no variant of its own there.)
+    union = decoded == "" and n != "is_nil" and (case Map.get(c.types, head) do
+      some(d) -> d.tagged
+      none -> false
+    end)
+    asked = if union do variants_tested(c, n, inner) else "" end
+    if asked != "" do
+      note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Kernel._held_" <> (if n == "is_atom" do "or_nil" else "tested" end), -4))
+      present(c, hd(its(e, "Args")), "\u{1A}, " <> asked)
+      typed("boolean", f)
+    else
+    if union do fail(e, n <> " of an " <> typ <> " depends on its variant; test it in a case: x when " <> n <> "(x) -> ...") else
+    if stream_test?(n, head) do fail(e, stream_tested(n)) else
+    if decoded != "" and said_ok(c, e, decoded) do typed("boolean", f) else
     if made == "" do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "false", -10)) else note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), made, -4)) end
     typed("boolean", f)
+    end
+    end
+    end
+    end
   end
   def elem_or(o: option[list[Variant]]): list[Variant] do
     case o do
