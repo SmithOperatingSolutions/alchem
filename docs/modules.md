@@ -77,7 +77,7 @@ Only that answer counts, and it takes both. These stay errors:
 | `ALCHEM_FALLBACK=on` | the default: what neither has is fetched from its host, as above |
 | `ALCHEM_FALLBACK=off` | what neither has is an error, also where the package cache has it from before |
 
-With `--json` the line is an object with one field, `{"note": "..."}`, on a line of its own.
+With `check --json` and `build --json`, which write their diagnostics on standard error, the line there is an object with one field: `{"note": "..."}`.
 
 ### Documentation of a package
 
