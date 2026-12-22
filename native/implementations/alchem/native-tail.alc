@@ -1,10 +1,11 @@
 defmodule NativeTail do
   # Tail calls (spec/alchem-tail-calls.md). A function's call to itself that
-  # is the whole value it returns runs as a loop, as in the pinned compiler:
-  # the arguments are evaluated, the frame is left and the function is
-  # entered again by a jump, so the call takes no stack and is not one more
-  # active call. Entering again stores the parameters and resets the frame
-  # (statement position, closure records) as any entry does.
+  # is the whole value it returns, and such a call to a function it is in
+  # one cycle of tail calls with (tl_cycled), runs as a loop: the arguments
+  # are evaluated, the frame is left and the function is entered by a jump,
+  # so the call takes no stack and is not one more active call. Entering
+  # stores the parameters and resets the frame (statement position, closure
+  # records) as any entry does.
   #
   # The statement asks for it: where a block's last expression or the value
   # of a return is the function's result and is, by its text, one call (in
@@ -20,23 +21,71 @@ defmodule NativeTail do
       tl_noted(env,nc_env_next(env,offset),if nc_env_tag(env,offset) == 45 do nc_env_noted(env,offset) else found end)
     end
   end
-  # 1 when the call of function target whose arguments end at close is to jump.
-  def tl_at(env: bytes, close: integer, target: integer): integer do
-    if target != nc_cursor(env,0) do 0 else if tl_noted(env,3,-1) == close do 1 else 0 end end
+  # The number of the cycle of tail calls function id is in, 0 for none: the
+  # last three bytes of its record, set once every function has been compiled
+  # (tl_cycled).
+  def tl_cycle(table: bytes, id: integer): integer do nc_cursor(table,id*40+37) end
+  # 1 when a call of target that is the whole result of function id is a
+  # jump: a call to itself, or to another function of its cycle.
+  def tl_mates(table: bytes, id: integer, target: integer): integer do
+    if id == target do 1 else if tl_cycle(table,id) == 0 do 0 else if tl_cycle(table,id) == tl_cycle(table,target) do 1 else 0 end end end
   end
-  # After count pushed arguments: they take the place of the parameters (the
-  # first six in their registers; with more than six all of them where the
-  # caller left the ones this activation was entered with), the call is no
-  # longer active (when it counted as one), the frame is left and the function
-  # entered again.
-  def tl_jump(count: integer, target: integer, counted: integer): bytes do
-    again = nc_join(if counted == 1 do b[73,255,207,201,65,187] else b[201,65,187] end,nc_u32(4195456+target*8),b[65,255,35])
-    if count > 6 do nc_join(Enum.concat(b[72,137,230,72,141,125,16,185],nc_u32(count)),b[252,243,72,165],Enum.concat(nc_load_args(count),again)) else Enum.concat(nc_pop_args(count),again) end
+  # 1 when the call of function target whose arguments end at close is to
+  # jump. kind is the type of what it gives: the function's result as it is,
+  # since nothing can be done with it after the jump.
+  def tl_at(source: bytes, env: bytes, table: bytes, close: integer, target: integer, kind: bytes): integer do
+    id = nc_cursor(env,0)
+    if tl_noted(env,3,-1) != close do 0 else if tl_mates(table,id,target) == 0 do 0 else
+      if tl_plain(source,table,id,target) == 1 do 1 else nt_same(kind,nc_return_kind(source,table,id)) end
+    end end
+  end
+  # 1 for the call to itself of a function without type variables.
+  def tl_plain(source: bytes, table: bytes, id: integer, target: integer): integer do
+    if id != target do 0 else if nu_name_count(nu_signature(source,table,id),0) > 0 do 0 else 1 end end
+  end
+  # After count pushed arguments, the way into function target from function
+  # id: the call is no longer active (when it counted as one), the frame is
+  # left and the function entered. The first six arguments are in their
+  # registers. With more than six a function calling itself leaves all of
+  # them where its caller left the ones it was entered with. A function of a
+  # cycle may have been entered with fewer, so there is no such room: there
+  # R10 says where the arguments lie, in the frame that is left (eight bytes
+  # below the last of them), and the
+  # function is entered behind the instruction that would set R10
+  # (tl_open_frame). It takes them from there before anything else is
+  # written below its caller's frame.
+  def tl_jump(source: bytes, table: bytes, id: integer, count: integer, target: integer): bytes do
+    leave = if od_library(source,table,id) == 0 do b[73,255,207,201] else b[201] end
+    entry = Enum.concat(b[65,187],nc_u32(4195456+target*8))
+    again = nc_join(leave,entry,b[65,255,35])
+    if count <= 6 do Enum.concat(nc_pop_args(count),again) else
+      if tl_cycle(table,target) == 0 do nc_join(Enum.concat(b[72,137,230,72,141,125,16,185],nc_u32(count)),b[252,243,72,165],Enum.concat(nc_load_args(count),again)) else
+        nc_join(Enum.concat(nc_load_args(count),b[76,141,84,36,248]),Enum.concat(leave,entry),b[77,139,27,73,131,195,tl_open_size(),65,255,227])
+      end
+    end
+  end
+  # What a function of a cycle with more than six parameters (count of them)
+  # starts with: mov r10,rsp. The seventh and later arguments lie eight bytes
+  # above that, behind the return address, when it is called. Its size, on
+  # ARM64 that of the translation.
+  def tl_open_frame(table: bytes, id: integer, count: integer): bytes do
+    if tl_cycle(table,id) == 0 do b[] else if count > 6 do b[73,137,226] else b[] end end
+  end
+  def tl_open_size(): integer do if nc_a64() == 1 do 4 else 3 end end
+  # The count parameters of function id put into their slots.
+  def tl_params(table: bytes, id: integer, count: integer): bytes do
+    if Enum.count(tl_open_frame(table,id,count)) == 0 do nc_store_params(count,0) else Enum.concat(nc_store_params(6,0),tl_stacked(count,6)) end
+  end
+  # From the first of them on: the arguments lie in a row, the last one
+  # lowest, below every slot they go to, so none is written over before it
+  # is read.
+  def tl_stacked(count: integer, slot: integer): bytes do
+    if slot >= count do b[] else nc_join(Enum.concat(b[73,139,130],nc_u32((count-slot)*8)),nc_slot(b[72,137,69],slot),tl_stacked(count,slot+1)) end
   end
   # The code of a call whose arguments end at close: a jump when it is noted
   # as the function's result.
-  def tl_passed(source: bytes, env: bytes, table: bytes, close: integer, count: integer, target: integer): bytes do
-    if tl_at(env,close,target) == 1 do Enum.concat(gm_deferred(env,count),tl_jump(count,target,1-od_library(source,table,target))) else nc_passed(count,nc_call(target)) end
+  def tl_passed(source: bytes, env: bytes, table: bytes, close: integer, count: integer, target: integer, kind: bytes): bytes do
+    if tl_at(source,env,table,close,target,kind) == 1 do Enum.concat(gm_deferred(env,count),tl_jump(source,table,nc_cursor(env,0),count,target)) else nc_passed(count,nc_call(target)) end
   end
   # 1 when data ends in the bytes wanted.
   def tl_ends(data: bytes, wanted: bytes): integer do
@@ -48,15 +97,15 @@ defmodule NativeTail do
     nc_argc(table,id)+nu_name_count(nu_signature(source,table,id),0)
   end
   # 1 when the function the environment is of may loop, where a statement's
-  # value is the function's: it is not main, takes a parameter and has no
-  # type variable (the library written in Alchem, which the pinned compiler
-  # has in Go, may have them), and the statement stands in no fn, for, try
-  # or form used as a value.
+  # value is the function's: it is not main, and the statement stands in no
+  # fn, for, try or form used as a value. The compiler's own source is
+  # compiled as its previous release compiles it: there a function without
+  # parameters or with a type variable makes ordinary calls.
   def tl_allowed(source: bytes, env: bytes, table: bytes): integer do
     id = nc_cursor(env,0)
-    if Enum.at(table,id*40+21,0) == 1 do 0 else if nc_argc(table,id) == 0 do 0 else if Enum.count(nj_context(env,3,b[])) > 0 do 0 else
-      if nn_library(source,env,table) == 1 do 1 else if nu_name_count(nu_signature(source,table,id),0) > 0 do 0 else 1 end end
-    end end end
+    if Enum.at(table,id*40+21,0) == 1 do 0 else if Enum.count(nj_context(env,3,b[])) > 0 do 0 else
+      if nz_on(table) == 1 do 1 else if nc_argc(table,id) == 0 do 0 else if nn_library(source,env,table) == 1 do 1 else if nu_name_count(nu_signature(source,table,id),0) > 0 do 0 else 1 end end end end
+    end end
   end
   # From pos, the "(" at the outer level whose ")" stands at close.
   def tl_step(source: bytes, pos: integer, close: integer): bytes do
@@ -77,31 +126,63 @@ defmodule NativeTail do
     if Enum.at(state,6,0) == 1 do nc_long(state,0) else -1 end
   end
   # The expression from start to the ")" at close, once the parentheses
-  # around the whole of it are taken off: where it then starts and its last
-  # ")" (4 bytes each), when it is one call that ends there: a name and its
-  # arguments, or anything piped into such a call. Nothing otherwise. A pipe
-  # binds looser than every operator the expression is then read with
-  # (nc_math), so the call is its value.
+  # around the whole of it are taken off: where it then starts, the ")" of
+  # the call it ends in and its own last ")" (4 bytes each), when what it
+  # gives is that call: a name and its arguments, anything piped into such a
+  # call, or such a call as the last operand of "and", "or", "&&" or "||",
+  # in parentheses or not. Nothing otherwise. A pipe binds looser than every
+  # operator the expression is then read with (nc_math), so the call is its
+  # value; behind a logical operator the code says whether it is (tl_made).
   def tl_target(source: bytes, start: integer, close: integer, budget: integer): bytes do
     open = tl_open(source,start,close)
     name = if open < 0 do -1 else nj_back(source,nz_before(source,open-1)+1) end
     before = nz_before(source,name-1)
     inner = nz_before(source,close-1)
+    call = nc_join(nc_u32(start),nc_u32(close),nc_u32(close))
     if open < 0 do b[] else if budget == 0 do b[] else
       if open == start do if byte_at(source,inner) != 41 do b[] else tl_target(source,nc_start(source,start+1),inner,budget-1) end else
-        if name == start do Enum.concat(nc_u32(start),nc_u32(close)) else if byte_at(source,before)*256+byte_at(source,before-1) == 15996 do Enum.concat(nc_u32(start),nc_u32(close)) else b[] end end
+        if tl_logical(source,nz_before(source,open-1)) == 1 do
+          held = if byte_at(source,inner) != 41 do b[] else tl_target(source,nc_start(source,open+1),inner,budget-1) end
+          if Enum.count(held) == 0 do b[] else nc_join(nc_u32(start),nc_slice(held,4,8),nc_u32(close)) end
+        else
+          if name == start do call else if byte_at(source,before)*256+byte_at(source,before-1) == 15996 do call else if tl_logical(source,before) == 1 do call else b[] end end end
+        end
       end
     end end
   end
+  # 1 when "and", "or", "&&" or "||" ends at pos.
+  def tl_logical(source: bytes, pos: integer): integer do
+    last = byte_at(source,pos)
+    word = if last == 114 do nc_word_at(source,pos-1,b[111,114],0)*2 else if last == 100 do nc_word_at(source,pos-2,b[97,110,100],0)*3 else 0 end end
+    if (last-38)*(last-124) == 0 do (if byte_at(source,pos-1) == last do 1 else 0 end) else
+      if word == 0 do 0 else if is_identifier_continue(byte_at(source,pos-word)) == 1 do 0 else if (byte_at(source,pos-word)-46)*(byte_at(source,pos-word)-58) == 0 do 0 else 1 end end end
+    end
+  end
+  # The function of the program value, what an expression compiles to, ends
+  # in a call of, by its code; -1 for none.
+  def tl_callee(table: bytes, value: bytes): integer do
+    last = Enum.count(value)-tl_wide(value)
+    if last < 14 do -1 else if nc_word_at(value,last-3,b[65,255,19],0)*nc_word_at(value,last-9,b[65,187],0) == 0 do -1 else tl_slot(table,value,last-7) end end
+  end
+  # How much of value gives the arguments of a call of more than six back.
+  def tl_wide(value: bytes): integer do
+    last = Enum.count(value)
+    if Enum.at(value,last-8,0)*256+Enum.at(value,last-7,0) == 18573 do 8 else 0 end
+  end
+  # The function whose entry in the table of functions the four bytes at pos
+  # address; -1 for a shared routine or any other number.
+  def tl_slot(table: bytes, data: bytes, pos: integer): integer do
+    id = nt_div(nc_long(data,pos)-4195456,8)
+    if nc_long(data,pos) < 4195456 do -1 else if id >= nc_records(Enum.count(table)) do -1 else id end end
+  end
   # 1 when value, what a statement's expression compiles to, ends in a call
-  # of the function itself where that function may loop.
+  # of the function itself or of one of its cycle, where that function may
+  # loop.
   def tl_wanted(source: bytes, env: bytes, table: bytes, value: bytes): integer do
     id = nc_cursor(env,0)
-    last = Enum.count(value)
-    wide = if Enum.at(value,last-8,0)*256+Enum.at(value,last-7,0) == 18573 do 8 else 0 end
-    shape = if last-wide < 14 do 0 else if Enum.at(value,last-wide-1,0) != 19 do 0 else nc_word_at(value,last-wide-9,nc_call(id),0) end end
-    if nc_pos(value) < 0 do 0 else if shape == 0 do 0 else if tl_allowed(source,env,table) == 0 do 0 else
-      tl_ends(tl_unplaced(value,last-wide),nc_passed(tl_count(source,table,id),nc_call(id)))
+    target = if nc_pos(value) < 0 do -1 else tl_callee(table,value) end
+    if target < 0 do 0 else if tl_mates(table,id,target) == 0 do 0 else if tl_allowed(source,env,table) == 0 do 0 else
+      tl_ends(tl_unplaced(value,Enum.count(value)-tl_wide(value)),nc_passed(tl_count(source,table,target),nc_call(target)))
     end end end
   end
   # A call of a library function by its module's name (Process._drop(...),
@@ -116,6 +197,39 @@ defmodule NativeTail do
       Enum.concat(nc_slice(value,0,stop-19),nc_slice(value,stop-9,Enum.count(value)))
     end end
   end
+  # 1 when nothing but the empty tuple as the function's result follows the
+  # statement that ends at stop: "{}" ends the block and is the result, or
+  # the block ends and so does the form around it (noted under a record of
+  # type 47, tl_inherit). So
+  # a function that gives nothing is written for the compiler:
+  # def serve(n) do receive ... end {} end, where an arm ends in serve(n).
+  # A call there that gives the empty tuple too gives the function's result.
+  def tl_idle(source: bytes, stop: integer, env: bytes, table: bytes): integer do
+    open = nc_start(source,stop)
+    close = nc_start(source,open+1)
+    if nz_on(table) == 0 do 0 else if Enum.count(nj_context(env,3,b[])) > 0 do 0 else if nt_same(nc_return_kind(source,table,nc_cursor(env,0)),b[5,0]) == 0 do 0 else
+      if ty_ends(source,stop,env) == 1 do gm_noted(env,3,47,wc_scan(source,open,0)) else
+        if byte_at(source,open) != 123 do 0 else if byte_at(source,close) != 125 do 0 else if ty_ends(source,close+1,env) == 0 do 0 else 1-wf_dropped(source,close+1,env,table) end end end
+      end
+    end end end
+  end
+  # The environment marked for the blocks of a form whose value is let go so
+  # in env, which ends in the end at close: a statement one of them ends in is let go so
+  # too.
+  def tl_inherit(source: bytes, marked: bytes, env: bytes, table: bytes, close: integer): bytes do
+    if tl_idle(source,nc_end(source,close),env,table) == 0 do marked else nc_env_note(marked,47,close) end
+  end
+  # What the expression at start compiles to, value, in a statement that ends
+  # at stop and is let go so (tl_idle): where it ends in a call that gives
+  # the empty tuple, that call is a jump, or else the function is left
+  # behind it with what it gave.
+  def tl_spent(source: bytes, start: integer, env: bytes, table: bytes, depth: integer, value: bytes, stop: integer): bytes do
+    if tl_callee(table,value) < 0 do value else if nt_same(nc_kind(value),b[5,0]) == 0 do value else if tl_idle(source,stop,env,table) == 0 do value else
+      if tl_wanted(source,env,table,value) == 1 do tl_made(source,start,env,table,depth,value) else
+        nc_value(nc_pos(value),nc_join(nc_code(value),tl_leave(source,table,nc_cursor(env,0)),tl_returned()),b[5,0])
+      end
+    end end end
+  end
   # The value of return expression, the expression at start: with a call of
   # the function itself that is the whole expression as a jump.
   def tl_return(source: bytes, start: integer, env: bytes, table: bytes, depth: integer, value: bytes): bytes do
@@ -124,16 +238,236 @@ defmodule NativeTail do
   # The same for the expression a block ends in, when the block's value is
   # the function's: no statement follows the forms the block stands in.
   def tl_value(source: bytes, start: integer, env: bytes, table: bytes, depth: integer, value: bytes): bytes do
-    if tl_wanted(source,env,table,value) == 0 do gm_valued(source,start,env,table,depth,value) else if wf_dropped(source,nc_pos(value),env,table) == 1 do value else tl_made(source,start,env,table,depth,value) end end
+    if tl_wanted(source,env,table,value) == 0 do tl_spent(source,start,env,table,depth,gm_valued(source,start,env,table,depth,value),nc_pos(value)) else if wf_dropped(source,nc_pos(value),env,table) == 1 do tl_spent(source,start,env,table,depth,value,nc_pos(value)) else tl_made(source,start,env,table,depth,value) end end
   end
   def tl_made(source: bytes, start: integer, env: bytes, table: bytes, depth: integer, value: bytes): bytes do
     id = nc_cursor(env,0)
+    target = tl_callee(table,value)
     last = nz_before(source,nc_pos(value)-1)
     inner = if byte_at(source,last) != 41 do b[] else tl_target(source,nc_start(source,start),last,200) end
     close = nc_long(inner,4)
-    again = if Enum.count(inner) == 0 do b[] else nc_math(source,nc_long(inner,0),tl_mark(gm_handing(source,env,nc_long(inner,0),close),close+1),table,depth) end
-    fits = if nc_pos(again) < 0 do 0 else if nz_before(source,nc_pos(again)-1) != close do 0 else tl_ends(again,tl_jump(tl_count(source,table,id),id,1-od_library(source,table,id))) end end
+    stop = nc_long(inner,8)
+    noted = tl_mark(if id == target do gm_handing(source,env,nc_long(inner,0),close) else env end,close+1)
+    # The call alone, else an expression that ends in it.
+    alone = if Enum.count(inner) == 0 do b[] else nc_math(source,nc_long(inner,0),noted,table,depth) end
+    joined = if Enum.count(inner) == 0 do b[] else if tl_stops(source,alone,stop) == 1 do b[] else if nz_on(table) == 0 do b[] else nc_expression(source,nc_long(inner,0),tl_mark(env,close+1),table,depth) end end end
+    again = if Enum.count(joined) == 0 do alone else if nt_same(nc_kind(joined),nc_kind(value)) == 0 do b[] else joined end end
+    fits = if tl_stops(source,again,stop) == 0 do 0 else tl_ends(again,tl_jump(source,table,id,tl_count(source,table,target),target)) end
     if fits == 0 do value else Enum.concat(nc_slice(value,0,nt_after(value,5)),nc_code(again)) end
+  end
+  # 1 when value was read up to the ")" at stop.
+  def tl_stops(source: bytes, value: bytes, stop: integer): integer do
+    if nc_pos(value) < 0 do 0 else if nz_before(source,nc_pos(value)-1) != stop do 0 else 1 end end
+  end
+  # ---- Cycles of tail calls ----
+  #
+  # Which functions call each other in turn is known when all of them are
+  # compiled. Their code says it: a call behind which nothing is done but
+  # leaving the function is a tail call (tl_tails). The functions of a cycle
+  # (a strongly connected component of more than one function, tl_visit) are
+  # then compiled once more, with the cycle's number in their records, and
+  # their calls to each other in that place are jumps. A chance match in the
+  # data between instructions could only add a tail call to the search, and
+  # what is made a jump is decided where the call is compiled.
+  # bundle is what nc_build made of the functions of table, and so is what
+  # this gives.
+  def tl_cycled(source: bytes, table: bytes, bundle: bytes): bytes do
+    count = nc_records(Enum.count(table))
+    if nz_on(table) == 0 do bundle else
+      code = nc_built_code(bundle)
+      starts = tl_sums(nc_built_meta(bundle),0,count,0)
+      found = tl_edges(source,table,code,starts,0,count)
+      calls = nc_built_code(found)
+      if Enum.count(calls) == 0 do bundle else
+        first = tl_sums(nc_built_meta(found),0,count,0)
+        marks = tl_marks(tl_components(first,calls,%{},0,count),0,count)
+        if Enum.count(marks) == 0 do bundle else
+          numbered = Enum.concat(nc_slice(table,0,nc_long(marks,0)*40),tl_numbered(table,marks,0,nt_div(Enum.count(marks),8)))
+          again = tl_again(source,numbered,Enum.concat(nc_u32(Enum.count(starts)),Enum.concat(starts,code)),marks,0,nt_div(Enum.count(marks),8))
+          if Enum.count(again) == 0 do bundle else
+            meta = Enum.concat(nc_slice(bundle,4,4+nc_long(marks,0)*4),nc_built_meta(again))
+            nc_join(nc_u32(Enum.count(meta)),meta,Enum.concat(nc_slice(code,0,nc_long(starts,nc_long(marks,0)*4)),nc_built_code(again)))
+          end
+        end
+      end
+    end
+  end
+  # Where each of the pieces from first up to stop starts whose lengths
+  # sizes holds, 4 bytes each, and where the last one ends.
+  def tl_sums(sizes: bytes, first: integer, stop: integer, base: integer): bytes do
+    if first >= stop do nc_u32(base) else if stop-first == 1 do Enum.concat(nc_u32(base),nc_u32(base+nc_long(sizes,first*4))) else
+      middle = first+nc_half(stop-first)
+      left = tl_sums(sizes,first,middle,base)
+      last = Enum.count(left)-4
+      Enum.concat(nc_slice(left,0,last),tl_sums(sizes,middle,stop,nc_long(left,last)))
+    end end
+  end
+  # The tail calls of the functions from first up to stop, as a bundle: how
+  # many bytes each function's have, then the functions called, 4 bytes each.
+  def tl_edges(source: bytes, table: bytes, code: bytes, starts: bytes, first: integer, stop: integer): bytes do
+    if first >= stop do b[0,0,0,0] else if stop-first == 1 do
+      flags = Enum.at(table,first*40+21,0)
+      last = nc_long(starts,first*4+4)
+      calls = if nj_silent(flags) == 1 do b[] else if flags >= 64 do b[] else if flags == 1 do b[] else tl_tails(table,code,nc_long(starts,first*4),last,nc_join(nc_u32(first),b[od_library(source,table,first)],b[])) end end end
+      nc_join(nc_u32(4),nc_u32(Enum.count(calls)),calls)
+    else
+      middle = first+nc_half(stop-first)
+      left = tl_edges(source,table,code,starts,first,middle)
+      right = tl_edges(source,table,code,starts,middle,stop)
+      meta = Enum.concat(nc_built_meta(left),nc_built_meta(right))
+      nc_join(nc_u32(Enum.count(meta)),meta,Enum.concat(nc_built_code(left),nc_built_code(right)))
+    end end
+  end
+  # The functions a function calls in tail position, itself left out, by its
+  # code from pos up to stop. plan: the function (4 bytes), then 1 for one of
+  # the library.
+  def tl_tails(table: bytes, code: bytes, pos: integer, stop: integer, plan: bytes): bytes do
+    tl_tails_from(table,code,tl_seek(code,pos,stop),stop,plan,b[])
+  end
+  def tl_tails_from(table: bytes, code: bytes, pos: integer, stop: integer, plan: bytes, found: bytes): bytes do
+    if pos >= stop do found else
+      target = if nc_word_at(code,pos+6,b[65,255,19],0) == 0 do -1 else tl_slot(table,code,pos+2) end
+      wanted = if target < 0 do 0 else if target == nc_long(plan,0) do 0 else if target == nc_long(found,Enum.count(found)-4) do 0 else tl_left(code,pos+9,stop,Enum.at(plan,4,0)) end end end
+      tl_tails_from(table,code,tl_seek(code,pos+2,stop),stop,plan,if wanted == 1 do Enum.concat(found,nc_u32(target)) else found end)
+    end
+  end
+  # Where the next "mov r11d, number" from pos on starts; stop for nowhere.
+  def tl_seek(code: bytes, pos: integer, stop: integer): integer do
+    if pos >= stop do stop else if Enum.at(code,pos,0) != 65 do tl_seek(code,pos+1,stop) else if Enum.at(code,pos+1,0) == 187 do pos else tl_seek(code,pos+1,stop) end end end
+  end
+  # 1 when the code at pos only leaves the function that ends at stop: the
+  # arguments of a call given back, slots set to 0 (gm_cleared) and jumps
+  # over what the other branches do may stand before its way out. The way
+  # out of a fn is no way out of the function; that of a return is noted
+  # behind it (tl_returned).
+  def tl_left(code: bytes, pos: integer, stop: integer, library: integer): integer do
+    one = Enum.at(code,pos,0)
+    two = Enum.at(code,pos+1,0)
+    ahead = nc_long(code,pos+1)
+    next = if one == 233 do (if ahead < 2147483648 do 5+ahead else 0 end) else
+      if one == 15 do nc_word_at(code,pos,b[15,31,132,0],0)*8 else
+        if one != 72 do 0 else
+          if two == 141 do nc_word_at(code,pos,b[72,141,164,36],0)*8 else if two != 199 do 0 else
+            if Enum.at(code,pos+2,0) == 69 do (if nc_long(code,pos+4) == 0 do 8 else 0 end) else if Enum.at(code,pos+2,0) != 133 do 0 else if nc_long(code,pos+7) == 0 do 11 else 0 end end end
+          end end
+        end
+      end
+    end
+    size = if library == 1 do nc_word_at(code,pos,b[201,195],0)*2 else nc_word_at(code,pos,b[73,255,207,201,195],0)*5 end
+    if pos >= stop do 0 else if next > 0 do tl_left(code,pos+next,stop,library) else if size == 0 do 0 else if pos+size == stop do 1 else nc_word_at(code,pos+size,tl_returned(),0) end end end end
+  end
+  # What stands behind the way out of a function a return makes, where no
+  # code runs.
+  def tl_returned(): bytes do b[15,31,0] end
+  def tl_return_end(env: bytes, table: bytes): bytes do
+    if nz_on(table) == 0 do b[] else if Enum.count(nj_context(env,3,b[])) > 0 do b[] else tl_returned() end end
+  end
+  # The strongly connected components of the functions from id up to count
+  # by their tail calls (Tarjan's algorithm with its stacks in the map, since
+  # a chain of calls may be as long as the program has functions). first
+  # says where the calls of each function start in calls. The map holds for
+  # function f at f*8 its number in the order of the search from 1 on, at
+  # f*8+1 the lowest number it reaches, at f*8+2 the next of its calls and,
+  # once its component is known, at f*8+3 one more than the component's
+  # first function, 0 for a component of one; at place*8+4 the path the
+  # search is on and at place*8+5 the functions whose component is not known.
+  def tl_components(first: bytes, calls: bytes, seen: map[integer, integer], id: integer, count: integer): map[integer, integer] do
+    if id >= count do seen else
+      wanted = if nc_long(first,id*4) == nc_long(first,id*4+4) do 0 else if Map.get(seen,id*8,0) > 0 do 0 else 1 end end
+      tl_components(first,calls,if wanted == 0 do seen else tl_visit(first,calls,tl_begin(first,seen,id,0,0,Map.get(seen,6,0)+1),1,1) end,id+1,count)
+    end
+  end
+  # Function id becomes the end of the path, number the last number given
+  # (kept at 6, the word of function 0 no other use takes).
+  def tl_begin(first: bytes, seen: map[integer, integer], id: integer, depth: integer, open: integer, number: integer): map[integer, integer] do
+    numbered = Map.put(Map.put(Map.put(seen,6,number),id*8,number),id*8+1,number)
+    Map.put(Map.put(Map.put(numbered,id*8+2,nc_long(first,id*4)),depth*8+4,id),open*8+5,id)
+  end
+  def tl_visit(first: bytes, calls: bytes, seen: map[integer, integer], depth: integer, open: integer): map[integer, integer] do
+    if depth == 0 do seen else
+      id = Map.get(seen,depth*8-4,0)
+      at = Map.get(seen,id*8+2,0)
+      if at < nc_long(first,id*4+4) do
+        target = nc_long(calls,at)
+        number = Map.get(seen,target*8,0)
+        past = Map.put(seen,id*8+2,at+4)
+        # A function without tail calls is in no cycle.
+        if nc_long(first,target*4) == nc_long(first,target*4+4) do tl_visit(first,calls,past,depth,open) else
+          if number == 0 do tl_visit(first,calls,tl_begin(first,past,target,depth,open,Map.get(seen,6,0)+1),depth+1,open+1) else
+            tl_visit(first,calls,if Map.get(seen,target*8+3,-1) >= 0 do past else tl_lower(past,id,number) end,depth,open)
+          end
+        end
+      else
+        low = Map.get(seen,id*8+1,0)
+        whole = if low == Map.get(seen,id*8,0) do 1 else 0 end
+        left = if whole == 1 do tl_first(seen,open-1,id) else open end
+        known = if whole == 1 do tl_close(seen,left,open,if open-left == 1 do 0 else id+1 end) else seen end
+        tl_visit(first,calls,if depth == 1 do known else tl_lower(known,Map.get(seen,depth*8-12,0),low) end,depth-1,left)
+      end
+    end
+  end
+  def tl_lower(seen: map[integer, integer], id: integer, number: integer): map[integer, integer] do
+    if Map.get(seen,id*8+1,0) <= number do seen else Map.put(seen,id*8+1,number) end
+  end
+  # Where function id stands among those whose component is not known, from
+  # place down.
+  def tl_first(seen: map[integer, integer], place: integer, id: integer): integer do
+    if place <= 0 do 0 else if Map.get(seen,place*8+5,-1) == id do place else tl_first(seen,place-1,id) end end
+  end
+  # Those from place up to stop are one component.
+  def tl_close(seen: map[integer, integer], place: integer, stop: integer, number: integer): map[integer, integer] do
+    if place >= stop do seen else tl_close(Map.put(seen,Map.get(seen,place*8+5,0)*8+3,number),place+1,stop,number) end
+  end
+  # The functions of cycles from first up to stop in their order, each with
+  # its cycle's number (4 bytes each).
+  def tl_marks(seen: map[integer, integer], first: integer, stop: integer): bytes do
+    if first >= stop do b[] else if stop-first == 1 do
+      number = Map.get(seen,first*8+3,0)
+      if number == 0 do b[] else Enum.concat(nc_u32(first),nc_u32(number)) end
+    else
+      middle = first+nc_half(stop-first)
+      Enum.concat(tl_marks(seen,first,middle),tl_marks(seen,middle,stop))
+    end end
+  end
+  # The records of table from that of mark first to that of mark stop, or to
+  # the table's end, with the number of each mark in its record.
+  def tl_numbered(table: bytes, marks: bytes, first: integer, stop: integer): bytes do
+    if stop-first == 1 do
+      at = nc_long(marks,first*8)*40
+      next = if first*8+8 >= Enum.count(marks) do Enum.count(table) else nc_long(marks,first*8+8)*40 end
+      nc_join(nc_slice(table,at,at+37),nc_u24(nc_long(marks,first*8+4)),nc_slice(table,at+40,next))
+    else
+      middle = first+nc_half(stop-first)
+      Enum.concat(tl_numbered(table,marks,first,middle),tl_numbered(table,marks,middle,stop))
+    end
+  end
+  # The functions from mark first to mark stop, or to the last one, as a
+  # bundle: those marked compiled again with the numbered table, the others
+  # as they were. made: the size of starts, starts and the code (tl_cycled).
+  # Nothing when one is not made.
+  def tl_again(source: bytes, table: bytes, made: bytes, marks: bytes, first: integer, stop: integer): bytes do
+    if stop-first == 1 do
+      id = nc_long(marks,first*8)
+      size = nc_long(made,0)
+      next = if first*8+8 >= Enum.count(marks) do nt_div(size,4)-1 else nc_long(marks,first*8+8) end
+      code = nc_function(source,table,id)
+      from = nc_long(made,4+id*4+4)
+      meta = Enum.concat(nc_u32(Enum.count(code)),tl_lengths(made,id+1,next))
+      if Enum.count(code) == 0 do b[] else nc_join(nc_u32(Enum.count(meta)),meta,Enum.concat(code,nc_slice(made,4+size+from,4+size+nc_long(made,4+next*4)))) end
+    else
+      middle = first+nc_half(stop-first)
+      left = tl_again(source,table,made,marks,first,middle)
+      right = if Enum.count(left) == 0 do b[] else tl_again(source,table,made,marks,middle,stop) end
+      meta = Enum.concat(nc_built_meta(left),nc_built_meta(right))
+      if Enum.count(right) == 0 do b[] else nc_join(nc_u32(Enum.count(meta)),meta,Enum.concat(nc_built_code(left),nc_built_code(right))) end
+    end
+  end
+  # The lengths of the functions from first up to stop, by where they start.
+  def tl_lengths(made: bytes, first: integer, stop: integer): bytes do
+    if first >= stop do b[] else if stop-first == 1 do nc_u32(nc_long(made,8+first*4)-nc_long(made,4+first*4)) else
+      middle = first+nc_half(stop-first)
+      Enum.concat(tl_lengths(made,first,middle),tl_lengths(made,middle,stop))
+    end end
   end
   # The library written in Alchem is Go in the pinned compiler, where its
   # loops and searches are no calls of the program. Its functions and their

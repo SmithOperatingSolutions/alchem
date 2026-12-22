@@ -1,45 +1,71 @@
 # Tail calls and the memory of a program
 
-## A function's call to itself in return position is a loop
+## A call in return position is a jump, within a cycle of such calls
 
-As in the pinned compiler (`compiler/codegen.go`, `tailCall`; language-spec,
-"Functions"), a function's call to itself that is the whole value it returns
+As in Elixir, a function's call to itself that is the whole value it returns
 uses no stack and is not one more active call: `loop(n - 1, acc + n)` runs
-to any count, where every other call is held to the 100,000 active calls of
-`alchem-traces.md`.
+to any count, where other calls are held to the 100,000 active calls of
+`alchem-traces.md`. So does such a call to another function where the two
+are in one *cycle* of them, of any length:
 
-The call is a jump exactly where the pinned compiler makes one. Its rule is
-on the statements of a function once `unless`, `cond`, `with` and clauses
-are rewritten as `if` and `case`:
+```elixir
+def even(n), do: if(n == 0, do: 1, else: odd(n - 1))
+def odd(n), do: if(n == 0, do: 0, else: even(n - 1))
+```
+
+A cycle is a set of functions each of which reaches each other one by calls
+in return position alone. A call in return position that leaves no cycle
+(`run` that ends in `loop(n, 0)`) is an ordinary call. Elixir makes that a
+jump too, and its stack traces lack the caller for it; here it stands once
+on the stack however long the program runs, and the trace of a failure below
+it names it.
+
+Which calls these are is read from the statements of a function once
+`unless`, `cond`, `with` and clauses are rewritten as `if` and `case`:
 
 - **Which statement.** The last expression of the body, of a branch of an
-  `if`/`unless` or `cond`, of an arm of a `case`, of the body or an `else`
-  arm of a `with`, and of a clause of a function written as clauses, as
-  long as each of these forms is itself the last statement of its block;
-  the one-line `if c, do: a, else: b` the same. And `return f(...)`
-  wherever a `return` may stand.
+  `if`/`unless` or `cond`, of an arm of a `case` or a `receive`, of the body
+  or an `else` arm of a `with`, and of a clause of a function written as
+  clauses, as long as each of these forms is itself the last statement of
+  its block; the one-line `if c, do: a, else: b` the same. And
+  `return f(...)` wherever a `return` may stand.
 - **Which expression.** A call by the function's name, with or without its
   module, in parentheses or not, or the last call of a pipeline
-  (`n - 1 |> loop(acc)`). Not a call whose value is used further
-  (`n * f(n - 1)`, `a or f(x)`, `x = f(n)` then `x`), a call through a
-  value (`g = &loop/2`), or a name that a binding hides.
-- **Which function.** The same function: the same name, number of
-  parameters and, where a name has several forms by parameter types, the
-  same form. Default values count as written arguments (`loop(n - 1)` for
-  `loop(n, acc \\ 0)` is a jump). Not `main`, not a function without
-  parameters, and not a function with a type variable in its signature.
+  (`n - 1 |> loop(acc)`), alone or as the last operand of `and`, `or`, `&&`
+  or `||` (`h > 0 and all?(t)`). Not a call whose value is used further
+  (`n * f(n - 1)`, `not f(x)`, `x = f(n)` then `x`), a call through a value
+  (`g = &loop/2`), or a name that a binding hides.
+- **Which function.** The same function or one of its cycle, `def` or
+  `defp`, with any number of parameters: the name, number of parameters
+  and, where a name has several forms by parameter types, the form say
+  which. Default values count as written arguments (`loop(n - 1)` for
+  `loop(n, acc \\ 0)` is a jump). Not `main`, which nothing calls.
+- **Of the same type.** What the call gives must be what the function gives
+  as it stands: nothing can be done with it after a jump. A call whose
+  integer is made an `option[integer]` on the way out is an ordinary call.
+  Functions of one cycle give one type, since each gives what the others
+  give, unless they are written with different ones. A function with type
+  variables may call itself or another with other types for them, as long
+  as the results are of one type.
+- **A function that gives nothing.** One that ends in `IO.puts` or loops for
+  ever is written for the compiler with `{}` behind its last statement
+  (`tuple[]`). A call at the end of that statement that gives the empty
+  tuple too is the function's result, so a process that waits in `receive`,
+  answers and calls itself, or the function of its next state, runs for any
+  number of messages.
 - **Not inside** a `fn`, a `for`, a `try` (body, `rescue`, `catch`, `else`
-  or `after`), or an `if`, `case`, `cond` or `with` used as a value: these
-  are functions of their own in the pinned compiler. Calls between two
-  functions are ordinary calls.
+  or `after`), or an `if`, `case`, `cond` or `with` used as a value or
+  written in parentheses: these have frames or records of their own to
+  leave ("What stays a call").
 
-A loop is one active call however long it runs: a function that turns a
-million times and then fails shows one line in the trace, at the statement
-that failed, and 100,000 calls may still nest below it.
+A loop is one active call however long it runs: a cycle that turns a
+million times and then fails shows one line in the trace, that of the
+function that failed at the statement that failed, and 100,000 calls may
+still nest below it. The functions of the cycle that led there are not
+shown, nor are they in Elixir's.
 
-`return` in a `for` or in a `with` used as a value is rejected, as the
-pinned compiler rejects it ("return cannot be used inside an if or case
-that produces a value"); it was compiled before.
+`return` in a `for` or in a `with` used as a value is rejected ("return
+cannot be used inside an if or case that produces a value").
 
 ## How it is compiled
 
@@ -47,39 +73,136 @@ that produces a value"); it was compiled before.
 function's (`nx_value`: the block ends after it, `wf_dropped` says no
 statement follows any form around it, and the environment holds no record
 of a `fn`, `for`, `try` or form used as a value, `nj_context`; `nj_return`
-for `return`; `nc_if_line` for the one-line `if`) and its code ends in a
-call of the function itself, the text is looked at: after the parentheses
-around the whole of it, it must be a name and one argument list that ends
-it, or have `|>` right before that name. Then it is compiled once more with
-the end of that call noted in the environment (a record with no name of
-type tag 45 and the position), and the call that ends there (`nj_call`, or
-`nu_call_finish` for a library function with type variables) is compiled
-as a jump: the arguments are evaluated and pushed as for any call, then
+for `return`; `nc_if_line` for the one-line `if`; `tl_idle` where only `{}`
+follows) and its code ends in a call that is to be a jump, the text is
+looked at (`tl_target`): after the parentheses around the whole of it, it
+must be a name and one argument list that ends it, have `|>` right before
+that name, or be such an operand of a logical operator. Then it is compiled
+once more with the end of that call noted in the environment (a record with
+no name of type tag 45 and the position), and the call that ends there
+(`nj_call`, or `nu_call_finish` for a function with type variables) is
+compiled as a jump: the arguments are evaluated and pushed as for any call,
+then
 
 ```
-pop the first six into their registers     (more than six: all are copied to
-                                            where this activation's own
-                                            arguments lie above its frame,
-                                            and the first six loaded)
+pop the first six into their registers
 dec r15                                     the call is no longer active
 leave                                       the frame and all it pushed go
 mov r11d, entry; jmp [r11]                  the function's table entry
 ```
 
-Entering again checks the stack, counts the call, stores the parameters,
-clears the closure records and the statement position and runs the pattern
-match of a function written as clauses, as any entry does, so nothing of
-the turn before is live: bindings, records of forms used as values,
-`try` handlers and `for` state cannot stand around a call in return
-position, and a `fn` made in a turn holds that turn's values in its own
-record. All arguments are evaluated before any parameter is replaced.
+The code compiled again must end in exactly that jump, or the call stays as
+it was.
+
+Entering checks the stack, counts the call, stores the parameters, clears
+the closure records and the statement position and runs the pattern match of
+a function written as clauses, as any entry does, so nothing of the turn
+before is live: bindings, records of forms used as values, `try` handlers
+and `for` state cannot stand around a call in return position, and a `fn`
+made in a turn holds that turn's values in its own record. All arguments are
+evaluated before any parameter is replaced. The frame of the next turn lies
+where that of this one lay, whatever the size of the two, so memory is
+bounded as for one function: what a turn made and did not pass on is
+garbage at the next collection.
+
+**More than six arguments** all lie on the stack for a call, the first six
+in registers too. A function that calls itself, and is in no cycle, copies
+them to where its caller left the ones it was entered with. In a cycle there
+may be no such room: `few(n)` calls `many(n, a, b, c, d, e, f, g)`, and
+`few`'s caller gave it one argument in a register. So a function of a cycle
+with more than six parameters takes them from where `R10` says, and starts
+with the instruction that sets it for an ordinary call:
+
+```
+many:    mov r10, rsp                       (tl_open_frame)
+within:  the checks, push rbp, mov rbp, rsp, sub rsp, frame
+         mov rax, [r10 + 8*(count - i)]     for each parameter i from the
+         mov [slot i], rax                  seventh on (tl_stacked)
+```
+
+and a jump to it says where they lie in the frame it leaves, and enters
+behind that instruction:
+
+```
+         load the first six; lea r10, [rsp - 8]
+         dec r15; leave
+         mov r11d, entry; mov r11, [r11]; add r11, 3; jmp r11
+```
+
+For the few instructions until they are stored the arguments lie below the
+stack pointer. Nothing else is written there: no signal is handled but the
+one a fault of the code itself raises, the kernel writes nothing below a
+stack without one, a Windows function is only called further on, and no
+collection runs before the parameters are stored. They lie lower than every
+slot they go to, both in one order, so storing them from the first on writes
+over none that is still to be read. The instruction's translation for ARM64
+is four bytes long (`tl_open_size`).
+
+## Finding the cycles
+
+Functions are compiled one at a time, in one pass, and which of them call
+each other in turn is known only when all are. `tl_cycled` runs behind that
+pass (`nc_compile_all`):
+
+1. **Tail calls, from the code** (`tl_edges`). A call of a function of the
+   program behind which the code only gives stacked arguments back, sets
+   slots to 0 and jumps ahead until it leaves the function at its end is a
+   tail call, wherever it was written. A `fn` in the function leaves by the
+   same instructions, but not at the function's end; a `return`, and a call
+   whose `{}` is the function's (`tl_spent`), leave in the middle, and are
+   told by the three bytes of an instruction that does nothing behind them,
+   where no code runs.
+2. **Components** (`tl_components`): the strongly connected components of
+   those calls, by Tarjan's algorithm, its stacks in a map, since a chain of
+   calls may be as long as the program has functions. Those of more than one
+   function are the cycles.
+3. **The functions of cycles are compiled again** (`tl_again`), with the
+   cycle's number in the last three bytes of their table records
+   (`tl_cycle`), and the calls between two of one number are jumps by the
+   rules above. All other functions keep their code.
+
+The search reads bytes, not instructions. A chance match, in a string for
+instance, could add a tail call to it, and so at worst make a cycle of what
+is none; what is compiled as a jump is decided from the text and the types
+alone, and is right to be one wherever it is made.
+
+A program whose functions form no cycle is compiled to the bytes it had
+before, but for the calls of step 1 that leave in the middle. The search
+takes a fiftieth of a compilation at most.
+
+**The compiler itself** (a program with a `native_compile` entry) is
+compiled as its previous release compiles it, without cycles, which is what
+keeps A1 and A2 the same bytes: its functions that call each other in turn
+make ordinary calls, and so do its functions without parameters and those
+with type variables.
+
+## What stays a call
+
+Elixir runs these in constant stack too. Here each turn is an active call,
+and 100,000 of them end the program with `call depth exceeded`:
+
+- **A call through a function value**, `k.(x)`: which function it enters is
+  not known where it is compiled, so it is in no cycle that can be found.
+  A continuation built turn by turn, and a function given itself:
+
+  ```elixir
+  def loop(0, k), do: k.(0)
+  def loop(n, k), do: loop(n - 1, fn x -> k.(x + 1) end)
+  ```
+
+  `loop(300_000, fn x -> x end)` builds the functions in constant stack and
+  then nests 300,000 calls of them.
+- **A call at the end of a `fn`**: `f = fn m -> loop(m) end`, where `loop`
+  ends in `f.(n - 1)`.
+- **A form in parentheses**, `(case n do ... _ -> loop(n - 1) end)`: it is
+  compiled as a value. Without the parentheses it is a jump.
 
 ## The library is no call of the program
 
 The pinned compiler has the library in Go, where its loops and searches
 are not calls of the program. So a function of the library written in
-Alchem (`library/*.alc`) jumps the same way and may have type variables
-(its comparators are passed again after the arguments), and neither it nor
+Alchem (`library/*.alc`) jumps the same way, in cycles too
+(the comparators of type variables are passed again after the arguments), and neither it nor
 a `fn` in it is an active call: both are entered and left without `R15`
 being touched (`tl_enter`, `tl_leave`, `tl_fn_enter`, `tl_fn_leave`; the
 jump leaves out its `dec r15`). A program therefore nests as deep through
@@ -184,5 +307,6 @@ All of these stopped with status 71 or `call depth exceeded` before.
   `fn[integer, integer]`: `[fn(x: integer): integer do x end | rest]` did
   not compile. They now ask `nf_untyped`, as `nc_body_chunk` does.
 
-`harness/tail_calls.py` holds 71 programs with the pinned compiler's status,
-output and trace, and 4 it rejects.
+`harness/tail_calls.py` holds programs with their status, output and trace,
+and four that are rejected; `tests/elixir/tail_cycles` and
+`tail_processes` are compared with Elixir.

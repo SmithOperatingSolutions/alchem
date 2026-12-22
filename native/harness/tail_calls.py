@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
-"""Tail calls: a function's call to itself in return position runs as a loop, as the pinned compiler has it.
+"""Tail calls: a call in return position to the function itself, or to one it is in a cycle of such calls with, runs as a loop.
 
-Every program runs as the pinned compiler runs it (status, output and, for a
-failure, the trace). In order: calls that loop (the last expression of an if,
-unless, case, cond or with that is a statement, of a clause, an explicit
-return, in parentheses, the last call of a pipeline, by the module's name,
-with defaults, more than six parameters, closures made in a turn); calls that
-do not (a value used further, a form used as a value, a fn, a for, a try, two
-functions, another form of the name, a generic function, no parameters) and
-so stop at 100000 calls where they go that deep; failures inside a loop and
-the depth a loop is counted as; and the library written in Alchem, whose
-functions are no calls of the program (a search of the regex matcher, a
-program that recurses through Enum functions exactly as deep as the pinned
-runtime lets it). The programs spec/alchem-tail-calls.md describes.
+Every program runs as recorded (status, output and, for a failure, the
+trace). In order: calls that loop (the last expression of an if, unless,
+case, cond or with that is a statement, of a clause, an explicit return, in
+parentheses, the last call of a pipeline, by the module's name, with
+defaults, more than six parameters, closures made in a turn); calls that do
+not (a value used further, a form used as a value, a fn, a for, a try) and
+so stop at 100000 calls where they go that deep; two functions, two forms of
+a name, a generic function, the last operand of or, and what a cycle is and
+is not (the callers a trace keeps, a fn that ends in a call, two modules,
+return, one parameter to nine and back, a function that gives nothing, a
+value made an option, ten million turns, strings made in 4 MiB); failures
+inside a loop and the depth a loop is counted as; and the library written in
+Alchem, whose functions are no calls of the program (a search of the regex
+matcher, a program that recurses through Enum functions exactly as deep as
+the call depth lets it). The programs spec/alchem-tail-calls.md describes;
+tests/elixir/tail_*.alc are compared with Elixir.
 
 A program that fails ends with status 1, as Elixir's scripts do, where the
 reference's ended with 2 (elixir_forms.ended).
@@ -948,70 +952,9 @@ RUNS=[# case
   '    IO.puts(Integer.to_string(a(300000, 0)))\n'
   '  end\n'
   'end\n',
-  2,
-  b'',
-  b'<stdin>:2:7: call depth exceeded\n'
-  b'  at M.b (<stdin>:6)\n'
-  b'  at M.a (<stdin>:3)\n'
-  b'  at M.b (<stdin>:6)\n'
-  b'  at M.a (<stdin>:3)\n'
-  b'  at M.b (<stdin>:6)\n'
-  b'  at M.a (<stdin>:3)\n'
-  b'  at M.b (<stdin>:6)\n'
-  b'  at M.a (<stdin>:3)\n'
-  b'  at M.b (<stdin>:6)\n'
-  b'  at M.a (<stdin>:3)\n'
-  b'  at M.b (<stdin>:6)\n'
-  b'  at M.a (<stdin>:3)\n'
-  b'  at M.b (<stdin>:6)\n'
-  b'  at M.a (<stdin>:3)\n'
-  b'  at M.b (<stdin>:6)\n'
-  b'  at M.a (<stdin>:3)\n'
-  b'  at M.b (<stdin>:6)\n'
-  b'  at M.a (<stdin>:3)\n'
-  b'  at M.b (<stdin>:6)\n'
-  b'  at M.a (<stdin>:3)\n'
-  b'  at M.b (<stdin>:6)\n'
-  b'  at M.a (<stdin>:3)\n'
-  b'  at M.b (<stdin>:6)\n'
-  b'  at M.a (<stdin>:3)\n'
-  b'  at M.b (<stdin>:6)\n'
-  b'  at M.a (<stdin>:3)\n'
-  b'  at M.b (<stdin>:6)\n'
-  b'  at M.a (<stdin>:3)\n'
-  b'  at M.b (<stdin>:6)\n'
-  b'  at M.a (<stdin>:3)\n'
-  b'  at M.b (<stdin>:6)\n'
-  b'  at M.a (<stdin>:3)\n'
-  b'  at M.b (<stdin>:6)\n'
-  b'  at M.a (<stdin>:3)\n'
-  b'  at M.b (<stdin>:6)\n'
-  b'  at M.a (<stdin>:3)\n'
-  b'  at M.b (<stdin>:6)\n'
-  b'  at M.a (<stdin>:3)\n'
-  b'  at M.b (<stdin>:6)\n'
-  b'  at M.a (<stdin>:3)\n'
-  b'  at M.b (<stdin>:6)\n'
-  b'  at M.a (<stdin>:3)\n'
-  b'  at M.b (<stdin>:6)\n'
-  b'  at M.a (<stdin>:3)\n'
-  b'  at M.b (<stdin>:6)\n'
-  b'  at M.a (<stdin>:3)\n'
-  b'  at M.b (<stdin>:6)\n'
-  b'  at M.a (<stdin>:3)\n'
-  b'  at M.b (<stdin>:6)\n'
-  b'  at M.a (<stdin>:3)\n'
-  b'  at M.b (<stdin>:6)\n'
-  b'  at M.a (<stdin>:3)\n'
-  b'  at M.b (<stdin>:6)\n'
-  b'  at M.a (<stdin>:3)\n'
-  b'  at M.b (<stdin>:6)\n'
-  b'  at M.a (<stdin>:3)\n'
-  b'  at M.b (<stdin>:6)\n'
-  b'  at M.a (<stdin>:3)\n'
-  b'  at M.b (<stdin>:6)\n'
-  b'  at M.a (<stdin>:3)\n'
-  b'  at M.b (<stdin>:6)\n'),
+  0,
+  b'45000150000\n',
+  b''),
  # forms
  ('defmodule M do\n'
   '  def loop(n: integer, acc: integer): integer do\n'
@@ -1024,70 +967,9 @@ RUNS=[# case
   '    IO.puts(Integer.to_string(loop(300000, 0)))\n'
   '  end\n'
   'end\n',
-  2,
-  b'',
-  b'<stdin>:2:7: call depth exceeded\n'
-  b'  at M.loop#2 (<stdin>:6)\n'
-  b'  at M.loop (<stdin>:3)\n'
-  b'  at M.loop#2 (<stdin>:6)\n'
-  b'  at M.loop (<stdin>:3)\n'
-  b'  at M.loop#2 (<stdin>:6)\n'
-  b'  at M.loop (<stdin>:3)\n'
-  b'  at M.loop#2 (<stdin>:6)\n'
-  b'  at M.loop (<stdin>:3)\n'
-  b'  at M.loop#2 (<stdin>:6)\n'
-  b'  at M.loop (<stdin>:3)\n'
-  b'  at M.loop#2 (<stdin>:6)\n'
-  b'  at M.loop (<stdin>:3)\n'
-  b'  at M.loop#2 (<stdin>:6)\n'
-  b'  at M.loop (<stdin>:3)\n'
-  b'  at M.loop#2 (<stdin>:6)\n'
-  b'  at M.loop (<stdin>:3)\n'
-  b'  at M.loop#2 (<stdin>:6)\n'
-  b'  at M.loop (<stdin>:3)\n'
-  b'  at M.loop#2 (<stdin>:6)\n'
-  b'  at M.loop (<stdin>:3)\n'
-  b'  at M.loop#2 (<stdin>:6)\n'
-  b'  at M.loop (<stdin>:3)\n'
-  b'  at M.loop#2 (<stdin>:6)\n'
-  b'  at M.loop (<stdin>:3)\n'
-  b'  at M.loop#2 (<stdin>:6)\n'
-  b'  at M.loop (<stdin>:3)\n'
-  b'  at M.loop#2 (<stdin>:6)\n'
-  b'  at M.loop (<stdin>:3)\n'
-  b'  at M.loop#2 (<stdin>:6)\n'
-  b'  at M.loop (<stdin>:3)\n'
-  b'  at M.loop#2 (<stdin>:6)\n'
-  b'  at M.loop (<stdin>:3)\n'
-  b'  at M.loop#2 (<stdin>:6)\n'
-  b'  at M.loop (<stdin>:3)\n'
-  b'  at M.loop#2 (<stdin>:6)\n'
-  b'  at M.loop (<stdin>:3)\n'
-  b'  at M.loop#2 (<stdin>:6)\n'
-  b'  at M.loop (<stdin>:3)\n'
-  b'  at M.loop#2 (<stdin>:6)\n'
-  b'  at M.loop (<stdin>:3)\n'
-  b'  at M.loop#2 (<stdin>:6)\n'
-  b'  at M.loop (<stdin>:3)\n'
-  b'  at M.loop#2 (<stdin>:6)\n'
-  b'  at M.loop (<stdin>:3)\n'
-  b'  at M.loop#2 (<stdin>:6)\n'
-  b'  at M.loop (<stdin>:3)\n'
-  b'  at M.loop#2 (<stdin>:6)\n'
-  b'  at M.loop (<stdin>:3)\n'
-  b'  at M.loop#2 (<stdin>:6)\n'
-  b'  at M.loop (<stdin>:3)\n'
-  b'  at M.loop#2 (<stdin>:6)\n'
-  b'  at M.loop (<stdin>:3)\n'
-  b'  at M.loop#2 (<stdin>:6)\n'
-  b'  at M.loop (<stdin>:3)\n'
-  b'  at M.loop#2 (<stdin>:6)\n'
-  b'  at M.loop (<stdin>:3)\n'
-  b'  at M.loop#2 (<stdin>:6)\n'
-  b'  at M.loop (<stdin>:3)\n'
-  b'  at M.loop#2 (<stdin>:6)\n'
-  b'  at M.loop (<stdin>:3)\n'
-  b'  at M.loop#2 (<stdin>:6)\n'),
+  0,
+  b'45000150000\n',
+  b''),
  # generic
  ('defmodule M do\n'
   '  def loop(n: integer, acc: a): a do\n'
@@ -1097,21 +979,9 @@ RUNS=[# case
   '    IO.puts(Integer.to_string(loop(300000, 0)))\n'
   '  end\n'
   'end\n',
-  2,
-  b'',
-  b'<stdin>:2:7: call depth exceeded\n'+b'  at M.loop (<stdin>:3)\n'*61),
- # zero
- ('defmodule M do\n'
-  '  def loop(): integer do\n'
-  '    loop()\n'
-  '  end\n'
-  '  def main() do\n'
-  '    IO.puts(Integer.to_string(loop()))\n'
-  '  end\n'
-  'end\n',
-  2,
-  b'',
-  b'<stdin>:2:7: call depth exceeded\n'+b'  at M.loop (<stdin>:3)\n'*61),
+  0,
+  b'0\n',
+  b''),
  # orr
  ('defmodule M do\n'
   '  def loop(n: integer, acc: integer): boolean do\n'
@@ -1121,9 +991,9 @@ RUNS=[# case
   '    IO.puts(inspect(loop(300000, 0)))\n'
   '  end\n'
   'end\n',
-  2,
-  b'',
-  b'<stdin>:2:7: call depth exceeded\n'+b'  at M.loop (<stdin>:3)\n'*61),
+  0,
+  b'true\n',
+  b''),
  # orpipe
  ('defmodule M do\n'
   '  def loop(n: integer, acc: integer): boolean do\n'
@@ -1133,9 +1003,225 @@ RUNS=[# case
   '    IO.puts(inspect(loop(300000, 0)))\n'
   '  end\n'
   'end\n',
+  0,
+  b'true\n',
+  b''),
+ # cyclefail: a failure in a cycle names the function that failed and who called the cycle
+ ('defmodule M do\n'
+  '  def a(n: integer, k: integer): integer do\n'
+  '    if n == 0 do 7 / k else b(n - 1, k) end\n'
+  '  end\n'
+  '  def b(n: integer, k: integer): integer do\n'
+  '    a(n - 1, k)\n'
+  '  end\n'
+  '  def run(n: integer): integer do\n'
+  '    a(n, 0)\n'
+  '  end\n'
+  '  def main() do\n'
+  '    IO.puts(Integer.to_string(run(300000)))\n'
+  '  end\n'
+  'end\n',
   2,
   b'',
-  b'<stdin>:2:7: call depth exceeded\n'+b'  at M.loop (<stdin>:3)\n'*61),
+  b'<stdin>:3:20: bad argument in arithmetic expression\n  at M.a (<stdin>:3)\n  at M.run (<stdin>:9)\n  at M.main (<stdin>:12)\n'),
+ # nocycle: calls in return position that are in no cycle keep their callers
+ ('defmodule M do\n'
+  '  def a(n: integer): integer do\n'
+  '    b(n)\n'
+  '  end\n'
+  '  def b(n: integer): integer do\n'
+  '    if n > 5 do b(n - 1) else c(n) end\n'
+  '  end\n'
+  '  def c(n: integer): integer do\n'
+  '    xs = Enum.map([n], fn x -> a(x - 1) end)\n'
+  '    if n == 0 do 1 / n else Enum.sum(xs) end\n'
+  '  end\n'
+  '  def d(n: integer): integer do\n'
+  '    if n == 0 do 1 / n else 1 + e(n) end\n'
+  '  end\n'
+  '  def e(n: integer): integer do\n'
+  '    d(n - 1)\n'
+  '  end\n'
+  '  def main() do\n'
+  '    IO.puts(Integer.to_string(d(2)))\n'
+  '  end\n'
+  'end\n',
+  2,
+  b'',
+  b'<stdin>:13:20: bad argument in arithmetic expression\n  at M.d (<stdin>:13)\n  at M.e (<stdin>:16)\n  at M.d (<stdin>:13)\n  at M.e (<stdin>:16)\n'
+  b'  at M.d (<stdin>:13)\n  at M.main (<stdin>:19)\n'),
+ # fncycle: a fn that ends in a call leaves the fn, not the function: no cycle, and every caller is shown
+ ('defmodule M do\n'
+  '  def a(n: integer): integer do\n'
+  '    if n == 0 do 1 / n else\n'
+  '      f = fn(x: integer): integer do b(x) end\n'
+  '      f.(n - 1) + 0\n'
+  '    end\n'
+  '  end\n'
+  '  def b(n: integer): integer do\n'
+  '    a(n)\n'
+  '  end\n'
+  '  def main() do\n'
+  '    IO.puts(Integer.to_string(a(1)))\n'
+  '  end\n'
+  'end\n',
+  2,
+  b'',
+  b'<stdin>:3:20: bad argument in arithmetic expression\n  at M.a (<stdin>:3)\n  at M.b (<stdin>:9)\n  at M.a <closure> (<stdin>:4)\n  at M.a (<stdin>:5)\n  at M.main (<stdin>:12)\n'),
+ # modules: a cycle between two modules
+ ('defmodule M do import "module:N"\n'
+  '  def a(n: integer, acc: integer): integer do\n'
+  '    if n == 0 do acc else N.b(n - 1, acc + n) end\n'
+  '  end\n'
+  '  def main() do\n'
+  '    IO.puts(Integer.to_string(a(300000, 0)))\n'
+  '    IO.puts(Integer.to_string(N.b(300001, 0)))\n'
+  '  end\n'
+  'end\n'
+  'defmodule N do import "module:M"\n'
+  '  def b(n: integer, acc: integer): integer do\n'
+  '    if n == 0 do acc else M.a(n - 1, acc + n) end\n'
+  '  end\n'
+  'end\n',
+  0,
+  b'45000150000\n45000450001\n',
+  b''),
+ # retcycle: return in a cycle, and one inside a fn that is none
+ ('defmodule M do\n'
+  '  def a(n: integer, acc: integer): integer do\n'
+  '    if n > 3 do\n'
+  '      return b(n - 1, acc + 1)\n'
+  '    end\n'
+  '    acc\n'
+  '  end\n'
+  '  def b(n: integer, acc: integer): integer do\n'
+  '    if n == 7 do\n'
+  '      return acc\n'
+  '    end\n'
+  '    return (a(n - 1, acc + 1))\n'
+  '  end\n'
+  '  def main() do\n'
+  '    IO.puts(Integer.to_string(a(300000, 0)))\n'
+  '    IO.puts(Integer.to_string(a(300001, 0)))\n'
+  '  end\n'
+  'end\n',
+  0,
+  b'299993\n299998\n',
+  b''),
+ # widecycle: from one parameter to nine and back, a failure in an argument, and 100,000 calls below a cycle
+ ('defmodule M do\n'
+  '  def a(n: integer): integer do\n'
+  '    if n == 0 do down(99998) else b(n - 1, 1, 2, 3, 4, 5, 6, 7, 8) end\n'
+  '  end\n'
+  '  def b(n: integer, c: integer, d: integer, e: integer, f: integer, g: integer, h: integer, i: integer, j: integer): integer do\n'
+  '    if c * 1 + d * 10 + e * 100 + f * 1000 + g * 10000 + h * 100000 + i * 1000000 + j * 10000000 != 87654321 do 0 - n else a(n) end\n'
+  '  end\n'
+  '  def down(n: integer): integer do\n'
+  '    if n == 0 do 0 else 1 + down(n - 1) end\n'
+  '  end\n'
+  '  def c(n: integer): integer do\n'
+  '    if n == 0 do 0 else d(n - 1, 1, 2, 3, 4, 5, 6,\n'
+  '      100 / (n - 5)) end\n'
+  '  end\n'
+  '  def d(n: integer, a: integer, b: integer, c: integer, e: integer, f: integer, g: integer, h: integer): integer do\n'
+  '    c(n)\n'
+  '  end\n'
+  '  def main() do\n'
+  '    IO.puts(Integer.to_string(a(300000)))\n'
+  '    IO.puts(Integer.to_string(c(300000)))\n'
+  '  end\n'
+  'end\n',
+  2,
+  b'99998\n',
+  b'<stdin>:13:11: bad argument in arithmetic expression\n  at M.c (<stdin>:12)\n  at M.main (<stdin>:20)\n'),
+ # unit: what ends in {} because it gives nothing
+ ('defmodule M do\n'
+  '  def a(n: integer): tuple[] do\n'
+  '    if n == 0 do IO.puts("done") else\n'
+  '      if n > 5 do b(n - 1) else a(n - 1) end\n'
+  '    end\n'
+  '    {}\n'
+  '  end\n'
+  '  def b(n: integer): tuple[] do\n'
+  '    if n > 0, do: a(n - 1)\n'
+  '    {}\n'
+  '  end\n'
+  '  def c(n: integer): tuple[] do\n'
+  '    if n > 0 do c(n - 1) end\n'
+  '    IO.puts("c")\n'
+  '    {}\n'
+  '  end\n'
+  '  def main() do\n'
+  '    a(300000)\n'
+  '    c(2)\n'
+  '  end\n'
+  'end\n',
+  0,
+  b'done\nc\nc\nc\n',
+  b''),
+ # widened: an integer made an option on the way out is no whole value
+ ('defmodule M do\n'
+  '  def a(n: integer): option[integer] do\n'
+  '    if n == 0 do none else some(b(n)) end\n'
+  '  end\n'
+  '  def b(n: integer): integer do\n'
+  '    if n == 3 do Enum.count([a(0)]) + 8 else n end\n'
+  '  end\n'
+  '  def main() do\n'
+  '    IO.puts(inspect({a(0), a(3), a(4)}))\n'
+  '  end\n'
+  'end\n',
+  0,
+  b'{nil, 9, 4}\n',
+  b''),
+ # tenmillion of two functions
+ ('defmodule M do\n'
+  '  def loop(n: integer, acc: integer): integer do\n'
+  '    if n == 0 do acc else back(n - 1, acc, 1, 2, 3, 4, 5, 6) end\n'
+  '  end\n'
+  '  def back(n: integer, acc: integer, a: integer, b: integer, c: integer, d: integer, e: integer, f: integer): integer do\n'
+  '    if n == 0 do acc else loop(n - 1, acc + f) end\n'
+  '  end\n'
+  '  def main() do\n'
+  '    IO.puts(Integer.to_string(loop(10000000, 0)))\n'
+  '  end\n'
+  'end\n',
+  0,
+  b'30000000\n',
+  b''),
+ # two functions that each make a string a turn
+ ('defmodule M do\n'
+  '  def loop(n: integer, s: string): integer do\n'
+  '    if n == 0 do byte_size(s) else back(n - 1, "item " <> Integer.to_string(n), 7) end\n'
+  '  end\n'
+  '  def back(n: integer, s: string, k: integer): integer do\n'
+  '    if n == 0 do k else loop(n - 1, s <> "!") end\n'
+  '  end\n'
+  '  def main() do\n'
+  '    IO.puts(Integer.to_string(loop(2000000, "")))\n'
+  '  end\n'
+  'end\n',
+  0,
+  b'7\n',
+  b''),
+ # twentytwo parameters and two
+ ('defmodule M do\n'
+  '  def a(n: integer, x: integer): integer do\n'
+  '    if n == 0 do x else b(n - 1, x, x + 1, x + 2, x + 3, x + 4, x + 5, x + 6, x + 7, x + 8, x + 9, x + 10, x + 11, x + 12, x + 13, x + 14, x + 15, x + 16, x + 17, x + 18, x + 19, x + 20) end\n'
+  '  end\n'
+  '  def b(n: integer, a1: integer, a2: integer, a3: integer, a4: integer, a5: integer, a6: integer, a7: integer, a8: integer, a9: integer, b1: integer, b2: integer, b3: integer, b4: integer, b5: integer, b6: integer, b7: integer, b8: integer, b9: integer, c1: integer, c2: integer, c3: integer): integer do\n'
+  '    s = a1 + a2 * 2 + a3 * 3 + a4 * 4 + a5 * 5 + a6 * 6 + a7 * 7 + a8 * 8 + a9 * 9 + b1 * 10 + b2 * 11 + b3 * 12 + b4 * 13 + b5 * 14 + b6 * 15 + b7 * 16 + b8 * 17 + b9 * 18 + c1 * 19 + c2 * 20 + c3 * 21\n'
+  '    if n == 0 do s else\n'
+  '      if rem(n, 5) == 0 do b(n - 1, a2, a3, a4, a5, a6, a7, a8, a9, b1, b2, b3, b4, b5, b6, b7, b8, b9, c1, c2, c3, rem(s, 1009)) else a(n - 1, rem(s, 1009)) end\n'
+  '    end\n'
+  '  end\n'
+  '  def main() do\n'
+  '    IO.puts(inspect({a(300000, 1), a(300003, 2), a(4, 3)}))\n'
+  '  end\n'
+  'end\n',
+  0,
+  b'{61985, 135212, 849}\n',
+  b''),
  # notpipe
  ('defmodule M do\n'
   '  def loop(b: boolean, n: integer): boolean do\n'
@@ -1531,15 +1617,16 @@ def verify(compiler):
             out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
             run=subprocess.run([str(out)],capture_output=True,env={'PATH':''},timeout=120)
             assert (run.returncode,run.stdout,run.stderr)==(ended(status),stdout,stderr),(source,run.returncode,run.stdout[:300],run.stderr[:300])
-            # Ten million turns take no stack and no memory: the same run in the
+            # Ten million turns take no stack and no memory, of one function or
+            # of two, and what a turn makes is given back: the same run in the
             # least a program is granted (a 4 MiB arena and a 2 MiB stack).
-            if 'loop(10000000, 0)' in source:
+            if 'loop(10000000, 0)' in source or 'loop(2000000, "")' in source:
                 run=subprocess.run([str(out)],capture_output=True,env={'PATH':''},timeout=120,preexec_fn=floor_arena(out))
                 assert (run.returncode,run.stdout,run.stderr)==(ended(status),stdout,stderr),('ten million turns in the least memory',run)
         for source in REJECTS:
             result=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
             assert (result.returncode,result.stdout)==(65,b''),(source,result.returncode)
-    print(f'PASS tail calls: {len(RUNS)} programs run as the pinned compiler runs them, {len(REJECTS)} rejected; self calls in return position as loops, the calls that stay calls, depth and traces, ten million turns in 4 MiB')
+    print(f'PASS tail calls: {len(RUNS)} programs run as recorded, {len(REJECTS)} rejected; calls in return position as loops within a function and a cycle, the calls that stay calls, depth and traces, ten million turns in 4 MiB')
 
 
 if __name__=='__main__':verify(Path(sys.argv[1]).resolve())
