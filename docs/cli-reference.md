@@ -4,7 +4,7 @@
 
 ## alchem build
 
-Compile a program to a native executable, named after the entry file unless -o names it.
+Compile a program to a native executable, named after the entry file unless -o names it. The entry may be a file of a package, as host/owner/repo@v1.2.3/tools/name.alc.
 
 ```
 alchem build [options] <entry.alc>
@@ -19,7 +19,7 @@ alchem build [options] <entry.alc>
 
 ## alchem run
 
-Build a program and run it with the arguments that follow.
+Build a program and run it with the arguments that follow. The entry may be a file of a package, as host/owner/repo@v1.2.3/tools/name.alc.
 
 ```
 alchem run [options] <entry.alc> [-- arguments]
@@ -55,10 +55,10 @@ alchem new <directory>
 
 ## alchem check
 
-Report compile errors without building. A module without main is checked too.
+Report compile errors without building. A module without main is checked too, a directory stands for the .alc files under it, and the entry may be a file of a package, as host/owner/repo@v1.2.3/lib/name.alc.
 
 ```
-alchem check [options] <entry.alc>
+alchem check [options] <entry.alc | directory>
 ```
 
 | Option | Meaning | Default |

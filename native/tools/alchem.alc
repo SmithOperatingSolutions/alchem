@@ -15,6 +15,7 @@ defmodule AlchemCommand do
   import "alchem-fetch.alc"
   import "alchem-lsp.alc"
   import "alchem-atoms.alc"
+  import "alchem-doctest.alc"
   # alchem COMMAND ...: the pinned command line's test, run, build, check
   # and new, with the bundler and the compiler in the same program
   # (scripts/build-alchem.py puts them together), and the commands that
@@ -318,7 +319,8 @@ defmodule AlchemCommand do
       end
     end)
     text = Enum.join(Enum.reverse(parts), "/")
-    if absolute do "/" <> text else if text == "" do "." else text end end
+    # (//host/share, a share on Windows, keeps both.)
+    if absolute do (if Sys.windows() == 1 and String.starts_with?(path, "//") do "//" else "/" end) <> text else if text == "" do "." else text end end
   end
 
   # testrunner.TestFiles: sorted, each once; ["!message"] when a path cannot be read.
@@ -724,7 +726,8 @@ defmodule AlchemCommand do
   # the checker did not follow to its end is never compiled (#607).
   def checked_bundle(file: string, locked: boolean, origin: string, again: boolean): tuple[tuple[integer, string], option[AlchemCheck.Problem], list[tuple[string, integer, integer, string, integer]]] do
     AlchemJson.mark("check<")
-    {found, made, sources, followed} = AlchemCheck.load_typed(origin, File.cwd!())
+    {program, made, sources, followed} = AlchemCheck.load_typed(origin, File.cwd!())
+    found = if program == none and followed do AlchemCheck.unnamed_problem(sources) else program end
     AlchemJson.mark("check>")
     # A test driver can differ from its source. Only reuse modules at
     # their original paths. Remote packages are read by the bundler.
@@ -867,6 +870,17 @@ defmodule AlchemCommand do
     end)
   end
 
+  # The counts without those of the examples a doctest runs, which stand on
+  # lines of the file they document (AlchemDoctest) and are no code of it.
+  def code_hits(hits: map[string, map[integer, integer]]): map[string, map[integer, integer]] do
+    Map.new(Enum.map(Map.to_list(hits), fn {file, counts} ->
+      text = case File.read(file) do
+        ok(t) -> t
+        error(_) -> ""
+      end
+      {file, AlchemDoctest.code_counts(text, counts)}
+    end))
+  end
   # report: the table, and the total.
   def report(hits: map[string, map[integer, integer]], functions: boolean): float do
     here = System.cwd!()
@@ -1168,7 +1182,7 @@ defmodule AlchemCommand do
     if skipped > 0 do IO.write(", #{skipped} skipped") end
     if broken > 0 do IO.write(", " <> counted(broken, "file") <> " not run") end
     IO.write("\n\nRandomized with seed " <> seed <> "\n")
-    total = if s.cover do report(hits, s.cover_functions) else 100.0 end
+    total = if s.cover do report(code_hits(hits), s.cover_functions) else 100.0 end
     if failures > 0 or broken > 0 do 1 else
       if s.cover and total < s.cover_min do
         IO.puts(:stderr, "coverage " <> tenth(total) <> "% is below the required " <> tenth(s.cover_min) <> "%")
@@ -1270,7 +1284,8 @@ defmodule AlchemCommand do
   end
 
   def test(args: list[string]): integer do
-    s = flags(args, defaults())
+    read = flags(args, defaults())
+    s = %Settings{read | rest: Enum.map(read.rest, fn path -> typed(path) end)}
     if s.problem == "help" do
       IO.puts(:stderr, String.trim_trailing(usage(), "\n"))
       0
@@ -1298,6 +1313,42 @@ defmodule AlchemCommand do
         end
       end
     end
+  end
+
+  # A path as it is typed. On Windows \dir\a.alc is on the drive the command
+  # is run on, and C:a.alc in the folder it is run in where that is on C:
+  # both are named here so that they are read alike everywhere.
+  def typed(path: string): string do
+    here = if Sys.windows() == 1 do System.cwd!() else "" end
+    if not Regex.match?(~r/^[A-Za-z]:/, here) do path else
+      drive = String.slice(here, 0, 2)
+      if Regex.match?(~r/^[\/\\]([^\/\\]|$)/, path) do drive <> path else
+        if String.downcase(String.slice(path, 0, 2)) == String.downcase(drive) and not Regex.match?(~r/^..[\/\\]/, path) do String.slice(path, 2, String.length(path)) else path end
+      end
+    end
+  end
+
+  # The file an entry names: itself, or for a file of a package named as an
+  # import names it (host/owner/repo@v1.2.3/tools/name.alc) where it is in
+  # the package cache, fetched where it is not there yet, as doc takes one
+  # (AlchemGuide.file_doc). One that is there under that name is the entry.
+  def entry_file(entry: string): result[string, string] do
+    case (if File.exists?(entry) do none else AlchemSources.remote(entry) end) do
+      none -> ok(entry)
+      some({key, inside}) ->
+        [package, version] = String.split(key, "@")
+        case AlchemFetch.package(package, version) do
+          ok({root, _}) -> ok(root <> "/" <> inside)
+          error(why) -> error("fetch " <> key <> ": " <> why)
+        end
+    end
+  end
+
+  # What build and run say of a directory: a program is one file.
+  def not_directory(command: string, path: string): string do
+    file = joined(path, "main.alc")
+    path <> " is a directory: " <> command <> " takes the file of the program, " <>
+      (if File.regular?(file) do "as in alchem " <> command <> " " <> file else "the one whose module has main" end)
   end
 
   # Whether a source has a main, on a line of its own or after the do of
@@ -1339,7 +1390,14 @@ defmodule AlchemCommand do
     if paths == [] do complain("provide the program to run, then its arguments", 2) else
       entry = hd(paths)
       given = if tl(paths) != [] and hd(tl(paths)) == "--" do tl(tl(paths)) else tl(paths) end
-      if not String.ends_with?(entry, ".alc") do complain("source must have .alc extension", 1) else run_file(entry, given, locked) end
+      if File.dir?(entry) do complain(not_directory("run", entry), 1) else
+        if not String.ends_with?(entry, ".alc") do complain("source must have .alc extension", 1) else
+          case entry_file(entry) do
+            ok(file) -> run_file(file, given, locked)
+            error(why) -> complain(why, 1)
+          end
+        end
+      end
     end
   end
 
@@ -1347,7 +1405,7 @@ defmodule AlchemCommand do
   # line is #!/usr/bin/env alchem: the file is run, of whatever name, with
   # every argument after it its own.
   def script(entry: string, given: list[string]): integer do
-    run_file(entry, given, false)
+    run_file(typed(entry), given, false)
   end
 
   # The program run is the one made of the same bundle by this alchem
@@ -1385,7 +1443,13 @@ defmodule AlchemCommand do
     root = Bundler.cache_root()
     bundled = if root == "" do {1, ""} else fetched_bundle(entry, locked, 0) end
     if elem(bundled, 0) != 0 do "" else
-      key = String.downcase(Base.encode16(Crypto.hash(:sha256, Enum.join([AlchemGuide.version(), AlchemGuide.platform(), AlchemGuide.build(), elem(bundled, 1)], "\n"))))
+      # (With the file's own text, which may hold modules the program does
+      # not name: they are in no bundle, and are checked with it.)
+      own = case File.read(entry) do
+        ok(text) -> text
+        error(_) -> ""
+      end
+      key = String.downcase(Base.encode16(Crypto.hash(:sha256, Enum.join([AlchemGuide.version(), AlchemGuide.platform(), AlchemGuide.build(), own, elem(bundled, 1)], "\n"))))
       file = String.downcase(Base.encode16(Crypto.hash(:sha256, Path.expand(entry))))
       root <> "/programs/" <> String.slice(file, 0, 32) <> "/" <> key <> exe()
     end
@@ -1509,26 +1573,41 @@ defmodule AlchemCommand do
       if target != "" and not (target =~ ~r/^[^\/]+\/[^\/]+$/) do complain("target must be os/arch", 2) else
         if target != "" and target != own_target() do complain("the self-hosted compiler builds " <> own_target() <> " alone, not " <> target, 2) else
           entry = hd(paths)
+          if File.dir?(entry) do complain(not_directory("build", entry), 1) else
           if not String.ends_with?(entry, ".alc") do complain("source must have .alc extension", 1) else
-            problem = if unread(entry, as_json) != "" do unread(entry, as_json) else if mainless?(entry) do AlchemGuide.shown(Path.expand(entry)) <> ":1:1: missing main/0" else build(entry, if out == "" do Path.basename(entry, ".alc") <> exe() else out end, locked) end end
-            if problem == "" do 0 else complain(problem, 1) end
-          end
+            case entry_file(entry) do
+              ok(file) -> built_as(file, out, locked, as_json)
+              error(why) -> complain(if as_json do described(why) else why end, 1)
+            end
+          end end
         end
       end
     end
   end
 
+  def built_as(entry: string, out: string, locked: boolean, as_json: boolean): integer do
+    if unread(entry, as_json) != "" do complain(unread(entry, as_json), 1) else
+      problem = if mainless?(entry) do AlchemGuide.shown(Path.expand(entry)) <> ":1:1: missing main/0" else build(entry, if out == "" do Path.basename(entry, ".alc") <> exe() else out end, locked) end
+      if problem == "" do 0 else complain(if as_json do described(problem) else problem end, 1) end
+    end
+  end
+
   # alchem check [-locked] [-json] FILE: built and thrown away; a module
   # without main is built as the import of a program that does nothing.
+  # A directory stands for the .alc files under it, as for fmt.
   # What is wrong is said as the pinned command says it where the front end
   # finds it (AlchemCheck), and with -json as its diagnostic.
   # The flags are read as the pinned command reads them (flagged).
   def check(args: list[string], locked: boolean, as_json: boolean): integer do
     case args do
       [entry] ->
+        if File.dir?(entry) do check_directory(entry, locked, as_json) else
         if not String.ends_with?(entry, ".alc") do complain(entry <> ": source must have .alc extension", 1) else
-          if unread(entry, as_json) != "" do complain(unread(entry, as_json), 1) else check_file(entry, locked, as_json) end
-        end
+          case entry_file(entry) do
+            ok(file) -> if unread(file, as_json) != "" do complain(unread(file, as_json), 1) else check_file(file, if file == entry do "" else entry end, locked, as_json) end
+            error(why) -> complain(if as_json do described(why) else why end, 1)
+          end
+        end end
       _ -> complain("provide one entry path (fmt and test accept multiple paths)", 2)
     end
   end
@@ -1553,13 +1632,36 @@ defmodule AlchemCommand do
     end
   end
 
-  def check_file(entry: string, locked: boolean, as_json: boolean): integer do
-    problem = check_problem(entry, locked)
+  def check_file(entry: string, packaged: string, locked: boolean, as_json: boolean): integer do
+    problem = check_problem_of(entry, packaged, locked)
     if problem == "" do 0 else complain(if as_json do described(problem) else problem end, 1) end
   end
 
+  # Each .alc file under a directory checked, in the order of their names.
+  # What is wrong is said once, where it is, though every file that imports
+  # that one is refused for it.
+  def check_directory(directory: string, locked: boolean, as_json: boolean): integer do
+    none_found: list[string] = []
+    case fmt_found([directory], none_found) do
+      error(why) -> complain(why, 1)
+      ok([]) -> complain("no .alc files found", 1)
+      ok(files) ->
+        said = Enum.reduce(Enum.sort(files), none_found, fn file, sofar ->
+          problem = check_problem(file, locked)
+          inner = if problem == "" do "" else innermost(problem) end
+          if inner == "" or inner in sofar do sofar else
+            complain(if as_json do described(inner) else inner end, 1)
+            [inner | sofar]
+          end
+        end)
+        if said == [] do 0 else 1 end
+    end
+  end
+
   # What check says of a file, or "" where it finds nothing.
-  def check_problem(entry: string, locked: boolean): string do
+  def check_problem(entry: string, locked: boolean): string do check_problem_of(entry, "", locked) end
+  # (packaged: the import that names the file, of a package's file.)
+  def check_problem_of(entry: string, packaged: string, locked: boolean): string do
     work = fresh("alchem-check-")
     # A module without main is checked as what a program imports.
     text = case File.read(entry) do
@@ -1574,8 +1676,11 @@ defmodule AlchemCommand do
       up = String.duplicate("../", length(Enum.filter(String.split(work, "/"), fn part -> part != "" end)))
       # A Windows path, which starts with its drive, is imported as it is:
       # no path up from the work directory reaches another drive.
-      whole_path = Path.expand(entry)
-      target = if Bundler.drive(whole_path) != "" do whole_path else up <> String.trim_leading(whole_path, "/") end
+      # (Nor another share.)
+      full = Path.expand(entry)
+      shared = Sys.windows() == 1 and Regex.match?(~r/^[\/\\]{2}/, full)
+      whole_path = if shared do String.replace(full, "\\", "/") else full end
+      target = if packaged != "" do packaged else if shared or Bundler.drive(whole_path) != "" do whole_path else up <> String.trim_leading(whole_path, "/") end end
       File.write(work <> "/checking.alc", "defmodule AlchemChecking do\n  import " <> inspect(target) <> "\n  def main() do\n    IO.write(\"\")\n  end\nend\n")
       work <> "/checking.alc"
     end
@@ -1792,10 +1897,10 @@ defmodule AlchemCommand do
     locked = AlchemGuide.on?(values, "locked")
     if status >= 0 do status else
       case command do
-        "build" -> build_command(rest, Map.get(values, "o", ""), locked, Map.get(values, "target", ""), AlchemGuide.on?(values, "json"))
-        "check" -> check(rest, locked, AlchemGuide.on?(values, "json"))
+        "build" -> build_command(Enum.map(rest, fn path -> typed(path) end), Map.get(values, "o", ""), locked, Map.get(values, "target", ""), AlchemGuide.on?(values, "json"))
+        "check" -> check(Enum.map(rest, fn path -> typed(path) end), locked, AlchemGuide.on?(values, "json"))
         "new" -> new(rest)
-        _ -> run(rest, locked)
+        _ -> run(Enum.map(Enum.take(rest, 1), fn path -> typed(path) end) ++ Enum.drop(rest, 1), locked)
       end
     end
   end

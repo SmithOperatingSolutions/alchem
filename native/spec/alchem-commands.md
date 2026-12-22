@@ -133,7 +133,13 @@ gate's scene `flags` holds 44 such command lines, none of which builds a
 program, and the project `new` writes.
 
 `-o` and `-locked` do what they say, and `build -json` gives a refusal as
-JSON. `build` takes no other flag and `run` none but `-locked`: any other is
+JSON, the diagnostic `check -json` gives. An entry of `build`, `run` and
+`check` may be a file of a package, `host/owner/repo@v1.2.3/lib/name.alc`,
+fetched as `doc` fetches one (`entry_file`), with no lock. `check` of a
+directory checks the files `fmt` finds under it and says each diagnostic
+once, the innermost one; `build` and `run` refuse one. After the program
+itself, each module of its files that it does not name is checked
+(`AlchemCheck.unnamed_problem`). `build` takes no other flag and `run` none but `-locked`: any other is
 refused with the usage. A program the compiler does not take is reported
 with its one message.
 

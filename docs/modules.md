@@ -62,9 +62,20 @@ A matching package is fetched with git from its own host, using the credentials 
 alchem doc github.com/example/mathlib@v1.2.0/lib/math.alc
 ```
 
-It shows the file's `@moduledoc`, `@doc` and `@typedoc` text. `run`, `build` and `check` take a file of the project and read a package path as a local path: to run a program a package carries, import its module from a file of your own.
+It shows the file's `@moduledoc`, `@doc` and `@typedoc` text.
 
 Inside a project, `alchem doc Math`, `alchem doc Math.double` and `alchem doc --search text` also cover the project's own `.alc` files and the packages they import, each result naming the file it came from. A package is read from the module cache only, so it appears once a `check`, `build` or `run` has fetched it; looking something up never contacts the network. When the project imports a module that takes the place of a library module of the same name, such as `DiskStore` or `WebSocket` from a package, these show the imported module, since that is the one the program is built with; outside such a project they show the library's.
+
+### Running a file of a package
+
+`run`, `build` and `check` take the same path, for a program a package carries or a module of one:
+
+```sh
+alchem run github.com/example/mathlib@v1.2.0/tools/table.alc -- 10
+alchem check github.com/example/mathlib@v1.2.0/lib/math.alc
+```
+
+The package is fetched where it is not in the cache yet. A file of a package has no `alchem.lock`: its version is in its path, and what is fetched is verified as every package is.
 
 ### The release a package needs
 
@@ -72,7 +83,7 @@ Inside a project, `alchem doc Math`, `alchem doc Math.double` and `alchem doc --
 require "alchem" "v0.4.0"
 ```
 
-In any module, this names the oldest Alchem release the file works with. An older compiler stops with `this file needs Alchem v0.4.0 or newer, and this is v0.3.9: upgrade alchem to build it` at that line. A compiler built from source has no release number and accepts every requirement. The line adds nothing to the build and nothing to the lock file. Releases before v0.3.8 do not know it.
+In any module, this names the oldest Alchem release the file works with. An older compiler stops with `this file needs Alchem v0.4.0 or newer, and this is v0.3.9: upgrade alchem to build it` at that line. A compiler built from source has no release number and accepts every requirement. The line adds nothing to the build and nothing to the lock file. Releases before v0.3.8 do not know it. `require` takes no other package: one that names another is refused, with the `import` to write in its place.
 
 ### Library modules that are moving to packages
 

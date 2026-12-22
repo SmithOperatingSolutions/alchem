@@ -1,0 +1,455 @@
+defmodule AlchemDoctest do
+  import "alchem-lexer.alc"
+  import "alchem-sources.alc"
+  import "alchem-alx.alc"
+  import "alchem-fetch.alc"
+  import "alchem-modules.alc"
+  # doctest Module: the examples in the documentation of a module's
+  # functions, as tests. They are code like any other, so they are given to
+  # the checker and the compiler as code: a module of their own, a function
+  # for each function documented, whose text has every example on the line
+  # and at the column it has in the file it documents. What is wrong in one,
+  # and an assertion that fails, is then said there, and its types are found
+  # as those of a program are.
+  #
+  # The file of the tests reads with a test in the place of doctest Module
+  # for each of those functions (doctested), which calls it. The module of
+  # the examples is within the file documented (AlchemModules.within), named
+  # for the module and for the file of the tests, whose imports the examples
+  # may use: calc.alc/Calc_doctests.2F746D70.alc.
+  #
+  # The compiler makes the tests of a doctest line that is left in a bundle
+  # (native-testing.alc): one of a module that is not found here.
+
+  # One line of a document: the line of the file it is on, the column its
+  # text starts at, and the text.
+  struct Line do
+    at: integer
+    column: integer
+    text: string
+  end
+
+  # What is asked after alx>, and what it is to give.
+  struct Example do
+    asked: list[Line]
+    wanted: list[Line]
+  end
+
+  # The examples of a function, its name with its arity.
+  struct Document do
+    name: string
+    examples: list[Example]
+  end
+
+  # The text made so far: by line, the last line written, whether a
+  # function was just opened, and how many examples give an exception whose
+  # message is said in part (raised).
+  struct Page do
+    lines: map[integer, string]
+    last: integer
+    fresh: boolean
+    caught: integer
+  end
+
+  # --- the documents of a text ---------------------------------------------------------
+
+  # The functions of a text with examples in their @doc, in its order.
+  def documents(text: string): list[Document] do
+    if not String.contains?(text, "alx>") do [] else
+      case AlchemLexer.scan(text) do
+        error(_) -> []
+        ok({tokens, _}) ->
+          lines = Map.new(Enum.map(Enum.with_index(String.split(text, "\n")), fn {line, i} -> {i + 1, line} end))
+          nothing: list[Line] = []
+          Enum.filter(documented(tokens, lines, nothing, []), fn d -> d.examples != [] end)
+      end
+    end
+  end
+
+  def documented(tokens: list[AlchemLexer.Token], lines: map[integer, string], held: list[Line], done: list[Document]): list[Document] do
+    case tokens do
+      [at, word, text | rest] ->
+        if at.kind == "@" and word.text == "doc" and (text.kind == "string" or text.kind == "sigil") do documented(rest, lines, document_lines(lines, text), done) else
+          if at.kind == "identifier" and (at.text == "def" or at.text == "defp") and word.kind != ":" do
+            nothing: list[Line] = []
+            arity = if text.kind == "(" do counted(rest, 0, 0, false) else 0 end
+            documented([text | rest], lines, nothing, done ++ [%Document{name: word.text <> "/" <> Integer.to_string(arity), examples: examples(held)}])
+          else documented([word, text | rest], lines, held, done) end
+        end
+      _ -> done
+    end
+  end
+
+  # How many parameters stand before the bracket that closes them.
+  def counted(tokens: list[AlchemLexer.Token], depth: integer, commas: integer, some_seen: boolean): integer do
+    case tokens do
+      [] -> 0
+      [t | rest] ->
+        if depth == 0 and t.kind == ")" do (if some_seen do commas + 1 else 0 end) else
+          deeper = if t.kind in ["(", "[", "{", "%{", "<<"] do 1 else if t.kind in [")", "]", "}", ">>"] do -1 else 0 end end
+          counted(rest, depth + deeper, if depth == 0 and t.kind == "," do commas + 1 else commas end, true)
+        end
+    end
+  end
+
+  # The lines of the string a @doc has at a token. The escapes of a string
+  # that is not ~S are read, and one that is a line break starts another
+  # line of the document on the same line of the file.
+  def document_lines(lines: map[integer, string], token: AlchemLexer.Token): list[Line] do
+    first = Map.get(lines, token.line, "")
+    given = String.slice(first, token.column - 1, String.length(first))
+    raw = String.starts_with?(given, "~S")
+    quoted = if String.starts_with?(given, "~") do String.slice(given, 2, String.length(given)) else given end
+    if String.starts_with?(quoted, "\"\"\"") do heredoc_lines(lines, token.line + 1, raw, []) else
+      start = token.column + String.length(given) - String.length(quoted) + 1
+      string_lines(lines, token.line, start, String.slice(quoted, 1, String.length(quoted)), raw, [])
+    end
+  end
+  def heredoc_lines(lines: map[integer, string], at: integer, raw: boolean, done: list[Line]): list[Line] do
+    case Map.get(lines, at) do
+      some(line) -> if String.starts_with?(String.trim_leading(line), "\"\"\"") do Enum.reverse(done) else heredoc_lines(lines, at + 1, raw, Enum.reverse(read_line(at, 1, line, raw)) ++ done) end
+      none -> Enum.reverse(done)
+    end
+  end
+  def string_lines(lines: map[integer, string], at: integer, column: integer, line: string, raw: boolean, done: list[Line]): list[Line] do
+    case Regex.run(~r/^((?:[^"\\]|\\.)*)"/, line) do
+      some([_, inside]) -> done ++ read_line(at, column, inside, raw)
+      _ ->
+        sofar = done ++ read_line(at, column, line, raw)
+        case Map.get(lines, at + 1) do
+          some(next) -> string_lines(lines, at + 1, 1, next, raw, sofar)
+          none -> sofar
+        end
+    end
+  end
+  def read_line(at: integer, column: integer, written: string, raw: boolean): list[Line] do
+    line = String.trim_trailing(written, "\r")
+    if raw or not String.contains?(line, "\\") do [%Line{at: at, column: column, text: line}] else
+      Enum.map(Enum.with_index(String.split(AlchemSources.escapes(line), "\n")), fn {text, i} -> %Line{at: at, column: if i == 0 do column else 1 end, text: text} end)
+    end
+  end
+
+  # The examples of a document: a line alx> and what it asks, lines ...>
+  # that go on with it, and the lines up to a blank one or the end of a
+  # fenced block, which are what it gives.
+  def examples(document: list[Line]): list[Example] do
+    nothing: list[Example] = []
+    {found, _} = Enum.reduce(document, {nothing, false}, fn line, {done, open} ->
+      text = String.trim(line.text)
+      if String.starts_with?(text, "alx>") do {[%Example{asked: [after_prompt(line)], wanted: []} | done], true} else
+        if text == "" or String.starts_with?(text, "```") or String.starts_with?(text, "~~~") or not open do {done, false} else
+          [last | before] = done
+          if String.starts_with?(text, "...>") do {[%Example{last | asked: last.asked ++ [after_prompt(line)]} | before], true} else
+            {[%Example{last | wanted: last.wanted ++ [line]} | before], true}
+          end
+        end
+      end
+    end)
+    Enum.reverse(found)
+  end
+  # What follows the prompt, four characters, on a line.
+  def after_prompt(line: Line): Line do
+    before = String.length(line.text) - String.length(String.trim_leading(line.text)) + 4
+    %Line{line | column: line.column + before, text: String.slice(line.text, before, String.length(line.text))}
+  end
+
+  # The lines without their comments and the blanks after them: what is
+  # written behind an example must not be read as part of one.
+  def uncommented(lines: list[Line]): list[Line] do
+    if not Enum.any?(lines, fn l -> String.contains?(l.text, "#") end) do lines else
+      case AlchemLexer.scan(Enum.join(Enum.map(lines, fn l -> l.text end), "\n")) do
+        error(_) -> lines
+        ok({_, comments}) ->
+          Enum.map(Enum.with_index(lines), fn {line, i} ->
+            case Enum.find(comments, fn c -> c.line == i + 1 end) do
+              some(c) -> %Line{line | text: String.trim_trailing(String.slice(line.text, 0, c.column - 1))}
+              none -> line
+            end
+          end)
+      end
+    end
+  end
+
+  # --- the module of the examples --------------------------------------------------------
+
+  def named(module: string): string do module <> "_doctests" end
+
+  # Whether a path is that of a module of examples.
+  def unit?(path: string): boolean do
+    if not String.contains?(path, "_doctests.") do false else String.contains?(elem(AlchemModules.within(path), 1), "_doctests.") end
+  end
+
+  # The text of the module of examples at a path (unit?), before it is read
+  # as a file of the program is. given gives the text of a file.
+  def written(path: string, given: fn[string, result[string, string]]): result[string, string] do
+    {file, name} = AlchemModules.within(path)
+    [module, told] = String.split(name, "_doctests.", [parts: 2])
+    tests = Base.decode16!(told)
+    case unit_of(file, module, given) do
+      error(why) -> error(why)
+      ok(text) ->
+        blank: map[integer, string] = %{}
+        pages = Enum.reduce(Enum.with_index(documents(text)), %Page{lines: blank, last: 1, fresh: true, caught: 0}, fn {document, i}, page -> function(page, document, i) end)
+        # (To the end of the file, so that what follows is on no line of it.)
+        whole = case given.(file) do
+          ok(held) -> length(String.split(held, "\n"))
+          error(_) -> 1
+        end
+        last = Enum.reduce(Map.keys(pages.lines), whole, fn line, most -> max(line, most) end)
+        body = Enum.map(Enum.to_list(1..last), fn i -> Map.get(pages.lines, i, "") end)
+        brought = Enum.join(Enum.map(imports(file, tests, given), fn target -> "  import \"" <> target <> "\"\n" end), "")
+        caught = if pages.caught == 0 do "" else Enum.join(Enum.map(Enum.to_list(0..(pages.caught - 1)), fn n -> raised(n) end), "") end
+        ok("defmodule " <> named(module) <> " do" <> Enum.join(body, "\n") <> "\n" <> brought <> caught <> "end\n")
+    end
+  end
+
+  # A module of a file as it is read, with the lines it has there.
+  def unit_of(file: string, module: string, given: fn[string, result[string, string]]): result[string, string] do
+    case AlchemModules.read(file <> "/" <> module <> ".alc", given) do
+      ok(text) -> ok(text)
+      error(_) ->
+        case AlchemModules.read(file, given) do
+          error(why) -> error(why)
+          ok(text) -> if Enum.any?(AlchemModules.spans(text), fn {name, _, _} -> name == module end) do ok(text) else error("no module " <> module) end
+        end
+    end
+  end
+
+  # What the examples may name: every module of the file they document, and
+  # what the file of the tests imports. A package's file names no file
+  # outside it.
+  def imports(file: string, tests: string, given: fn[string, result[string, string]]): list[string] do
+    own = case given.(file) do
+      error(_) -> []
+      ok(text) ->
+        {names, first} = AlchemModules.names(text, false)
+        Enum.flat_map(names, fn name ->
+          if name == first do (if file == tests do [] else ["../" <> List.last(String.split(file, "/"), file)] end) else [name <> ".alc"] end
+        end)
+    end
+    tested = case AlchemModules.read(tests, given) do
+      ok(text) -> targets(text)
+      error(_) -> []
+    end
+    packaged = Enum.any?(tested, fn target -> String.contains?(target, "@") and String.starts_with?(resolved(tests, target), file) end)
+    others = Enum.flat_map(tested, fn target ->
+      path = resolved(tests, target)
+      {within, _} = AlchemModules.within(path)
+      if path == file or within == file or unit?(path) do [] else
+        if String.contains?(target, "@") do [target] else if packaged do [] else [relative(file, path)] end end
+      end
+    end)
+    Enum.uniq(own ++ others)
+  end
+  # A path as one in a directory names it, both from the root.
+  def relative(directory: string, path: string): string do
+    {up, down} = parted(String.split(directory, "/"), String.split(path, "/"))
+    Enum.join(Enum.map(up, fn _ -> ".." end) ++ down, "/")
+  end
+  def parted(one: list[string], other: list[string]): tuple[list[string], list[string]] do
+    case {one, other} do
+      {[a | rest], [b | more]} -> if a == b do parted(rest, more) else {one, other} end
+      _ -> {one, other}
+    end
+  end
+
+  # --- an example as statements ------------------------------------------------------------
+
+  # Text at a column of a line, or a blank after what the line has where it
+  # reaches further.
+  def put(page: Page, at: integer, column: integer, text: string): Page do
+    before = Map.get(page.lines, at, "")
+    # (The first line starts with the module's own first words.)
+    gap = column - 1 - String.length(before)
+    padded = before <> (if gap > 0 do String.duplicate(" ", gap) else if before == "" and at > 1 do "" else " " end end) <> text
+    %Page{page | lines: Map.put(page.lines, at, padded), last: at, fresh: false}
+  end
+  # Text right after what a line has.
+  def put_after(page: Page, at: integer, text: string): Page do
+    %Page{page | lines: Map.put(page.lines, at, Map.get(page.lines, at, "") <> text), last: at, fresh: false}
+  end
+  def put_lines(page: Page, lines: list[Line]): Page do
+    Enum.reduce(lines, page, fn line, sofar ->
+      text = String.trim_leading(line.text)
+      if text == "" do sofar else put(sofar, line.at, line.column + String.length(line.text) - String.length(text), String.trim_trailing(text)) end
+    end)
+  end
+
+  def function(page: Page, document: Document, i: integer): Page do
+    [first | _] = document.examples
+    above = max(hd(first.asked).at - 1, 1)
+    opened = %Page{put_after(page, above, (if Map.get(page.lines, above, "") == "" and above > 1 do "" else " " end) <> "def example_" <> Integer.to_string(i) <> "() do") | fresh: true}
+    made = Enum.reduce(Enum.with_index(document.examples), opened, fn {example, k}, sofar -> statement(sofar, example, k) end)
+    put_after(made, made.last, "; :ok end")
+  end
+
+  # An example alone is run. One that gives a value is an assertion, on the
+  # line of what is asked: the value of a name bound, or of what a pattern is
+  # matched to, is compared after it is bound. ** (Error) message is an
+  # exception, whose message may end in ... for what is not said, and
+  # #Name<...> what inspect writes.
+  def statement(page: Page, example: Example, k: integer): Page do
+    asked = uncommented(example.asked)
+    text = Enum.join(Enum.map(asked, fn l -> l.text end), "\n")
+    stop = List.last(Enum.map(asked, fn l -> l.at end), 1)
+    wanted = Enum.join(Enum.map(example.wanted, fn l -> String.trim(l.text) end), "\n")
+    if String.trim(text) == "" do page else
+      if example.wanted == [] do led(page, asked, "") else
+        case Regex.run(~r/^\*\* \(([A-Za-z0-9_.]+)\) ?([\s\S]*)$/, wanted) do
+          some([_, error_name, message]) ->
+            if not String.ends_with?(message, "...") do put_after(led(page, asked, "assert_raise(" <> error_name <> ", " <> literal(message) <> ", fn -> "), stop, " end)") else
+              begun = literal(String.slice(message, 0, String.length(message) - 3))
+              n = Integer.to_string(k)
+              above = lead_above(%Page{page | caught: page.caught + 1}, hd(asked).at, "{kind_" <> n <> ", said_" <> n <> "} = raised_" <> Integer.to_string(page.caught) <> "(fn ->")
+              put_after(put_lines(above, asked), stop, " end); if kind_" <> n <> " != " <> literal(error_name) <> " do flunk(" <> literal("Expected exception " <> error_name <> " but ") <> " <> (if kind_" <> n <> " == \"\" do \"nothing was raised\" else \"got \" <> kind_" <> n <> " <> \" (\" <> said_" <> n <> " <> \")\" end)) end; if not String.starts_with?(said_" <> n <> ", " <> begun <>
+                ") do flunk(" <> literal("Wrong message for " <> error_name <> "\nexpected:\n  " <> literal(message) <> "\nactual:\n  ") <> " <> inspect(said_" <> n <> ")) end")
+            end
+          _ ->
+            if Regex.match?(~r/^#[A-Z][A-Za-z0-9_.]*</, wanted) do put_after(led(page, asked, "assert(inspect(("), stop, ")) == " <> literal(wanted) <> ")") else
+              compared(page, example, asked, text, stop, k)
+            end
+        end
+      end
+    end
+  end
+  # The exception a function fails with, its name and message, or two
+  # empty texts. (After the last line of the documents: the arm of a rescue
+  # is given to the compiler more than once, on lines of its own.)
+  def raised(n: integer): string do
+    "  def raised_" <> Integer.to_string(n) <> "(run) do\n    try do\n      run.()\n      {\"\", \"\"}\n    rescue\n      e -> {inspect(e.__struct__), Exception.message(e)}\n    end\n  end\n"
+  end
+  # A text at the end of the line above a line, where a statement starts.
+  def lead_above(page: Page, at: integer, text: string): Page do
+    above = max(at - 1, 1)
+    parted = if page.fresh do " " else if page.last == above do "; " else "" end end
+    put_after(page, above, parted <> text)
+  end
+
+  def compared(page: Page, example: Example, asked: list[Line], text: string, stop: integer, k: integer): Page do
+    wanted = uncommented(example.wanted)
+    ended = List.last(Enum.map(wanted, fn l -> l.at end), stop)
+    made = case AlchemAlx.binding(text) do
+      none -> put_after(led(page, asked, "assert(("), stop, ") === (")
+      some({name, typed, _}) ->
+        if typed != "!" do put_after(led(page, asked, ""), stop, "; assert((" <> name <> ") === (") else
+          value = "value_" <> Integer.to_string(k)
+          [first | rest] = asked
+          before = String.length(hd(String.split(first.text, name, [parts: 2]))) + String.length(name)
+          cut = String.length(hd(String.split(String.slice(first.text, before, String.length(first.text)), "=", [parts: 2]))) + before + 1
+          right = %Line{first | column: first.column + cut, text: String.slice(first.text, cut, String.length(first.text))}
+          bound = led(page, [right | rest], value <> " = ")
+          put_after(bound, stop, "; " <> name <> " = " <> value <> "; assert((" <> value <> ") === (")
+        end
+    end
+    put_after(put_lines(made, wanted), ended, "))")
+  end
+
+  # The lines of what is asked, with a text led before them, so placed that
+  # they keep their columns where there is room for it.
+  def led(page: Page, asked: list[Line], lead: string): Page do
+    {first, rest} = first_said(asked)
+    text = String.trim_leading(first.text)
+    column = first.column + String.length(first.text) - String.length(text)
+    parted = if not page.fresh and page.last == first.at do put_after(page, first.at, ";") else page end
+    begun = if lead == "" do parted else put(parted, first.at, column - String.length(lead), lead) end
+    placed = if lead == "" do put(begun, first.at, column, String.trim_trailing(text)) else joined(begun, first.at, column, String.trim_trailing(text)) end
+    put_lines(placed, rest)
+  end
+  # Text at a column, or right after what the line has where it reaches it.
+  def joined(page: Page, at: integer, column: integer, text: string): Page do
+    if String.length(Map.get(page.lines, at, "")) + 1 >= column do put_after(page, at, text) else put(page, at, column, text) end
+  end
+  # The first line with anything on it, and those after it.
+  def first_said(lines: list[Line]): tuple[Line, list[Line]] do
+    case lines do
+      [line, next | rest] -> if String.trim(line.text) == "" do first_said([next | rest]) else {line, [next | rest]} end
+      [line] -> {line, []}
+      [] -> {%Line{at: 1, column: 1, text: ""}, []}
+    end
+  end
+
+  # A text as a string of a program. (inspect writes a \#{ as it is read.)
+  def literal(text: string): string do inspect(text) end
+
+  # --- the file of the tests -----------------------------------------------------------------
+
+  # The text of a file as it is read (AlchemModules.read), its doctest
+  # lines each the tests of the module named, on the same line, and their
+  # module imported on the line of the defmodule they stand in. A module no
+  # import gives, or one with no example, is left as it is written.
+  def doctested(text: string, path: string, given: fn[string, result[string, string]]): string do
+    if not String.contains?(text, "doctest ") do text else
+      lines = String.split(text, "\n")
+      codes = String.split(AlchemLexer.code_of(text), "\n")
+      brought = targets(text)
+      nothing: map[integer, string] = %{}
+      {made, _} = Enum.reduce(Enum.with_index(codes), {nothing, -1}, fn {code, i}, {sofar, opened} ->
+        if String.starts_with?(code, "defmodule ") do {sofar, i} else
+          case Regex.run(~r/^\s*doctest\s+([A-Z][A-Za-z0-9_.]*)\s*(?:\x02.*)?$/, code) do
+            some([_, module]) when opened >= 0 ->
+              {target, names} = found(brought, path, module, given)
+              if names == [] do {sofar, opened} else
+                unit = target <> "/" <> named(module) <> "." <> Base.encode16(absolute(path)) <> ".alc"
+                shown = String.replace(module, "__dot__", ".")
+                tests = Enum.join(Enum.map(Enum.with_index(names), fn {name, k} -> "test " <> literal("doctest " <> shown <> "." <> name) <> " do " <> named(module) <> ".example_" <> Integer.to_string(k) <> "() end" end), "; ")
+                header = AlchemModules.imported(Map.get(sofar, opened, Enum.at(lines, opened, "")), " import \"" <> unit <> "\"")
+                {Map.put(Map.put(sofar, opened, header), i, indent_of(code) <> tests), opened}
+              end
+            _ -> {sofar, opened}
+          end
+        end
+      end)
+      if made == nothing do text else Enum.join(Enum.map(Enum.with_index(lines), fn {line, i} -> Map.get(made, i, line) end), "\n") end
+    end
+  end
+  def indent_of(line: string): string do String.slice(line, 0, String.length(line) - String.length(String.trim_leading(line))) end
+
+  # The import that gives a module, without the module it names in a file of
+  # several, and the functions its documentation has examples of.
+  def found(brought: list[string], path: string, module: string, given: fn[string, result[string, string]]): tuple[string, list[string]] do
+    nothing: list[string] = []
+    Enum.reduce(brought, {"", nothing}, fn target, {before, names} ->
+      if before != "" do {before, names} else
+        file0 = resolved(path, target)
+        {within, name} = AlchemModules.within(file0)
+        file = if within == "" do file0 else within end
+        if file == "" do {before, names} else
+          case unit_of(file, module, given) do
+            error(_) -> {before, names}
+            ok(text) -> {if within == "" do target else String.slice(target, 0, String.length(target) - String.length(name) - 5) end, Enum.map(documents(text), fn d -> d.name end)}
+          end
+        end
+      end
+    end)
+  end
+
+  # What a text imports, as it writes it.
+  def targets(text: string): list[string] do
+    Enum.flat_map(AlchemModules.headed_lines(text), fn line -> Enum.map(Regex.scan(~r/(?:^|\s)import\s+"([^"]+)"/, line), fn m -> Enum.at(m, 1, "") end) end)
+  end
+  # The file an import of the file at path names, from the root; "" for one
+  # of a package that is not in the package cache.
+  def resolved(path: string, target: string): string do
+    if not String.contains?(target, "@") do absolute(AlchemModules.beside(Path.dirname(absolute(path)), target)) else
+      [package, rest] = String.split(target, "@", [parts: 2])
+      case String.split(rest, "/", [parts: 2]) do
+        [version, file] ->
+          case AlchemFetch.cached(package, version) do
+            some({directory, _}) -> absolute(directory <> "/" <> file)
+            none -> ""
+          end
+        _ -> ""
+      end
+    end
+  end
+  # A path from the root, with / (C:/... on Windows).
+  def absolute(path: string): string do String.replace(Path.expand(path), "\\", "/") end
+
+  # The counts of a file's lines without those of its examples, which are no
+  # code of its own (nor is what the examples have after its last line).
+  def code_counts(text: string, counts: map[integer, integer]): map[integer, integer] do
+    asked = Enum.flat_map(documents(text), fn d -> Enum.flat_map(d.examples, fn e -> Enum.map(e.asked ++ e.wanted, fn l -> l.at end) end) end)
+    whole = length(String.split(text, "\n"))
+    if asked == [] do counts else Map.new(Enum.filter(Map.to_list(Map.drop(counts, asked)), fn {line, _} -> line <= whole end)) end
+  end
+end

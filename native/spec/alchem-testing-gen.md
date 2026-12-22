@@ -162,7 +162,8 @@ first's runs end.
   `Gen.check(Gen.filter(Gen.bind(ga, fn v0 -> case v0 do a -> Gen.map(gb,
   fn v1 -> case v1 do b -> {v0, v1} end end) end end), fn {a, b} -> filter
   end), fn {a, b} -> body end, n)`.
-- `doctest Module` becomes one test for each function of that module
+- `doctest Module`, where the compiler is given one (`alchem` gives it the
+  tests themselves, *Doctests* below), becomes one test for each function of that module
   whose `@doc` holds examples (`alx>` lines, `...>` continuations, the
   lines up to a blank one as the result), named `doctest
   Module.function/arity`, each example `assert((source) == (result))` or
@@ -321,8 +322,8 @@ Not as the pinned command line:
   text is the same (upstream holds each file's output back until the files
   before it have printed theirs); a run takes longer.
 - **An entry that is a directory** (a project, whose `main.alc` upstream
-  takes) is not taken by `run`, `build` and `check`: the entry has to end
-  in `.alc` (a file, or a file of a package as the bundler reads one).
+  takes) is refused by `run` and `build`, which say the file to name, and is
+  every `.alc` file under it to `check`.
 - **The other commands** of the pinned command line have no counterpart:
   `fmt` needs upstream's formatter (`compiler/format.go`: its parser with
   comments kept, and a printer); `alx` a shell that keeps the definitions
@@ -332,6 +333,32 @@ Not as the pinned command line:
   `agent-install` and `docs` the texts of upstream's `guide` package and
   the documentation it reads from sources; `version` names upstream's
   compiler and its Go toolchain.
+
+## Doctests
+
+`alchem` does not leave a `doctest` line to the compiler
+(`tools/alchem-doctest.alc`): the examples are code, and what is wrong in
+one is said as it is of any other. A file of tests reads with, in the place
+of `doctest M`, one test for each function of `M` with examples in its
+`@doc`, all on that line, each a call of a module made of the examples,
+which the file imports. That module is within the file documented, as the
+modules of a file of several are (`AlchemModules.within`):
+`m.alc/M_doctests.HEX.alc`, `HEX` the path of the file of the
+tests, whose imports the examples may use. Its text
+(`AlchemDoctest.written`) has as many lines as the file documented, blank
+but for the examples, each on its own line and at its own column:
+
+    @doc """                          def example_0() do
+        alx> M.parsed("12x")         assert((M.parsed("12x")) === (
+        {12, "x"}                         {12, "x"})); :ok end
+    """
+
+So the checker's messages, a failing assertion and a trace name the example
+with no map of places. What is to stand on no line of the file (the imports,
+and the `rescue` that takes an exception whose message ends in `...`) comes
+after its last. The report of `-cover` leaves those lines out
+(`AlchemDoctest.code_counts`). A module that no import gives stays a
+`doctest` line, which the checker refuses there.
 
 ## Documents written as sigils
 

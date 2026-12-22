@@ -5,6 +5,7 @@ Flags precede entry paths. `alchem <command> --help` describes that command.
 ```sh
 alchem check examples/system/main.alc
 alchem check --json examples/system/main.alc
+alchem check examples/system
 alchem fmt --check examples/system
 alchem fmt examples/system
 alchem build -o system examples/system/main.alc
@@ -12,7 +13,7 @@ alchem build --json examples/system/main.alc
 alchem test --timeout 10s examples/testing
 ```
 
-The entry of `check`, `build` and `run` is one `.alc` file; a directory is refused (`source must have .alc extension`). `alchem build` builds for the system it runs on: `--target` takes that system's `os/arch` alone, as an installed compiler for each system is released. `alchem check` reports compile errors without building, so its entry may also be a library: a module without `main` that other files import. `alchem build` and `alchem run` need a `main` (`missing main/0`). `alchem run` passes an interrupt or a request to terminate on to the program it started and waits for it, so ending `alchem run` ends the program; one that has not gone five seconds later is killed.
+The entry of `check`, `build` and `run` is one `.alc` file, of the project or of a package (`host/owner/repo@v1.2.3/lib/name.alc`, see [modules](modules.md#running-a-file-of-a-package)). `alchem check` of a directory checks every `.alc` file under it but those in `.git` and `artifacts`, as `alchem fmt` finds them, and says each thing wrong once, in the file it is in, though every file that imports that one is refused for it. `build` and `run` make one program and name the file to give instead (`app is a directory: build takes the file of the program, as in alchem build app/main.alc`). Every module of a file is checked, whether the program names it or not. `alchem build` builds for the system it runs on: `--target` takes that system's `os/arch` alone, as an installed compiler for each system is released. `alchem check` reports compile errors without building, so its entry may also be a library: a module without `main` that other files import. `alchem build` and `alchem run` need a `main` (`missing main/0`). `alchem run` passes an interrupt or a request to terminate on to the program it started and waits for it, so ending `alchem run` ends the program; one that has not gone five seconds later is killed.
 
 `alchem fmt` rewrites files into one layout: two-space indentation, one declaration group after another, and long collections split one item per line. Strings and sigils written as heredocs (`"""`, `~S"""`, `~s"""` and other sigil letters) stay heredocs, their lines indented to the code around them; whatever follows a heredoc in the same expression stays on the line of its closing quotes. A one-line sigil keeps the delimiters it was written with.
 

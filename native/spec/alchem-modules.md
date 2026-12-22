@@ -197,6 +197,7 @@ compiler's rules:
 - `alchem check` of a module with no `main` checks it through a program of
   its own in a temporary folder; the lock it is held to, and adds to, is the
   one beside the module, and it makes none.
+- A file in a package cache has no lock.
 - An entry written as a package file, `alchem-bundle
   host/owner/repo@v1.2.0/tools/dev.alc`, runs a program the package carries;
   it keeps no lock file.

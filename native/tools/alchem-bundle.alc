@@ -66,8 +66,10 @@ defmodule Bundler do
   def clean(path: string): string do
     lettered = drive(path)
     if lettered != "" do lettered <> clean_rooted(String.replace(binary_part(path, 2, byte_size(path) - 2), "\\", "/")) else
-      # (lib\main.alc on Windows; a share's path, \\host, is left.)
-      clean_rooted(if system() == "windows" and not String.starts_with?(path, "\\\\") do String.replace(path, "\\", "/") else path end)
+      # (lib\main.alc on Windows, where a share's path, \\host\share, keeps
+      # both the signs it starts with.)
+      plain = if system() == "windows" do String.replace(path, "\\", "/") else path end
+      if system() == "windows" and String.starts_with?(plain, "//") do "/" <> clean_rooted(plain) else clean_rooted(plain) end
     end
   end
   def clean_rooted(path: string): string do
@@ -583,6 +585,12 @@ defmodule Bundler do
     end
   end
 
+  # Whether a file is one of a package kept in a cache, which has no lock.
+  def packaged?(path: string): boolean do
+    root = cache_root()
+    if root != "" and String.starts_with?(path, clean(root <> "/packages") <> "/") do true else String.starts_with?(path, clean(go_cache()) <> "/") end
+  end
+
   # Check the packages against alchem.lock beside entry and add those it
   # lacks. Its other lines are left: they are of other entries of the
   # folder, or of this one as it was. With locked nothing is written. A
@@ -590,7 +598,7 @@ defmodule Bundler do
   # the lock there is, and makes none.
   def sync(entry: string, packages: map[string, string], locked: boolean, program: boolean): result[integer, string] do
     path = directory(entry) <> "alchem.lock"
-    if Enum.empty?(Map.keys(packages)) do ok(0) else
+    if Enum.empty?(Map.keys(packages)) or packaged?(entry) do ok(0) else
       if not program and not File.exists?(path) do
         name = String.replace(Enum.at(sort(Map.keys(packages)), 0, ""), " ", "@")
         if locked do error("no alchem.lock beside " <> entry <> " has an entry for " <> name <> "; a program that imports it makes one") else ok(0) end

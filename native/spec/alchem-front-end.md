@@ -108,9 +108,9 @@ module, a call of a module the file does not import (after `Qualify`
 names a module's own types under it) or of another module's private
 function, and the arity of a call of another module's function
 (`ResolveArities`). Before that, a program with macros or a `use` is
-expanded as `ExpandMacros` expands it (below). A program with a `require`
-or a `doctest` is not followed past its files, since the steps those take
-(the requirements of `loadProjectAs`, `documented`) are not here. Paths are
+expanded as `ExpandMacros` expands it (below). A
+`require` of anything but `"alchem"` is refused. The examples of a `doctest`
+are files of the program (`tools/alchem-doctest.alc`). Paths are
 kept with `/` and shown with the system's separators, as Go's `filepath`
 shows them.
 
@@ -159,8 +159,7 @@ more than one arity named by the one they fit (`ResolveArities`), and the
 types, protocols and modules the program takes over. Before that, the one
 check `ExpandMacros` makes of a program without macros: only a macro takes
 a `do ... end` block; a program with macros or a `use` once they are
-expanded. A program with a `require` or a `doctest` is not followed to its
-end. `scripts/loaded-dump.alc` writes it,
+expanded. `scripts/loaded-dump.alc` writes it,
 and `scripts/pinned-loaded.py` builds the pinned loader to write the same:
 the pinned module copied from the module cache with only an exported entry
 to the loader added and a test before the checker, so that it stops where

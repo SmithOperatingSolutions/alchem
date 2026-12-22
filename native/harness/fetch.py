@@ -204,6 +204,7 @@ MAIN = 'defmodule Main do\n  import "example.test/lib@v0.1.0/lib/live.alc"\n\n  
 TAGGED = {
     'tagged.alc': 'defmodule Tagged do\n  def parsed(text: string): integer do\n    case Base.decode64(text) do\n      {:ok, raw} -> byte_size(raw)\n      :error -> -1\n    end\n  end\n\n'
                   '  def held(): integer do\n    {:ok, agent} = Agent.start(fn -> 7 end)\n    Agent.get(agent, fn n -> n end)\n  end\nend\n',
+    'tool.alc': 'defmodule Tool do\n  import "tagged.alc"\n\n  def main() do\n    IO.puts("#{Tagged.held()} #{inspect(System.argv())}")\n  end\nend\n',
     'broken.alc': 'defmodule Broken do\n  def bad(): integer do\n    "x"\n  end\nend\n',
     'version.alc': 'defmodule Version do\n  import "example.test/lib@v0.1.0/lib/live.alc"\n\n  struct Version do\n    major: integer\n  end\n\n'
                    '  def greeted(): string do Live.greet("version") end\nend\n',
@@ -347,6 +348,37 @@ def folder_lock(base, cache, run):
         (tests / 'alchem.lock').unlink()
 
 
+def package_entries(base, run):
+    """run, build and check of a file of a package, named as an import names
+    it: fetched where it is not kept yet, checked and said wrong as a file
+    is, with no lock and nothing left where the command is run."""
+    folder = base / 'entries'
+    folder.mkdir()
+    package = 'example.test/tagged@v1.0.0/'
+    settings = {'ALCHEM_CACHE': str(base / 'cache-entries')}
+    assert run(folder, ['run', package + 'tool.alc', '--', 'a', 'b'], **settings) == (0, '7 ["a", "b"]\n', ''), run(folder, ['run', package + 'tool.alc', '--', 'a', 'b'], **settings)
+    assert run(folder, ['check', package + 'tool.alc'], **settings) == (0, '', '')
+    assert run(folder, ['check', '--locked', package + 'tagged.alc'], **settings) == (0, '', '')
+    assert list(folder.iterdir()) == [], list(folder.iterdir())
+    assert run(folder, ['build', package + 'tool.alc'], **settings) == (0, '', '') and [p.name for p in folder.iterdir()] == ['tool'], list(folder.iterdir())
+    done = subprocess.run([str(folder / 'tool')], capture_output=True, text=True, timeout=300)
+    assert (done.returncode, done.stdout, done.stderr) == (0, '7 []\n', ''), done
+    for command in ('check', 'build', 'run'):
+        status, out, err = run(folder, [command, package + 'broken.alc'], **settings)
+        assert status == 1 and ('broken.alc:3:5: expected integer, found string' if command == 'check' else 'broken.alc:1:1: missing main/0') in err, (command, status, out, err)
+        status, out, err = run(folder, [command, package + 'nothing.alc'], **settings)
+        assert status == 1 and 'nothing.alc: no such file or directory' in err, (command, status, out, err)
+        status, out, err = run(folder, [command, 'example.test/tagged@v9.9.9/tool.alc'], **settings)
+        assert status == 1 and err.startswith('fetch example.test/tagged@v9.9.9: ') and '404 Not Found' in err, (command, status, out, err)
+    # A cache folder named from where the command is run.
+    (folder / 'uses.alc').write_text('defmodule Uses do\n  import "' + package + 'tagged.alc"\n\n  def main() do\n    IO.inspect(Tagged.held())\n  end\nend\n')
+    for command, printed in (('check', ''), ('run', '7\n')):
+        assert run(folder, [command, 'uses.alc'], ALCHEM_CACHE='../cache-entries') == (0, printed, ''), run(folder, [command, 'uses.alc'], ALCHEM_CACHE='../cache-entries')
+    (folder / 'uses.alc').unlink()
+    (folder / 'alchem.lock').unlink()
+    assert not list((base / 'cache-entries').rglob('alchem.lock')) and [p.name for p in folder.iterdir()] == ['tool'], list(folder.iterdir())
+
+
 def verify(compiler):
     spec = spec_from_file_location('build_alchem', ROOT / 'scripts/build-alchem.py')
     builder = module_from_spec(spec)
@@ -439,6 +471,7 @@ def verify(compiler):
             status, out, err = run(first, ['test', 'first_test.alc'], ALCHEM_CACHE=str(base / 'cache-first-test'))
             assert status == 0 and '1 test, 0 failures' in out, (status, out, err)
             folder_lock(base, cache, run)
+            package_entries(base, run)
             # One that cannot be fetched is asked for once.
             Served.asked.clear()
             (first / 'absent.alc').write_text(FIRST['main.alc'][0].replace('tagged@v1.0.0', 'tagged@v9.9.9'))
