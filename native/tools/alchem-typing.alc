@@ -12,9 +12,11 @@ defmodule AlchemTyping do
   # tree), over the program as the loader gives it (AlchemCheck.program).
   #
   # It follows the pinned checker in its order, and where it reaches what
-  # is not followed here it stops: the outcome is then skip, and nothing is
-  # said, so that what is found is the pinned checker's first problem. A
-  # problem is {"found", "line:column: message"}; a stop {"skip", why}.
+  # is not followed here it stops: a program it has not read to the end is
+  # refused there, not built unchecked (#607). A problem is {"found",
+  # "line:column: message"}; a stop {"skip", "line:column: message"}, which
+  # ends a trial typing too, where a problem says only that a type does not
+  # fit.
   # Inside a function a problem that has left a block is "open" or "shut"
   # instead of "found" (mark), by whether that block's type was settled.
 
@@ -541,7 +543,7 @@ defmodule AlchemTyping do
 
   def found(e: AlchemJson.J, message: string): result[tuple[string, Flow], tuple[string, string]] do error(at(e, message)) end
 
-  def skip(why: string): tuple[string, string] do {"skip", why} end
+  def skip(e: AlchemJson.J, message: string): tuple[string, string] do {"skip", elem(at(e, message), 1)} end
 
   # A context whose type is still open: the value an if, case, try or for
   # is to produce, or the result of a function written in place.
@@ -1523,7 +1525,7 @@ defmodule AlchemTyping do
             end
           none -> error(at(j, "tuple pattern arity/type mismatch"))
         end
-      _ -> error(skip("pattern " <> kind))
+      _ -> error(skip(j, "a pattern of this form is not checked here: write it as a case arm of its own"))
     end
     end
   end
@@ -3241,7 +3243,7 @@ defmodule AlchemTyping do
       "unmatched" -> unmatched(c, e, scope, want, st, f)
       "sigil" -> sigil(c, e, scope, want, f)
       "try" -> attempt(c, e, scope, want, st, f)
-      kind -> error(skip("expression " <> kind))
+      _ -> error(skip(e, "an expression of this form is not checked here: bind its parts to names first"))
     end
   end
 
@@ -6840,7 +6842,7 @@ defmodule AlchemTyping do
           if problem != "" do error(at(p, problem)) else ok({tx(p, "Type"), plain}) end
         else
           case thrown do
-            none -> error(skip("a catch arm whose thrown values are not all followed"))
+            none -> error(skip(p, "cannot infer the type of what this catch takes; write it, as in value: string ->"))
             some([]) ->
               case kind do
                 "literal" -> ok({tx(g(p, "Value"), "Kind"), p})
@@ -15868,7 +15870,7 @@ defmodule AlchemTyping do
     kind = tx(s, "Kind")
     declared = tx(s, "Declared")
     message = if declared != "" do well_formed(c, declared, c.vars) else "" end
-    if not (kind in ["bind", "output", "assert", "call", "yield", "return", "case", "if"]) do error(skip("statement " <> kind)) else
+    if not (kind in ["bind", "output", "assert", "call", "yield", "return", "case", "if"]) do error(skip(s, "a statement of this form is not checked here")) else
       if message != "" do error(at(s, message)) else
         if kind == "return" and f.yielding do error(at(s, "return cannot be used inside an if or case that produces a value")) else
           expected = if kind == "bind" do (if declared != "" do declared else bound_result(c, s, scope, f) end) else
@@ -16323,7 +16325,7 @@ defmodule AlchemTyping do
   def reachable(c: Ctx, s: AlchemJson.J, typ: string, scope: map[string, string]): result[list[AlchemJson.J], tuple[string, string]] do
     # (The clause read as Elixir's over an option, as option_arms reads it.)
     case pattern(c, bound_option(c, s, typ), typ, scope, scope) do
-      error(_) -> error(skip("a with clause whose pattern is not of the value's type"))
+      error(stop) -> error(stop)
       ok({clause, _}) ->
         # (A clause with a guard may refuse any value its pattern takes.)
         start: tuple[list[list[Pat]], list[AlchemJson.J]] = {if not null?(s, "Else") do Enum.take([[clause]], 0) else [[clause]] end, none_json()}
@@ -16716,7 +16718,7 @@ defmodule AlchemTyping do
 
   def located(path: string, stop: tuple[string, string]): tuple[string, string] do
     {kind, message} = stop
-    if stop_tag(kind) == "skip" do stop else {"found", path <> ":" <> message} end
+    {if stop_tag(kind) == "skip" do "skip" else "found" end, path <> ":" <> message}
   end
 
   # The library's types but those of a module the program's own takes the
@@ -16729,7 +16731,9 @@ defmodule AlchemTyping do
   end
 
   # The program's types, its own after the builtin ones; or why they are
-  # not followed here, or the problem declare finds.
+  # not followed here, or the problem declare finds. (A type named after a
+  # library module is the program's where its module takes that module's
+  # place, and refused before this otherwise: reserved_type.)
   def declare(program: AlchemJson.J, t: Tables): result[tuple[map[string, Decl], map[string, tuple[string, integer]]], tuple[string, string]] do
     builtin = library_kept(t.builtin, texts(program, "Replaced"))
     builtin_types = Map.new(Enum.map(builtin, fn d -> {d.name, d} end))
@@ -16741,7 +16745,7 @@ defmodule AlchemTyping do
         ok({types, variants}) ->
           d = decl_of(j)
           if Map.has_key?(types, d.name) do error(located(tx(j, "Source"), at(j, "duplicate type " <> d.local))) else
-            if d.kind == "extern" or reserved?(d.local) do error(skip("type " <> d.local)) else
+            if d.kind == "extern" do error(located(tx(j, "Source"), at(j, "extern is no longer in the language"))) else
               ok({Map.put(types, d.name, d), Enum.reduce(Enum.with_index(d.variants), variants, fn {v, i}, vs -> Map.put(vs, d.name <> "." <> v.name, {d.name, i}) end)})
             end
           end
@@ -17338,7 +17342,7 @@ defmodule AlchemTyping do
               some(wanted) ->
                 if length(params) != length(its(wanted, "Params")) do error(located(tx(fun, "Source"), at(fun, key <> " takes " <> Integer.to_string(length(its(wanted, "Params"))) <> " arguments, not " <> Integer.to_string(length(params))))) else
                   if tx(wanted, "Type") != tx(fun, "Type") and tx(wanted, "Type") != "void" and not untyped?(fun) do error(located(tx(fun, "Source"), at(fun, key <> " returns " <> describe_type(tx(wanted, "Type")) <> ", not " <> describe_type(tx(fun, "Type"))))) else
-                    if params == [] do error(skip("a protocol function of no parameters")) else
+                    if params == [] do error(located(tx(fun, "Source"), at(fun, key <> " takes no arguments, so nothing says whose implementation is called"))) else
                       target = tx(hd(params), "Type")
                       others = Map.get(made, key, none_json())
                       if Enum.any?(others, fn other -> tx(hd(its(other, "Params")), "Type") == target end) do error(located(tx(fun, "Source"), at(fun, protocol <> " is already implemented for " <> tx(fun, "For")))) else
@@ -17369,9 +17373,7 @@ defmodule AlchemTyping do
         filled = Map.new(Enum.map(Map.to_list(declared), fn {key, w} -> {key, protocol_filled(w, Map.get(made, key, none_json()))} end))
         case lacking do
           [] -> ok({filled, made})
-          [{first, name}] -> error(located(tx(first, "Source"), at(first, "the implementation of " <> tx(first, "Protocol") <> " for " <> tx(first, "For") <> " lacks " <> name)))
-          # The pinned checker names one of them, in no order.
-          _ -> error(skip("several implementations that lack a function"))
+          [{first, name} | _] -> error(located(tx(first, "Source"), at(first, "the implementation of " <> tx(first, "Protocol") <> " for " <> tx(first, "For") <> " lacks " <> name)))
         end
     end
   end
@@ -17476,8 +17478,8 @@ defmodule AlchemTyping do
   # followed here.
   def problem(program: AlchemJson.J): option[string] do
     case elem(outcome_noted(program), 0) do
-      {"found", message} -> some(message)
-      _ -> none
+      {"clean", _} -> none
+      {_, message} -> some(message)
     end
   end
 
@@ -17486,8 +17488,8 @@ defmodule AlchemTyping do
   def problem_tagged(program: AlchemJson.J): tuple[option[string], list[Note]] do
     {said, notes} = outcome_noted(program)
     case said do
-      {"found", message} -> {some(message), notes}
-      _ -> {none, notes}
+      {"clean", _} -> {none, notes}
+      {_, message} -> {some(message), notes}
     end
   end
 
@@ -17532,14 +17534,15 @@ defmodule AlchemTyping do
       name = tx(j, "Name")
       local = tx(j, "Local")
       own = Enum.any?(replaced, fn module -> name == module or String.starts_with?(name, module <> ".") end)
-      if elem(sofar, 0) != "clean" or name in seen do {seen, if elem(sofar, 0) == "clean" do {"skip", "duplicate type " <> local} else sofar end} else
+      if elem(sofar, 0) != "clean" or name in seen do {seen, if elem(sofar, 0) == "clean" do {"twice", local} else sofar end} else
         if reserved?(local) and not own do {seen, located(tx(j, "Source"), at(j, "type name " <> local <> " is reserved for the builtin " <> local <> " functions"))} else {[name | seen], sofar} end
       end
     end)
     said
   end
 
-  # What the walk ends in: {"found", message}, {"skip", why} or {"clean", ""}.
+  # What the walk ends in: {"found", message}, {"skip", message} where it
+  # stops, or {"clean", ""}.
   def outcome_noted(written: AlchemJson.J): tuple[tuple[string, string], list[Note]] do
     AlchemJson.mark("tables<")
     # (The library's tables are read once for all the walks.)
@@ -17765,14 +17768,18 @@ defmodule AlchemTyping do
     {%Ctx{w | names: names, functions: Map.put(w.functions, tx(now, "Name"), now)}, count}
   end
 
+  def extern_stop(fun: AlchemJson.J): tuple[string, string] do located(tx(fun, "Source"), at(fun, "extern is no longer in the language")) end
+
   def outcome(t: Tables, program: AlchemJson.J, holder: agent[list[Note]], names: map[string, list[string]], gathering: boolean, backward: boolean): tuple[string, string] do
     functions = Enum.map(its(program, "Functions"), fn fun -> inferred(fun, arg_unions(program, fun, names)) end)
     named = reserved_type(program)
     # A module that takes a retiring library module's name (Replaced) is
     # walked as any other: its notes are what the compiler is given for
     # {:ok, pid} = Agent.start(...) and the like, and its types are its own
-    # (reserved_type). Only an extern is not followed.
-    if elem(named, 0) == "found" do named else if Enum.any?(functions, fn fun -> tx(fun, "Extern") != "" end) do {"skip", "an extern (AlchemCheck.extern_problem)"} else
+    # (reserved_type). Only an extern is not followed
+    # (AlchemCheck.extern_problem says what to write in its place).
+    externs = Enum.filter(functions, fn fun -> tx(fun, "Extern") != "" end)
+    if elem(named, 0) == "found" do named else if externs != [] do extern_stop(hd(externs)) else
       case protocols(program, functions) do
         error(stop) -> stop
         ok({declared, implementations}) ->

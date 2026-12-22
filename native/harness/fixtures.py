@@ -1634,6 +1634,25 @@ def verify(compiler, part=None):
             done = subprocess.run([str(alchem), 'check', 'b.alc'], capture_output=True, text=True, cwd=work, env=fenv, timeout=600)
             assert done.returncode != 0 and f'{files}/broken.alc:3:' in done.stdout + done.stderr and 'E_COMPILE' not in done.stdout + done.stderr, done
 
+        def refused_doctested():
+            # A test file with a doctest is checked as one without (#607):
+            # what is wrong in a test, in a function of the file or in the
+            # module documented is said where it is, by test and by check.
+            work = base / 'work' / 'refused_doctested'
+            work.mkdir(parents=True)
+            module = 'defmodule M do\n  @doc """\n  Doubles.\n\n      alx> M.double(2)\n      4\n  """\n  def double(n: integer): integer do n * 2 end\nend\n'
+            tests = 'defmodule MTest do\n  import "m.alc"\n  doctest M\n\n  def helper(): integer do 3 end\n\n  test "t" do\n    assert M.double(helper()) == 6\n  end\nend\n'
+            for changed, place in [(('m_test.alc', 'M.double(helper())', 'String.length(helper())'), 'm_test.alc:8:26: expected string, found integer'),
+                                   (('m_test.alc', 'do 3 end', 'do "3" end'), 'm_test.alc:5:28: expected integer, found string'),
+                                   (('m_test.alc', '== 6', '== six'), 'm_test.alc:8:34: undefined binding six'),
+                                   (('m.alc', 'n * 2', 'n * two'), 'm.alc:8:42: undefined binding two')]:
+                name, before, after = changed
+                for file, text in (('m.alc', module), ('m_test.alc', tests)):
+                    (work / file).write_text(text.replace(before, after) if file == name else text)
+                for command in ('test', 'check'):
+                    done = subprocess.run([str(alchem), command, 'm_test.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
+                    assert done.returncode == 1 and place in done.stdout + done.stderr and 'E_COMPILE' not in done.stdout + done.stderr, (command, place, done)
+
         def written_keys():
             # A record's key that is no name is written by inspect and
             # JSON.encode! as Elixir writes it ("a b": 1, Ab: 2.5, do: "d",
@@ -1736,7 +1755,7 @@ def verify(compiler, part=None):
         checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_dotted, refused_not_lists, refused_indexed, refused_big, kept_nil, refused_atom_names, refused_builtins, refused_raised, refused_fetch_mixed, refused_fetch_apart, together, regexes, flunk_marks, fetched, kv, written_keys]
         checked += [refused_tuples]
         checked += [refused_apart, refused_defaults, refused_calendar]
-        checked += [refused_unwritten, refused_signed, refused_asked, refused_scripts]
+        checked += [refused_unwritten, refused_signed, refused_asked, refused_scripts, refused_doctested]
 
         # alchem fmt over the repository's own programs
         # (harness/formatted.py): each formatted in one pass that --check

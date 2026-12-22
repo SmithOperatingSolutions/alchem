@@ -309,11 +309,6 @@ defmodule Main do
   def steps() do
     show(fn ->
       s = 0
-      inspect(1..5//s, pretty: true)
-    end)
-
-    show(fn ->
-      s = 0
       inspect(Enum.to_list(1..5//s), pretty: true)
     end)
 
@@ -324,7 +319,7 @@ defmodule Main do
 
     show(fn ->
       s = 0
-      inspect(for x <- 1..5//s, do: x, pretty: true)
+      inspect(for(x <- 1..5//s, do: x), pretty: true)
     end)
 
     show(fn ->
@@ -335,11 +330,6 @@ defmodule Main do
     show(fn ->
       s = 0
       inspect(Enum.sum(1..5//s), pretty: true)
-    end)
-
-    show(fn ->
-      s = 0
-      inspect(3 in 1..5//s, pretty: true)
     end)
 
     show(fn ->
