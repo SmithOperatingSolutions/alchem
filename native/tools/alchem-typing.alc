@@ -19633,7 +19633,8 @@ defmodule AlchemTyping do
     {again2, notes2} = if never do walked(t, program, known2, false, false) else {again1, notes1} end
     helped = not waiting or elem(again2, 0) == "clean"
     {known, again3, notes} = if helped do {known2, again2, notes2} else {known0, again0, notes0} end
-    again = {elem(again3, 0), if elem(again3, 0) == "found" and String.contains?(elem(again3, 1), ", found ") do elem(again3, 1) <> several_said(program, known, elem(again3, 1)) else elem(again3, 1) <> unlearned_said(elem(again3, 1)) end}
+    again4 = {elem(again3, 0), if elem(again3, 0) == "found" and String.contains?(elem(again3, 1), ", found ") do elem(again3, 1) <> several_said(program, known, elem(again3, 1)) else elem(again3, 1) <> unlearned_said(elem(again3, 1)) end}
+    again = if elem(again4, 0) != "found" do again4 else {"found", types_said(program, known, elem(again4, 1))} end
     {again, Enum.filter(notes, fn n ->
       case n do
         Note.tagged(_, _, _, _, _) -> true
@@ -19665,12 +19666,66 @@ defmodule AlchemTyping do
           none -> [tx(fun, "Name")]
         end
         own = shapes_of_names(names, "shapes:", 1)
-        written = Enum.uniq(Enum.flat_map(members, fn m -> Map.get(own, m, none_strings()) end))
+        given = ends_given(its(program, "Functions"), names, turns)
+        called = Enum.flat_map(members, fn m -> Enum.map(Map.get(given, m, none_strings()), fn entry -> List.last(String.split(entry, "\u{1F}"), "") end) end)
+        written = Enum.uniq(Enum.flat_map(members, fn m -> Map.get(own, m, none_strings()) end) ++ called)
+        built = Enum.filter(shapes_merged(written), fn sh -> same_built?(sh, sh) end)
         shapes = Enum.filter(shapes_merged(written), fn sh -> String.starts_with?(sh, "{:") end)
         apart = Enum.filter(shapes, fn sh -> Enum.any?(shapes, fn o -> o != sh and shape_tag(o) == shape_tag(sh) and length(shape_fields(o)) == length(shape_fields(sh)) end) end)
         twice = if apart == [] do [] else Enum.filter(written, fn sh -> shape_tag(sh) == shape_tag(hd(apart)) and length(shape_fields(sh)) == length(shape_fields(hd(apart))) end) end
+        if length(built) > 1 and same_built?(hd(built), Enum.at(built, 1, "")) do builds_said(local_name(fun), Enum.filter(written, fn sh -> same_built?(sh, hd(built)) end)) else
         if length(twice) < 2 do "" else "; " <> local_name(fun) <> " gives " <> Enum.join(twice, " and ") <> ": declare a type that holds both values, @type value :: ... | ..., and write it in what the function gives, @spec " <> local_name(fun) <> "(...) :: {" <> shape_tag(hd(twice)) <> ", value()}" end
+        end
       _ -> ""
+    end
+  end
+  # What to write of a function that gives tuples, lists or maps one part
+  # of which is of types no one type holds: those it gives, and the @spec
+  # with a type for that part.
+  def builds_said(name: string, given: list[string]): string do
+    {head, parts} = split(hd(given))
+    spelled = Enum.map(Enum.with_index(parts), fn {_, i} ->
+      held = Enum.reduce(tl(given), Enum.at(parts, i, ""), fn t, sofar -> field_joined(sofar, Enum.at(elem(split(t), 1), i, "")) end)
+      if held == "" do "value()" else type_said(unmarked(held)) end
+    end)
+    whole = case head do
+      "tuple" -> "{" <> Enum.join(spelled, ", ") <> "}"
+      "list" -> "[" <> hd(spelled) <> "]"
+      _ -> "%{" <> Enum.join(spelled, " => ") <> "}"
+    end
+    "; " <> name <> " gives " <> Enum.join(Enum.map(given, fn t -> type_said(unmarked(t)) end), " and ") <> ": declare a type that holds both values, @type value :: ... | ..., and write it in what the function gives, @spec " <> name <> "(...) :: " <> whole
+  end
+  # A type as Elixir writes it.
+  def type_said(t: string): string do
+    {head, parts} = split(t)
+    said = Enum.map(parts, fn p -> type_said(p) end)
+    case head do
+      "tuple" -> "{" <> Enum.join(said, ", ") <> "}"
+      "list" -> "[" <> Enum.join(said, "") <> "]"
+      "map" -> "%{" <> Enum.join(said, " => ") <> "}"
+      "option" -> Enum.join(said, "") <> " | nil"
+      "string" -> "String.t()"
+      _ -> if t in ["integer", "float", "boolean", "atom"] do t <> "()" else t end
+    end
+  end
+  # A message with no name in it that the checker made: a union it wrote
+  # into a module by its shapes, and a type variable, a1, it gave a
+  # parameter as what it is.
+  def types_said(program: AlchemJson.J, names: map[string, list[string]], message: string): string do
+    functions = its(program, "Functions")
+    last_line = fn(source: string): integer do Enum.reduce(functions, 0, fn fun, most -> if tx(fun, "Source") == source do max(most, num(fun, "Line")) else most end end) end
+    # (Those stand after the functions of their module.)
+    made = Enum.filter(its(program, "Types"), fn d -> truth(d, "Tagged") and Regex.match?(~r/_(result|item|arg|value)_*$/, tx(d, "Name")) and String.contains?(message, tx(d, "Name")) and num(d, "Line") > last_line.(tx(d, "Source")) end)
+    shaped = Enum.reduce(made, message, fn d, sofar -> String.replace(sofar, tx(d, "Name"), "(" <> Enum.join(Enum.map(its(d, "Variants"), fn v -> variant_said(v) end), " | ") <> ")") end)
+    variable = Regex.match?(~r/(expected|found|match|matches) [^:]*\b[af][0-9]+(_[0-9]+)?\b/, shaped) and not Regex.match?(~r/type variable/, shaped)
+    if not variable do shaped else
+      Regex.replace(~r/\b[af][0-9]+(_[0-9]+)?\b/, shaped, "the type each call gives") <> "; write the type of the parameter it is given, name: type"
+    end
+  end
+  def variant_said(v: AlchemJson.J): string do
+    fields = Enum.map(its(v, "Fields"), fn f -> tx(f, "Type") end)
+    if tx(v, "Tag") == "" do Enum.join(fields, ", ") else
+      if fields == [] do atom_text(tx(v, "Tag")) else "{" <> Enum.join([atom_text(tx(v, "Tag")) | fields], ", ") <> "}" end
     end
   end
   # The unions of shapes without those of a function whose parameter only
