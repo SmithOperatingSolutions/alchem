@@ -1606,6 +1606,28 @@ def verify(compiler, part=None):
             work, done = program('kept_docs', text, ['fmt'], None)
             assert done.returncode == 0 and (work / 'm.alc').read_text() == text, (done, (work / 'm.alc').read_text())
 
+        def kept_texts():
+            # What a string holds is printed as it is written, whatever code
+            # it reads as: every line of the programs of tests/elixir, in a
+            # raw heredoc of a file that is imported, and one in forty of
+            # them in a heredoc and in a string over many lines, whose
+            # escapes take the compiler much longer to read.
+            lines = list(dict.fromkeys(line.rstrip() for path in sorted((ROOT / 'tests/elixir').glob('*.exs')) for line in path.read_text().split('\n')))
+            lines = [line for line in lines if line and '"""' not in line and all(c >= ' ' or c == '\t' for c in line)]
+            assert len(lines) > 10000, len(lines)
+            plain = [line.replace('\\', '\\\\').replace('#{', '\\#{') for line in lines]
+            nl = '\n'
+            module = ('defmodule Held do\n  def raw() do\n    ~S"""\n' + nl.join('    ' + line for line in lines) + '\n    """\n  end\n\n  def plain() do\n    """\n'
+                      + nl.join('    ' + line for line in plain[::40]) + '\n    """\n  end\n\n  def quoted() do\n    "' + nl.join(plain[::40]).replace('"', '\\"') + '\n"\n  end\nend\n')
+            work = base / 'work' / 'kept_texts'
+            work.mkdir(parents=True)
+            (work / 'held.alc').write_text(module)
+            (work / 'm.alc').write_text('defmodule M do\n  import "held.alc"\n\n  def main() do\n    IO.write(Held.raw())\n    IO.write(Held.plain())\n    IO.write(Held.quoted())\n  end\nend\n')
+            done = subprocess.run([str(alchem), 'run', 'm.alc'], capture_output=True, cwd=work, env=env, timeout=600)
+            text = nl.join(lines) + nl + (nl.join(lines[::40]) + nl) * 2
+            wrong = [(a, b) for a, b in zip(done.stdout.decode().split(nl), text.split(nl)) if a != b][:3]
+            assert done.returncode == 0 and done.stdout == text.encode(), (done.returncode, wrong, done.stderr[-600:])
+
         def kept_spelled():
             work, done = program('kept_spelled', KEPT_SPELLED, ['fmt'], None)
             assert done.returncode == 0 and (work / 'm.alc').read_text() == KEPT_SPELLED, (done, (work / 'm.alc').read_text())
@@ -1776,7 +1798,7 @@ def verify(compiler, part=None):
         ran += [(lambda i=i: tests(i, True)) for i in range(len(parts) if counts and every else 0)]
         ran += [lambda: elixir(True)] if compares and counts and every else []
         checked = [(lambda path=path: check(path)) for path in alone]
-        checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_docs, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_dotted, refused_silent, refused_not_lists, refused_indexed, refused_big, kept_nil, refused_atom_names, refused_builtins, refused_raised, refused_fetch_mixed, refused_fetch_apart, together, regexes, flunk_marks, fetched, kv, written_keys]
+        checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_docs, kept_texts, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_dotted, refused_silent, refused_not_lists, refused_indexed, refused_big, kept_nil, refused_atom_names, refused_builtins, refused_raised, refused_fetch_mixed, refused_fetch_apart, together, regexes, flunk_marks, fetched, kv, written_keys]
         checked += [refused_tuples]
         checked += [refused_apart, refused_defaults, refused_calendar]
         checked += [refused_unwritten, refused_signed, refused_asked, refused_scripts, refused_doctested]

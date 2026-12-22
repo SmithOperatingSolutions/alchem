@@ -1240,6 +1240,142 @@ defmodule AlchemLexer do
         end
     end
   end
+  # What f, which reads and writes a file's text by its look, makes of the
+  # text with what strings, sigils and comments hold kept from it: that is
+  # no code, and a file's text says what it says (a string of "&IO.puts/1"
+  # was given as the function it names). The code of a \#{...} is code.
+  def outside_texts(text: string, f: fn[string, string]): string do
+    {held, pieces} = masked(text)
+    made = f.(held)
+    if made == held do text else unmasked(made, pieces) end
+  end
+  # The text as outside_texts gives it, for what is asked of a file by its
+  # look: whether it is a script, whether it has a main.
+  def code_of(text: string): string do elem(masked(text), 0) end
+  # The text with mark before each line that starts in a string or a sigil
+  # and reads as an import or a def, which the bundler, who reads lines,
+  # takes for neither.
+  def lines_held(text: string, mark: string): string do
+    if not String.contains?(text, "\"") or not Regex.match?(~r/(^|\n)[ \t]*(import[ \t]+"|def[ \t]+main|defmodule[ \t])/, text) do text else
+      Enum.join(Enum.map(Enum.zip(String.split(text, "\n"), String.split(code_of(text), "\n")), fn {line, code} ->
+        word = String.trim_leading(line)
+        reads = String.starts_with?(word, "import") or String.starts_with?(word, "def")
+        if reads and String.starts_with?(code, "\u{2}") do mark <> line else line end
+      end), "\n")
+    end
+  end
+  # The text with spaces for what strings, sigils and comments hold, each
+  # byte of the code where it stands: where a word of the code is looked
+  # for in it.
+  def code_placed(text: string): string do
+    {held, pieces} = masked(text)
+    unmasked(held, Enum.map(pieces, fn piece -> String.duplicate(" ", byte_size(piece)) end))
+  end
+  # The text with each line of what a string, a sigil or a comment holds as
+  # a mark, \u{2}N\u{3}, and those lines, the last first: every line, quote
+  # and bracket of a sigil stays where it stands.
+  def masked(text: string): tuple[string, list[string]] do
+    no_out: list[string] = []
+    no_pieces: list[string] = []
+    no_texts: list[tuple[string, boolean, integer]] = []
+    if String.contains?(text, "\u{2}") do {text, no_pieces} else
+      {out, pieces} = mask_code(text, 0, 0, no_out, no_pieces, 0, 0, no_texts)
+      {Enum.join(Enum.reverse(out), ""), pieces}
+    end
+  end
+  def unmasked(text: string, pieces: list[string]): string do
+    if pieces == [] do text else
+      held = Map.new(Enum.map(Enum.with_index(Enum.reverse(pieces)), fn {piece, i} -> {i, piece} end))
+      [first | rest] = String.split(text, "\u{2}")
+      Enum.join([first | Enum.map(rest, fn after ->
+        case String.split(after, "\u{3}", [parts: 2]) do
+          [number, more] -> Map.get(held, String.to_integer(number), "") <> more
+          _ -> after
+        end
+      end)], "")
+    end
+  end
+  # Code from i, what stands from from to i not yet copied; depth: the
+  # braces open in a \#{...}; texts: the strings around it, each with what
+  # ends it, whether it interpolates and the depth outside it.
+  def mask_code(s: string, i: integer, from: integer, out: list[string], pieces: list[string], count: integer, depth: integer, texts: list[tuple[string, boolean, integer]]): tuple[list[string], list[string]] do
+    c = byte(s, i)
+    if i >= byte_size(s) do {[part(s, from, i) | out], pieces} else
+      if c == 34 or c == 39 do
+        ender = if starts?(s, i, "\"\"\"") do "\"\"\"" else part(s, i, i + 1) end
+        mask_text(s, i + byte_size(ender), from, out, pieces, count, ender, true, depth, texts)
+      else
+        if c == 126 and ascii_letter?(byte(s, i + 1)) and sigil_ender(s, i + 2) != "" do
+          ender = sigil_ender(s, i + 2)
+          mask_text(s, i + 2 + byte_size(ender), from, out, pieces, count, ender, byte(s, i + 1) >= 97, depth, texts)
+        else
+          if c == 35 do
+            stop = case index_of(s, i, 10) do
+              -1 -> byte_size(s)
+              k -> k
+            end
+            mask_code(s, stop, stop, [mark_of(count), part(s, from, i + 1) | out], [part(s, i + 1, stop) | pieces], count + 1, depth, texts)
+          else
+            if c == 63 and not (i > 0 and atom_before?(byte(s, i - 1))) do mask_code(s, if byte(s, i + 1) == 92 do i + 3 else i + 2 end, from, out, pieces, count, depth, texts) else
+              if c == 125 and depth == 0 and texts != [] do
+                {ender, interpolates, outside} = hd(texts)
+                mask_text(s, i + 1, from, out, pieces, count, ender, interpolates, outside, tl(texts))
+              else
+                deeper = if c == 123 do depth + 1 else if c == 125 and depth > 0 do depth - 1 else depth end end
+                mask_code(s, i + 1, from, out, pieces, count, deeper, texts)
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  def mark_of(count: integer): string do "\u{2}" <> Integer.to_string(count) <> "\u{3}" end
+  # What a string or a sigil holds, from i: to the end of its line, what
+  # ends it, or a \#{.
+  def mask_text(s: string, i: integer, from: integer, out: list[string], pieces: list[string], count: integer, ender: string, interpolates: boolean, depth: integer, texts: list[tuple[string, boolean, integer]]): tuple[list[string], list[string]] do
+    stop = mask_stop(s, i, i, ender, interpolates)
+    plain = String.trim(part(s, i, stop)) == ""
+    out1 = if plain do out else [mark_of(count), part(s, from, i) | out] end
+    pieces1 = if plain do pieces else [part(s, i, stop) | pieces] end
+    count1 = if plain do count else count + 1 end
+    from1 = if plain do from else stop end
+    if stop >= byte_size(s) do {[part(s, from1, stop) | out1], pieces1} else
+      if starts?(s, stop, ender) do mask_code(s, stop + byte_size(ender), from1, out1, pieces1, count1, depth, texts) else
+        if byte(s, stop) == 10 do mask_text(s, stop + 1, from1, out1, pieces1, count1, ender, interpolates, depth, texts) else
+          mask_code(s, stop + 2, from1, out1, pieces1, count1, 0, [{ender, interpolates, depth} | texts])
+        end
+      end
+    end
+  end
+  # (began: where the line read starts, in which a heredoc's end stands
+  # after spaces alone.)
+  def mask_stop(s: string, i: integer, began: integer, ender: string, interpolates: boolean): integer do
+    c = byte(s, i)
+    if i >= byte_size(s) or c == 10 do i else
+      ended = starts?(s, i, ender) and (byte_size(ender) == 1 or String.trim(part(s, began, i)) == "")
+      if ended or (interpolates and c == 35 and byte(s, i + 1) == 123) do i else
+        mask_stop(s, if c == 92 and byte(s, i + 1) != 10 do i + 2 else i + 1 end, began, ender, interpolates)
+      end
+    end
+  end
+  # What ends a sigil whose text starts at i, "" for no sigil.
+  def sigil_ender(s: string, i: integer): string do
+    if starts?(s, i, "\"\"\"") do "\"\"\"" else
+      case byte(s, i) do
+        40 -> ")"
+        91 -> "]"
+        123 -> "}"
+        60 -> ">"
+        47 -> "/"
+        124 -> "|"
+        34 -> "\""
+        39 -> "'"
+        _ -> ""
+      end
+    end
+  end
+
   # Elixir's fn(x) -> ... end and a clause written (x) -> ...: a head in
   # brackets is the head without them, as mix format writes it. The text
   # with a space where each such bracket stood, so that nothing moves: a

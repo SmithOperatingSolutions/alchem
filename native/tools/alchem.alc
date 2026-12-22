@@ -2,6 +2,7 @@ defmodule AlchemCommand do
   import "alchem-json.alc"
   import "alchem-bundle.alc"
   import "alchem-modules.alc"
+  import "alchem-lexer.alc"
   import "alchem-compiler.alc"
   import "alchem-guide.alc"
   import "alchem-sources.alc"
@@ -686,8 +687,15 @@ defmodule AlchemCommand do
     empty: map[string, string] = %{}
     bundle_sources(file, locked, tries, empty)
   end
+  # A file's text with the lines its strings hold marked for the bundler.
+  def lines_held(given: result[string, string]): result[string, string] do
+    case given do
+      ok(text) -> ok(AlchemLexer.lines_held(text, Bundler.held_mark()))
+      error(why) -> error(why)
+    end
+  end
   def bundle_sources(file: string, locked: boolean, tries: integer, sources: map[string, string]): tuple[integer, string] do
-    bundled = Bundler.bundle_read(file, locked, fn(p: string): result[string, string] do AlchemCheck.bundle_source(p, sources) end)
+    bundled = Bundler.bundle_read(file, locked, fn(p: string): result[string, string] do lines_held(AlchemCheck.bundle_source(p, sources)) end)
     missing = if elem(bundled, 0) == 0 or tries >= 64 do none else Regex.run(~r/: fetch ([^@ ]+)@([^ :]+): not in the package cache$/, String.trim_trailing(elem(bundled, 1), "\n")) end
     case missing do
       some([_, path, version]) ->
@@ -1294,7 +1302,7 @@ defmodule AlchemCommand do
   # Whether a source has a main, on a line of its own or after the do of
   # its module.
   def has_main?(text: string): boolean do
-    text =~ ~r/(^|\n|;)[ \t]*(defmodule[ \t]+[A-Za-z0-9_.]+[ \t]+do[ \t]+)?def[ \t]+main([ \t]*\(|[ \t]+do([ \t\r\n]|$)|[ \t]*,[ \t]*do:)/
+    AlchemLexer.code_of(text) =~ ~r/(^|\n|;)[ \t]*(defmodule[ \t]+[A-Za-z0-9_.]+[ \t]+do[ \t]+)?def[ \t]+main([ \t]*\(|[ \t]+do([ \t\r\n]|$)|[ \t]*,[ \t]*do:)/
   end
 
   # A file that can be read and has no main at all: refused as the pinned
@@ -1558,7 +1566,7 @@ defmodule AlchemCommand do
       error(_) -> "def main("
     end
     # A test file is a program of its own, as the test command builds it.
-    whole = has_main?(text) or text =~ ~r/(^|\n)[ \t]*(test|doctest|describe)[ \t]/
+    whole = has_main?(text) or AlchemLexer.code_of(text) =~ ~r/(^|\n)[ \t]*(test|doctest|describe)[ \t]/
     used = if whole do entry else
       # An import is joined to the importing file's directory, so the
       # module is named from the work directory up to the root.
