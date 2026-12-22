@@ -385,6 +385,9 @@ python3 harness/check_docs_test.py build/dev/alchem
   `README.md`, and each feature of `FINDABLE` (BigInt, nil, `.exs`,
   rescue) is named on the pages where a reader starts looking for it.
 - **Claims.** `spec/doc-claims.json` holds statements the pages make.
+  One about packages gives them (`packages`: each in a repository of its
+  own, with an index and a checksum database that have nothing), the
+  `settings` it is run with, and what it `says` on standard error.
   Each has the phrase as its page says it and a program that shows it:
   what the program prints, the refusal, or the failure. A phrase that
   leaves its page fails, and so does a program that stops giving its

@@ -127,7 +127,27 @@ def started(command, **options):
             time.sleep(0.01)
 
 
-def ran(alchem, kind, files, entry, timeout=120):
+def unindexed(d, packages):
+    """The settings under which packages (path@version -> file -> text) are
+    where a claim says they are: in a repository of their own, each version
+    its tag, with an index and a checksum database that have nothing."""
+    import fetch
+    (d / 'nothing').mkdir()
+    quiet = {'PATH': '/usr/bin:/bin', 'HOME': str(d), 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_AUTHOR_NAME': 'A', 'GIT_AUTHOR_EMAIL': 'a@example.test', 'GIT_COMMITTER_NAME': 'A', 'GIT_COMMITTER_EMAIL': 'a@example.test'}
+    for named, files in packages.items():
+        path, version = named.split('@')
+        repository = d / 'hosts' / path
+        repository.mkdir(parents=True)
+        for name, text in files.items():
+            (repository / name).write_text(text)
+        for command in (['init', '-q'], ['add', '-A'], ['commit', '-q', '-m', 'x'], ['tag', version]):
+            subprocess.run(['git'] + command, cwd=repository, env=quiet, check=True, capture_output=True)
+    (d / 'gitconfig').write_text(f'[url "file://{d}/hosts/"]\n\tinsteadOf = https://\n')
+    key = fetch.keypair(b'a claim'.ljust(32, b'.'))
+    return {'GOPROXY': f'file://{d}/nothing,direct', 'GOSUMDB': f'{fetch.verifier("claim.test", key[2])} file://{d}/nothing', 'GIT_CONFIG_GLOBAL': str(d / 'gitconfig'), 'GIT_CONFIG_NOSYSTEM': '1'}
+
+
+def ran(alchem, kind, files, entry, timeout=120, packages=None, settings=None):
     """[status, stdout, stderr] of an example laid out in a directory of
     its own, with nothing of the machine's in its environment."""
     with tempfile.TemporaryDirectory(prefix='alchem-docs-') as d:
@@ -136,7 +156,7 @@ def ran(alchem, kind, files, entry, timeout=120):
         for name, text in files.items():
             (work / name).parent.mkdir(parents=True, exist_ok=True)
             (work / name).write_text(text)
-        env = {'PATH': '/usr/bin:/bin', 'HOME': d, 'TMPDIR': d + '/tmp', 'LANG': 'C.UTF-8'}
+        env = {'PATH': '/usr/bin:/bin', 'HOME': d, 'TMPDIR': d + '/tmp', 'LANG': 'C.UTF-8', **(unindexed(Path(d), packages) if packages else {}), **(settings or {})}
         command = {'test': ['test', entry], 'definitions': ['check', entry], 'refused': ['check', entry], 'script': [entry]}.get(kind, ['run', entry])
         try:
             done = started([str(alchem)] + command, cwd=work, env=env, capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL)
@@ -728,11 +748,13 @@ def claim_problems(alchem, claim, data, said=None):
         # alchem check refuses it, or alchem run where the claim says so:
         # a module without main is checked and not run.
         by = 'program' if claim.get('by') == 'run' else 'refused'
-        outcome = ran(alchem, kind if kind in ('test', 'script') else by, files, entry)
+        outcome = ran(alchem, kind if kind in ('test', 'script') else by, files, entry, packages=claim.get('packages'), settings=claim.get('settings'))
         if outcome[0] == 0 or claim['refused'] not in outcome[1] + outcome[2]:
             problems.append(f'{name}: the program is to be refused with {claim["refused"]!r}: {said_of(outcome)}')
         return problems
-    outcome = ran(alchem, kind, files, entry)
+    outcome = ran(alchem, kind, files, entry, packages=claim.get('packages'), settings=claim.get('settings'))
+    if 'says' in claim and claim['says'] not in outcome[2]:
+        problems.append(f'{name}: the program is to say {claim["says"]!r} on standard error: {outcome[2]!r}')
     if 'fails' in claim:
         if outcome[0] == 0 or claim['fails'] not in outcome[2]:
             problems.append(f'{name}: the program is to fail with {claim["fails"]!r}: {said_of(outcome)}')

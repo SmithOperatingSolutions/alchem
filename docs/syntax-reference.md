@@ -1374,6 +1374,7 @@ A package is a tagged repository of .alc files, imported by host path and versio
 - Inside a project, alchem doc Module, alchem doc Module.function and alchem doc --search text also cover the project's own files and the packages they import, once those have been fetched by a check or a build.
 - alchem.lock beside the entry file records the content of each package; commit it, and pass --locked in CI.
 - For a private repository set ALCHEM_PRIVATE to comma-separated patterns such as github.com/owner/*: matching packages are fetched with git from their own host, using the credentials git already has, and nothing about them is sent to the public Go proxy or checksum database.
+- A version that the public index does not have is fetched from its own host. It cannot be checked against the index: alchem says so once, and alchem.lock holds it to what was fetched. ALCHEM_FALLBACK=off refuses it instead.
 - require "alchem" "v0.4.0" in a file names the oldest Alchem release it works with; an older compiler reports that instead of an error about something it does not know. Releases before v0.3.8 do not know the line itself.
 - require names no other package: what one of another package was to bring in is imported.
 - One program uses one version of a package; two are the compile error conflicting versions.

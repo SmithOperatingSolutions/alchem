@@ -259,7 +259,10 @@ defmodule Bundler do
   def cached(name: string, version: string): tuple[string, string] do
     key = escaped(name, 0) <> "@" <> escaped(version, 0)
     root = cache_root()
-    case File.read(if root == "" do "" else root <> "/packages/" <> key <> "/h1" end) do
+    # (One taken without the checksum database's check is not here where such
+    # a one is refused, AlchemFetch.unchecked?: it is then fetched again.)
+    unchecked = System.get_env("ALCHEM_FALLBACK", "") not in ["", "on"] and File.exists?(root <> "/packages/" <> key <> "/unchecked")
+    case File.read(if root == "" or unchecked do "" else root <> "/packages/" <> key <> "/h1" end) do
       ok(sum) -> if root == "" do {"", ""} else {clean(root <> "/packages/" <> key <> "/files"), String.trim(sum)} end
       error(_) ->
         go = go_cache()
@@ -582,6 +585,14 @@ defmodule Bundler do
         end
         AlchemTurn.given_back(fd)
         written
+    end
+  end
+
+  # Whether the lock beside entry holds a package at a version to a hash.
+  def holds?(entry: string, name: string, version: string, sum: string): boolean do
+    case lock_text(directory(clean(entry)) <> "alchem.lock", 0) do
+      ok(text) -> Enum.any?(String.split(text, "\n"), fn line -> words(line) == ["package", name, version, sum] end)
+      error(_) -> false
     end
   end
 

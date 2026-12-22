@@ -17,7 +17,10 @@ from it, older than it and forked from it, larger and of its size; GONOSUMDB; pr
 with git from repositories made here (a module at the root, in a directory and
 in a major version's directory, with the files go mod download leaves out),
 with the hashes go mod download gave for them, the pattern set in the
-environment or by go env -w, and nothing asked of any server; GOPROXY=direct;
+environment or by go env -w, and nothing asked of any server; a public package
+the index and the checksum database both say they do not have, fetched from
+its host and held by the lock, and every other answer of the two, which stays
+an error (unindexed); GOPROXY=direct;
 archives with a file outside the module, a damaged file and two names that
 differ only in case; the cache directory when ALCHEM_CACHE is not set."""
 from concurrent.futures import ThreadPoolExecutor
@@ -26,6 +29,8 @@ import hashlib
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from importlib.util import module_from_spec, spec_from_file_location
 import io
+import itertools
+import json
 import os
 from pathlib import Path
 import shutil
@@ -239,6 +244,12 @@ REPOSITORIES = {
               'v2/go.mod': 'module github.com/owner/mono/v2\n', 'v2/m.alc': 'defmodule M2 do\nend\n'},
              {}, ['tools/v1.0.0', 'v2.0.0']),
 }
+# Public packages the index may not have: one of them imports the other.
+GREETING = {'greeting.alc': 'defmodule Greeting do\n  @moduledoc "Greets."\n  def hello(): string do "hello" end\nend\n',
+            'deep.alc': 'defmodule Deep do\n  import "github.com/owner/helper@v1.0.0/helper.alc"\n\n  def said(): string do Helper.said() <> "!" end\nend\n', 'README.md': '# greeting\n'}
+HELPER = {'helper.alc': 'defmodule Helper do\n  def said(): string do "helped" end\nend\n'}
+REPOSITORIES['greeting'] = (GREETING, {}, ['v1.0.0'])
+REPOSITORIES['helper'] = (HELPER, {}, ['v1.0.0'])
 DIRECT = {'github.com/owner/private-repo@v0.1.0': 'h1:npLpUmCmNnZVnpo/EoxNBt07AnYWj0sUR8l+LdS2spg=', 'github.com/owner/mono/tools@v1.0.0': 'h1:B8rMANRF8ALv2LBwBf0SGRuXrLQvpAvYjyu8rq/NCbs=',
           'github.com/owner/mono/v2@v2.0.0': 'h1:ivdAeK7SJ3cZ4vZ4TGpceFpnJdNXlOhxDf5xYz6KtR8='}
 
@@ -266,12 +277,23 @@ def repositories(top, git):
 
 class Served(SimpleHTTPRequestHandler):
     asked = []
+    over = threading.Event()
 
     def log_message(self, *arguments):
         pass
 
     def do_GET(self):
         Served.asked.append(self.path)
+        kind, _, rest = self.path[1:].partition('/')
+        if kind == 'status':  # /status/CODE/...: that answer to anything
+            return self.send_error(int(rest.split('/')[0]))
+        if kind == 'garbage':
+            self.send_response(200)
+            self.end_headers()
+            return self.wfile.write(b'<html>Sign in to the network</html>\n')
+        if kind == 'hang':
+            Served.over.wait(60)
+            return None
         return super().do_GET()
 
 
@@ -379,6 +401,158 @@ def package_entries(base, run):
     assert not list((base / 'cache-entries').rglob('alchem.lock')) and [p.name for p in folder.iterdir()] == ['tool'], list(folder.iterdir())
 
 
+NOTE = ('github.com/owner/{0} v1.0.0 is not in the public index. It was fetched from its own host, without the index\'s check. {1} '
+        'If it is private, set ALCHEM_PRIVATE=github.com/owner/*: the index is then not asked about it.\n')
+HELD, UNHELD = 'alchem.lock now holds it to this content.', 'The alchem.lock of a program that imports it will hold it to this content.'
+
+
+def unindexed(base, web, address, key, records, run, with_git):
+    """A public package the index does not have (AlchemFetch.package): fetched
+    from its host, unchecked, only where every index asked and the checksum
+    database say with 404 or 410 that they do not have it."""
+    named = {'greeting': 'github.com/owner/greeting v1.0.0', 'helper': 'github.com/owner/helper v1.0.0'}
+    zipped = {name: archive(f'github.com/owner/{name}', 'v1.0.0', files) for name, files in (('greeting', GREETING), ('helper', HELPER))}
+    sums = {name: hash1(data) for name, data in zipped.items()}
+    for name, data in zipped.items():
+        publish(web / 'proxy-has', f'github.com/owner/{name}', 'v1.0.0', data)
+    # An index that knows the version and has not its archive.
+    half = web / 'proxy-half/github.com/owner/greeting/@v'
+    half.mkdir(parents=True)
+    shutil.copy(web / 'proxy-has/github.com/owner/greeting/@v/v1.0.0.info', half)
+    # Databases that know both, with their hashes and with others, and one
+    # whose tiles are not those of its signed tree.
+    for database, sum_ in (('sumdb-knows', sums.get), ('sumdb-wrong', lambda name: 'h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')):
+        write_database(web / database, 'test.sumdb', key, records[:20] + [f'{named[name]} {sum_(name)}\n'.encode() for name in named] + records[22:])
+    shutil.copytree(web / 'sumdb-knows', web / 'sumdb-unproved')
+    for tile in (web / 'sumdb-unproved/tile/8/0').rglob('*'):
+        if tile.is_file():
+            tile.write_bytes(bytes(b ^ 1 for b in tile.read_bytes()))
+    signed = verifier('test.sumdb', key[2])
+    other = verifier('test.sumdb', keypair(b'another seed'.ljust(32, b'.'))[2])
+
+    def index(kind):
+        return address + {'has': '/proxy-has', 'half': '/proxy-half', '404': '/proxy'}.get(kind, '/garbage' if kind == 'garbage' else '/hang' if kind == 'hang' else f'/status/{kind}')
+
+    def database(kind):
+        where = {'knows': '/sumdb-knows', 'wrong': '/sumdb-wrong', 'unproved': '/sumdb-unproved', 'unsigned': '/sumdb-knows', '404': '/sumdb'}.get(kind)
+        return (other if kind == 'unsigned' else signed) + ' ' + address + (where or ('/garbage' if kind == 'garbage' else '/hang' if kind == 'hang' else f'/status/{kind}'))
+
+    def entry(package, call):
+        return f'defmodule Main do\n  import "github.com/owner/{package}.alc"\n\n  def main() do\n    IO.puts({call})\n  end\nend\n'
+    HELLO = entry('greeting@v1.0.0/greeting', 'Greeting.hello()')
+    numbers = itertools.count()
+
+    def folder(text=HELLO, lock=None):
+        directory = base / f'unindexed{next(numbers)}'
+        directory.mkdir()
+        (directory / 'main.alc').write_text(text)
+        if lock is not None:
+            (directory / 'alchem.lock').write_text(lock)
+        return directory
+
+    def go(directory, *arguments, proxy='404', sums_by='404', **more):
+        settings = {'GOPROXY': index(proxy) + ',direct', 'GOSUMDB': database(sums_by), 'ALCHEM_CACHE': str(directory / 'cache'), **with_git, **more}
+        return run(directory, list(arguments) or ['run', 'main.alc'], **settings)
+    line = f'package {named["greeting"]} {sums["greeting"]}\n'
+    # What each side answers, and what comes of it: 'fetched' unchecked and
+    # said so, 'checked', or the error.
+    cases = [
+            ('404', '404', 'fetched'), ('410', '404', 'fetched'), ('404', '410', 'fetched'),
+            # The database knows it: its hash decides, wherever it came from.
+            ('404', 'knows', 'checked'), ('has', 'knows', 'checked'), ('half', 'knows', 'checked'), ('404', 'wrong', 'checksum mismatch'), ('has', 'wrong', 'checksum mismatch'),
+            # The index knows it and the database says it does not.
+            ('has', '404', 'the index has this version and its checksum database does not'),
+            ('half', '404', 'the index has this version and its checksum database does not'),
+            # Not an answer that they do not have it.
+            ('500', '404', '500 Internal Server Error'), ('403', '404', '403 Forbidden'), ('404', '500', '500 Internal Server Error'), ('404', '403', '403 Forbidden'),
+            ('garbage', '404', 'not a valid zip file'), ('404', 'garbage', 'malformed lookup response'),
+            ('404', 'unsigned', 'invalid signature'), ('404', 'unproved', 'verifying tree: ')]
+
+    def answered(case):
+        directory = folder()
+        return directory, *case, go(directory, proxy=case[0], sums_by=case[1])
+
+    def judge(directory, proxy, sums_by, wanted, seen):
+        status, out, err = seen
+        lock = (directory / 'alchem.lock').read_text() if (directory / 'alchem.lock').exists() else ''
+        if wanted in ('fetched', 'checked'):
+            assert (status, out, err) == (0, 'hello\n', NOTE.format('greeting', HELD) if wanted == 'fetched' else ''), (proxy, sums_by, status, out, err)
+            assert lock == HEADER + line, (proxy, sums_by, lock)
+            # Nothing is said again, and nothing asked.
+            assert go(directory, proxy='500', sums_by='500') == (0, 'hello\n', ''), (proxy, sums_by)
+        else:
+            assert status == 1 and out == '' and wanted in err and 'not in the public index' not in err and lock == '', (proxy, sums_by, status, out, err)
+            assert not list((directory / 'cache').rglob('h1')), (proxy, sums_by)
+    # (A server that never answers is waited for for half a minute: those are
+    # asked first, and judged at the end.)
+    waiting = ThreadPoolExecutor(2)
+    silent = [waiting.submit(answered, case) for case in (('hang', '404', 'timeout'), ('404', 'hang', 'timeout'))]
+    with ThreadPoolExecutor(4) as pool:
+        for case in list(pool.map(answered, cases)):
+            judge(*case)
+    # An index that failed and was passed over (|) has not said so, nor has
+    # one that was never asked; of two, both must.
+    for proxies, fetched in [(index('500') + '|direct', False), ('direct', False), (index('404') + ',' + index('410') + ',direct', True), (index('500') + '|' + index('404') + ',direct', False), (index('half') + ',' + index('404') + ',direct', False), (index('404'), False), ('off', False)]:
+        status, out, err = go(folder(), GOPROXY=proxies)
+        assert (status == 0) == fetched and ('not in the public index' in err) == fetched, (proxies, status, out, err)
+    # One that imports another: each is said once, and the lock holds both.
+    deep = folder(entry('greeting@v1.0.0/deep', 'Deep.said()'))
+    both = HEADER + line + f'package {named["helper"]} {sums["helper"]}\n'
+    assert go(deep) == (0, 'helped!\n', NOTE.format('greeting', HELD) + NOTE.format('helper', HELD)) and (deep / 'alchem.lock').read_text() == both, go(deep)
+    # The other one known to the database: checked, and not said.
+    assert go(folder(entry('helper@v1.0.0/helper', 'Helper.said()')), sums_by='knows') == (0, 'helped\n', '')
+    # The lock holds a later download to the first, --locked included, and
+    # another hash is an error; a lock without it is one with --locked.
+    held = folder(lock=HEADER + line)
+    assert go(held, 'run', '--locked', 'main.alc') == (0, 'hello\n', NOTE.format('greeting', HELD)) and (held / 'alchem.lock').read_text() == HEADER + line
+    for arguments in (['run', 'main.alc'], ['run', '--locked', 'main.alc'], ['check', 'main.alc']):
+        changed = folder(lock=HEADER + f'package {named["greeting"]} h1:AAAA\n')
+        status, out, err = go(changed, *arguments)
+        assert status == 1 and out == '' and f'does not match alchem.lock: locked h1:AAAA, fetched {sums["greeting"]}' in err and HELD not in err, (arguments, err)
+        assert (changed / 'alchem.lock').read_text() == HEADER + f'package {named["greeting"]} h1:AAAA\n'
+    status, _, err = go(folder(), 'run', '--locked', 'main.alc')
+    assert status == 1 and 'alchem.lock has no entry for github.com/owner/greeting@v1.0.0' in err and HELD not in err, err
+    # Where there is no lock: a file's documentation, a file of the package.
+    alone = folder()
+    status, out, err = go(alone, 'doc', 'github.com/owner/greeting@v1.0.0/greeting.alc')
+    assert status == 0 and 'Greets.' in out and err == NOTE.format('greeting', UNHELD), (out, err)
+    assert go(alone) == (0, 'hello\n', '') and (alone / 'alchem.lock').read_text() == HEADER + line
+    assert go(folder(), 'check', 'github.com/owner/greeting@v1.0.0/greeting.alc') == (0, '', NOTE.format('greeting', UNHELD))
+    # As JSON where the answer is.
+    status, out, err = go(folder(), 'check', '--json', 'main.alc')
+    assert (status, out) == (0, '') and json.loads(err) == {'note': NOTE.format('greeting', HELD).strip()}, err
+    # ALCHEM_FALLBACK=off refuses it, one kept from before too, and takes
+    # what the database knows; on is the default; nothing else is a value.
+    strict = folder()
+    status, out, err = go(strict, ALCHEM_FALLBACK='off')
+    assert status == 1 and 'verifying github.com/owner/greeting@v1.0.0: ' in err and 'ALCHEM_FALLBACK=off' in err and not list((strict / 'cache').rglob('h1')), err
+    assert go(strict, ALCHEM_FALLBACK='on')[0] == 0
+    status, out, err = go(strict, ALCHEM_FALLBACK='off')
+    assert status == 1 and 'ALCHEM_FALLBACK=off' in err, err
+    assert go(strict, sums_by='knows', ALCHEM_FALLBACK='off') == (0, 'hello\n', '') and go(strict, proxy='500', sums_by='500', ALCHEM_FALLBACK='off') == (0, 'hello\n', '')
+    status, out, err = go(folder(), ALCHEM_FALLBACK='never')
+    assert status == 1 and 'ALCHEM_FALLBACK is on or off, not "never"' in err, err
+    # Content kept unchecked that is not what the database knows is not taken.
+    forged = folder()
+    assert go(forged)[0] == 0
+    kept = next((forged / 'cache').rglob('h1'))
+    kept.write_text('h1:BBBB\n')
+    (forged / 'alchem.lock').unlink()
+    status, out, err = go(forged, sums_by='knows', ALCHEM_FALLBACK='off')
+    assert status == 1 and 'holds other content for github.com/owner/greeting@v1.0.0' in err, err
+    # Many at once: each runs, the lock is whole, and it is said once.
+    together = folder()
+    with ThreadPoolExecutor(6) as pool:
+        done = list(pool.map(lambda _: go(together), range(6)))
+    assert all((status, out) == (0, 'hello\n') for status, out, _ in done) and [err for _, _, err in done if err] == [NOTE.format('greeting', HELD)] and (together / 'alchem.lock').read_text() == HEADER + line, done
+    for case in silent:
+        judge(*case.result())
+    waiting.shutdown()
+    # A private one is asked of neither, and nothing is said.
+    Served.asked.clear()
+    assert go(folder(), ALCHEM_PRIVATE='github.com/owner/*') == (0, 'hello\n', '') and Served.asked == [], Served.asked
+
+
 def verify(compiler):
     spec = spec_from_file_location('build_alchem', ROOT / 'scripts/build-alchem.py')
     builder = module_from_spec(spec)
@@ -475,8 +649,10 @@ def verify(compiler):
             # One that cannot be fetched is asked for once.
             Served.asked.clear()
             (first / 'absent.alc').write_text(FIRST['main.alc'][0].replace('tagged@v1.0.0', 'tagged@v9.9.9'))
-            status, _, err = run(first, ['check', 'absent.alc'], ALCHEM_CACHE=str(base / 'cache-first-absent'))
-            assert status == 1 and 'absent.alc: fetch example.test/tagged@v9.9.9: ' in err and len(Served.asked) == 1, (status, err, Served.asked)
+            for command in ('check', 'run', 'build'):
+                Served.asked.clear()
+                status, _, err = run(first, [command, 'absent.alc'], ALCHEM_CACHE=str(base / 'cache-first-absent'))
+                assert status == 1 and 'absent.alc: fetch example.test/tagged@v9.9.9: ' in err and len(Served.asked) == 1, (command, status, err, Served.asked)
             # A lock that records another hash.
             (project / 'alchem.lock').write_text(HEADER + 'package example.test/lib v0.1.0 h1:AAAA\n')
             status, _, err = run(project, ['run', 'main.alc'])
@@ -546,6 +722,8 @@ def verify(compiler):
             refused('github.com/owner/absent@v1.0.0/x.alc', ['github.com/owner/absent@v1.0.0: invalid version: git ls-remote -q --end-of-options https://github.com/owner/absent in ', 'exit status 128'], ALCHEM_PRIVATE='github.com/owner/*', **with_git)
             refused('github.com/owner/private-repo@v0.1.0/lib/live.alc', ['github.com/owner/private-repo@v0.1.0: git is not installed'], ALCHEM_PRIVATE='github.com/owner/*', PATH='')
             assert Served.asked == [], Served.asked
+            unindexed(base, web, address, key, records, run, with_git)
+            Served.asked.clear()
             # GOPROXY=direct for a package that is not private: from git, and
             # checked against the database.
             status, out, err = run(private, ['run', 'main.alc'], ALCHEM_CACHE=str(base / 'cache-direct'), GOPROXY='direct', **with_git)
@@ -585,7 +763,7 @@ def verify(compiler):
         finally:
             server.shutdown()
             os.chdir(ROOT)
-    print('PASS fetch: a package fetched from a module proxy over HTTP and from files, proved in a signed checksum database by its tiles, kept in alchem\'s cache and read from it offline; two fetches at once; a program checked by the command that fetches its package; doc of a package file; GOPROXY lists, off and fall-through; a differing hash, another key, trees grown, older and forked against the latest one seen, a tile not the tree\'s, an unrecorded package, GONOSUMDB, private packages fetched with git as Go fetches them (asked of no server), GOPROXY=direct, three bad archives and the default cache directory')
+    print('PASS fetch: a package fetched from a module proxy over HTTP and from files, proved in a signed checksum database by its tiles, kept in alchem\'s cache and read from it offline; two fetches at once; a program checked by the command that fetches its package; doc of a package file; GOPROXY lists, off and fall-through; a differing hash, another key, trees grown, older and forked against the latest one seen, a tile not the tree\'s, an unrecorded package, GONOSUMDB, private packages fetched with git as Go fetches them (asked of no server), a public one neither the index nor its database has, and seventeen pairs of answers that do not say so, GOPROXY=direct, three bad archives and the default cache directory')
 
 
 if __name__ == '__main__':
