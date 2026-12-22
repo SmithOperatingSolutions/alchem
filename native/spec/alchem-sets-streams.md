@@ -117,6 +117,7 @@ library function whose name begins with an underscore:
 | `Stream.__then(first, value)` | the value, after first |
 | `Stream.__sleep(milliseconds)` | `nanosleep` |
 | `Stream.__where()`, `Stream.__fail(place, message)` | where the program called this library function; end the program naming that place |
+| `Stream.__blame(message, more)` | end the program with `message` for whoever rescues it, and print `more` where nobody does (`Kernel._unclaused`: the arguments no clause took) |
 | `Stream.__of(stream)` | the stream (a library function: its argument is made a stream) |
 
 A library name takes up to sixteen forms per number of arguments (modules
