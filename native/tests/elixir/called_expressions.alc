@@ -13,10 +13,10 @@ defmodule Main do
     f = fn x -> x + 1 end
     g = fn x -> x * 2 end
     c = Enum.count([1, 2]) == 2
-    IO.inspect((if c, do: f, else: g).(1))
-    IO.inspect((if c, do: g, else: f).(5))
-    IO.inspect((if c, do: fn x -> x - 1 end, else: fn x -> x * 3 end).(10))
-    IO.inspect((if c, do: &String.upcase/1, else: &String.downcase/1).("aB"))
+    IO.inspect(if(c, do: f, else: g).(1))
+    IO.inspect(if(c, do: g, else: f).(5))
+    IO.inspect(if(c, do: fn x -> x - 1 end, else: fn x -> x * 3 end).(10))
+    IO.inspect(if(c, do: &String.upcase/1, else: &String.downcase/1).("aB"))
     n = Enum.count([1, 2, 3])
     r = (case n do
       1 -> fn x -> x end

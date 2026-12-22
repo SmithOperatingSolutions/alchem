@@ -19,6 +19,11 @@ were only asked to stop and never ran, 91,000 of them for the program
 below, and one more try of the list was the 131,000 a program's address
 space holds: the check ended with status 71 and said nothing.)
 
+A program's build too: 60 functions that each inspect a value with options,
+rescue a failure and print, and 240 of them, take time that grows as they do
+(untyped). For each such arm, call or parameter the whole program or its
+whole text was walked again: 240 took twenty times what 60 did.
+
 growth (the gate check_growth, harness/check_growth.py, which runs where
 the front end or the compiler changed and in the nightly and requested
 runs) takes the module of 4,000 functions and one of 32,000: eight times
@@ -96,11 +101,12 @@ def deep():
 DEEP_SECONDS = 8
 
 
-def measured(compiler, counts, nested=False, deeply=False):
+def measured(compiler, counts, nested=False, deeply=False, walked=()):
     """alchem built by the compiler, over the module of each count: fmt
     --check finds nothing and check takes it; with nested, the nested lists
     are checked first and the first module is run; with deeply, DEEP is
-    checked too, its seconds as 'deep'. For each count, (the processor's
+    checked too, its seconds as 'deep'; with walked, the module of untyped
+    of each count given, their seconds as 'walked'. For each count, (the processor's
     seconds of its check, the most memory in bytes)."""
     spec = spec_from_file_location('build_alchem', ROOT / 'scripts/build-alchem.py')
     builder = module_from_spec(spec)
@@ -135,14 +141,43 @@ def measured(compiler, counts, nested=False, deeply=False):
             status, said, seconds, memory = run('check', 'deep.alc')
             assert (status, said) == (0, b''), ('check of DEEP', status, said[:200])
             taken['deep'] = (seconds, memory)
+        if walked:
+            taken['walked'] = []
+            for count in walked:
+                (Path(top) / 'walked.alc').write_text(untyped(count))
+                status, said, seconds, _ = run('check', 'walked.alc')
+                assert (status, said) == (0, b''), ('check of untyped', count, status, said[:200])
+                taken['walked'].append(seconds)
         if nested:
             status, said, _, _ = run('run', f'many{counts[0]}.alc')
             assert (status, said) == (0, b'%d\n' % (1 + sum(range(counts[0])))), ('run', status, said[:200])
     return taken
 
 
+def untyped(count):
+    """A module of count functions with what was looked for in the whole
+    program again for each of them."""
+    one = '''  def f%d(k) do
+    x = [k, %d]
+    IO.inspect(x, limit: 5, width: 60)
+
+    try do
+      IO.inspect(Integer.parse("#{k}"))
+      div(k, %d)
+    rescue
+      e -> IO.puts(Exception.message(e))
+    end
+  end
+
+'''
+    return 'defmodule M do\n' + ''.join(one % (i, i, i) for i in range(count)) + '  def main() do\n' + ''.join(f'    f{i}({i})\n' for i in range(count)) + '  end\nend\n'
+
+
 def verify(compiler):
-    (seconds, memory), = measured(compiler, [4000], nested=True).values()
+    taken = measured(compiler, [4000], nested=True, walked=(60, 240))
+    small, large = taken.pop('walked')
+    assert large < 10 * small + 1, f'240 functions took {large:.1f} s of the processor and 60 {small:.1f} s: more than ten times'
+    (seconds, memory), = taken.values()
     print(f'PASS check scaling: nested lists checked in 64 GiB of address space; alchem fmt, check and run of 4,000 functions with notes and @doc; check {seconds:.1f} s of the processor, {memory >> 20} MiB')
 
 

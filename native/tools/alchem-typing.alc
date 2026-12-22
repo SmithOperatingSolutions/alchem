@@ -364,6 +364,11 @@ defmodule AlchemTyping do
     # Those that end in calls of each other in turn, one of them in nil and
     # one in another value (unread_results).
     nils: map[string, boolean]
+    # Those of Elixir's exceptions the program names (errors_named), asked
+    # of each arm of a rescue.
+    errors_named: map[string, boolean]
+    # The names bound to a written reference (names_referring).
+    referring: map[string, boolean]
   end
 
   # What the walk notes of type variables as it goes (the checker's needs,
@@ -6768,7 +6773,7 @@ defmodule AlchemTyping do
   # elixir_errors) where a function names it, any other where it is
   # declared (ExUnit.AssertionError, named in assert_raise, is not).
   def own_error?(c: Ctx, kind: string): boolean do
-    if Enum.any?(AlchemParse.elixir_errors(), fn {n, _} -> n == kind end) do Enum.any?(c.functions, fn {_, f} -> names_module?(f, kind) end) else exception?(c, kind) end
+    if Enum.any?(AlchemParse.elixir_errors(), fn {n, _} -> n == kind end) do Map.has_key?(c.errors_named, kind) else exception?(c, kind) end
   end
   # Whether the program raises one of Elixir's exceptions itself, for an
   # arm of a list (rescued_any): where a function raises it or makes one,
@@ -6793,6 +6798,22 @@ defmodule AlchemTyping do
         end)
         if made or raised do true else Enum.any?(fields, fn {_, v} -> raises_module?(v, module) end) end
       _ -> false
+    end
+  end
+  # The exceptions of Elixir's that functions name, as names_module? has it
+  # of each, found in one walk.
+  def errors_named(functions: list[AlchemJson.J]): map[string, boolean] do
+    known = Map.new(Enum.map(AlchemParse.elixir_errors(), fn {n, _} -> {n, true} end))
+    nothing: map[string, boolean] = %{}
+    Enum.reduce(functions, nothing, fn fun, sofar -> errors_within(fun, known, sofar) end)
+  end
+  def errors_within(j: AlchemJson.J, known: map[string, boolean], found: map[string, boolean]): map[string, boolean] do
+    case j do
+      AlchemJson.J.list(items) -> Enum.reduce(items, found, fn i, sofar -> errors_within(i, known, sofar) end)
+      AlchemJson.J.object(fields) ->
+        named = hd(String.split(tx(j, "Name"), ".", [parts: 2]))
+        Enum.reduce(fields, if named != "" and Map.has_key?(known, named) do Map.put(found, named, true) else found end, fn {_, v}, sofar -> errors_within(v, known, sofar) end)
+      _ -> found
     end
   end
   # Whether an expression names a module: Module, or a call of one of its
@@ -8579,7 +8600,7 @@ defmodule AlchemTyping do
       # makes of a failure.)
       named = Enum.flat_map(arms, fn a -> if tx(g(a, "Pattern"), "Kind") == "in" do [exception_name(c, tx(g(a, "Pattern"), "Type"))] else [] end end)
       # (One of Elixir's the program has a module of only where it names it.)
-      builtin = Enum.flat_map(AlchemParse.elixir_errors(), fn {n, _} -> if Enum.any?(c.functions, fn {_, fun} -> names_module?(fun, n) end) do [] else [n <> "." <> n] end end)
+      builtin = Enum.flat_map(AlchemParse.elixir_errors(), fn {n, _} -> if Map.has_key?(c.errors_named, n) do [] else [n <> "." <> n] end end)
       kinds = Enum.sort(Enum.flat_map(Map.to_list(c.types), fn {typ, d} -> if d.exception and typ != exception_name(c, "RuntimeError") and not (typ in named) and not (typ in builtin) do [typ] else [] end end))
       # (Where the arm raises the failure again, raise e or reraise e,
       # __STACKTRACE__, each exception has the arm too, so what is raised
@@ -10494,7 +10515,18 @@ defmodule AlchemTyping do
   end
   # What the current function binds a name to, where it binds it once and
   # the name is no parameter of it: the expression. Elixir's null otherwise.
+  # (Asked of each name inspected: only of one a reference is bound to.)
   def bound_reference(c: Ctx, name: string): AlchemJson.J do
+    if not Map.has_key?(c.referring, c.current <> "\u{1F}" <> name) do nojson() else bound_once(c, name) end
+  end
+  # The names each function binds a written reference to, name = &f/1, as
+  # FUNCTION\u{1F}NAME.
+  def names_referring(functions: list[AlchemJson.J]): map[string, boolean] do
+    Map.new(Enum.flat_map(functions, fn fun ->
+      Enum.flat_map(AlchemTagged.nodes_of(g(fun, "Body"), "bind"), fn b -> if tx(g(b, "Expr"), "Kind") == "funcref" do [{tx(fun, "Name") <> "\u{1F}" <> tx(g(b, "Pattern"), "Name"), true}] else [] end end)
+    end))
+  end
+  def bound_once(c: Ctx, name: string): AlchemJson.J do
     case Map.get(c.functions, c.current) do
       none -> nojson()
       some(fun) ->
@@ -18488,7 +18520,7 @@ defmodule AlchemTyping do
               notes = held(Agent.start(fn -> nothing end))
               scratch = held(Agent.start(fn -> nothing end))
               {unread, nils} = unread_results(its(program, "Functions"))
-              c = messages_compared(%Ctx{t: t, functions: Map.new(Enum.map(functions, fn fun -> {tx(fun, "Name"), fun} end)), types: types, variants: variants, vars: none_strings(), current: "", declared: declared, implementations: implementations, notes: notes, scratch: scratch, names: names, gathering: gathering, unread: unread, nils: nils})
+              c = messages_compared(%Ctx{t: t, functions: Map.new(Enum.map(functions, fn fun -> {tx(fun, "Name"), fun} end)), types: types, variants: variants, vars: none_strings(), current: "", declared: declared, implementations: implementations, notes: notes, scratch: scratch, names: names, gathering: gathering, unread: unread, nils: nils, errors_named: errors_named(functions), referring: names_referring(functions)})
               messages_noted(c)
               records_noted(c)
               protocol_noted(c, program)
