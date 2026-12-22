@@ -547,6 +547,114 @@ defmodule AlchemTagged do
     b = AlchemLexer.byte(text, at)
     if b < 0 or b == 10 do at else line_stop(text, at + 1) end
   end
+  # def name(...), do: value, as Elixir writes a function of one
+  # expression: def name(...) do value end, and def name, do: value def
+  # name() do value end. Read from the tokens, so its head and its value may
+  # each be on one line or on several, with comments among them. Each line
+  # and column stays: " do  " is where ", do:" was, and where the do: is on
+  # a line below its comma, " do" where the comma was and spaces where the
+  # do: was.
+  def keyword_defs(text: string): string do
+    if not String.contains?(text, "do:") or not String.contains?(text, "def") do text else
+      case AlchemLexer.scan(text) do
+        error(_) -> text
+        ok({found, _}) ->
+          starts = line_starts(text)
+          nothing: list[Edit] = []
+          edits = keyword_walk(text, Enum.map(found, fn k -> {offset(text, starts, k.line, k.column), k} end), nothing)
+          if edits == [] do text else applied(text, Enum.sort_by(edits, fn e -> 0 - e.start end)) end
+      end
+    end
+  end
+  def keyword_walk(text: string, tokens: list[tuple[integer, AlchemLexer.Token]], done: list[Edit]): list[Edit] do
+    case tokens do
+      [] -> done
+      [{_, k} | rest] ->
+        headed = k.kind == "identifier" and (k.text == "def" or k.text == "defp") and token_kind(rest) != ":"
+        case (if headed do keyword_comma(rest, 0) else none end) do
+          none -> keyword_walk(text, rest, done)
+          some({comma, word, given}) ->
+            from = token_at(tl(given))
+            {stop, left} = value_stop(text, tl(given), hd(given) |> elem(1), 0)
+            # (def name, do: value.)
+            bare = token_kind(rest) == "identifier" and token_at(tl(rest)) == comma
+            opened = if bare do "() do" else " do" end
+            past = token_at(given) + 1
+            lined = String.contains?(AlchemLexer.part(text, comma, past), "\n")
+            head = if lined do [%Edit{start: comma, stop: comma + 1, text: opened}, %Edit{start: word, stop: past, text: "   "}] else
+              [%Edit{start: comma, stop: past, text: opened <> String.duplicate(" ", max(past - comma - byte_size(opened), 0))}]
+            end
+            ended = trimmed_end(text, from, stop)
+            keyword_walk(text, left, [%Edit{start: ended, stop: ended, text: " end"} | head ++ done])
+        end
+    end
+  end
+  def token_kind(tokens: list[tuple[integer, AlchemLexer.Token]]): string do
+    case tokens do
+      [{_, k} | _] -> k.kind
+      [] -> ""
+    end
+  end
+  def token_at(tokens: list[tuple[integer, AlchemLexer.Token]]): integer do
+    case tokens do
+      [{o, _} | _] -> o
+      [] -> -1
+    end
+  end
+  # How much deeper in brackets and blocks a token leaves what follows it.
+  def token_depth(k: AlchemLexer.Token, next_kind: string): integer do
+    if k.kind == "identifier" do
+      if next_kind == ":" do 0 else if k.text == "do" or k.text == "fn" do 1 else if k.text == "end" do -1 else 0 end end end
+    else
+      if k.kind in ["(", "[", "{", "%{"] or (k.kind == "operator" and k.text == "<<") do 1 else
+        if k.kind in [")", "]", "}"] or (k.kind == "operator" and k.text == ">>") do -1 else 0 end
+      end
+    end
+  end
+  # From after a def on: where the comma before its do: stands and where
+  # the do does, and the tokens from its colon on; none for a function of a
+  # block, or of no body.
+  def keyword_comma(tokens: list[tuple[integer, AlchemLexer.Token]], depth: integer): option[tuple[integer, integer, list[tuple[integer, AlchemLexer.Token]]]] do
+    case tokens do
+      [{o, k} | rest] ->
+        keyed = token_kind(rest) == ":"
+        if depth == 0 and k.kind == "identifier" and not keyed and k.text in ["do", "def", "defp", "end"] do none else
+          case rest do
+            [{w, n} | more] ->
+              if depth == 0 and k.kind == "," and n.kind == "identifier" and n.text == "do" and token_kind(more) == ":" and length(Enum.take(more, 2)) == 2 do some({o, w, more}) else keyword_comma(rest, depth + token_depth(k, n.kind)) end
+            [] -> none
+          end
+        end
+      [] -> none
+    end
+  end
+  # Where the value that starts at the first of tokens stops, and the tokens
+  # from there: at the end of what it is in, at a ;, or at a new line, as
+  # Elixir ends an expression.
+  def value_stop(text: string, tokens: list[tuple[integer, AlchemLexer.Token]], before: AlchemLexer.Token, depth: integer): tuple[integer, list[tuple[integer, AlchemLexer.Token]]] do
+    case tokens do
+      [] -> {byte_size(text), []}
+      [{o, k} | rest] ->
+        next_kind = token_kind(rest)
+        ends = depth == 0 and ((k.kind == "identifier" and k.text == "end" and next_kind != ":") or k.kind == ";" or (not goes_on?(before, k, next_kind) and line_start?(text, o)))
+        if k.kind == "EOF" or ends do {o, tokens} else value_stop(text, rest, k, depth + token_depth(k, next_kind)) end
+    end
+  end
+  # Whether an expression goes on over a new line between two tokens: after
+  # an operator or a comma, or before an operator that has a left side.
+  def goes_on?(before: AlchemLexer.Token, k: AlchemLexer.Token, next_kind: string): boolean do
+    worded = k.kind == "identifier" and k.text in ["and", "or", "in", "when"] and next_kind != ":"
+    after_word = before.kind == "identifier" and before.text in ["and", "or", "in", "not", "when"]
+    symbol_token?(before) or after_word or worded or (symbol_token?(k) and not (k.text in ["-", "+", "!", "&", "@", "^", "~~~", "..."]) and not (k.kind in ["&", "@", "^", "!"]))
+  end
+  def symbol_token?(k: AlchemLexer.Token): boolean do
+    not (k.kind in ["identifier", "integer", "float", "string", "template", "atom", "sigil", "%Name", "EOF", "(", ")", "[", "]", "{", "}", "%{"]) and not (k.kind == "operator" and (k.text == "<<" or k.text == ">>"))
+  end
+  # Whether only spaces stand before at on its line.
+  def line_start?(text: string, at: integer): boolean do
+    b = AlchemLexer.byte(text, at - 1)
+    if at <= 0 or b == 10 do true else if b == 32 or b == 9 or b == 13 do line_start?(text, at - 1) else false end end
+  end
   # A variable bound again (-49, AlchemTyping.rebound): its name at at
   # (past a pin's ^) the one it is given.
   def rename_edits(text: string, at: integer, made: string): list[Edit] do
@@ -564,117 +672,19 @@ defmodule AlchemTagged do
     made = keyword_blocks(Enum.map(lines, fn line -> bracketed_line(line) end), [])
     if made == lines do text else Enum.join(made, "\n") end
   end
-  # def name(...), do: (block of many lines), and as mix format writes it,
-  # def name(...),\n do:\n (block): def name(...) do (block) end, each
-  # line and column kept (", do:" a " do  ", "," and "do:" a space and
-  # "do "), and " end" after the line that closes the block.
+  # for x <- list, do: (block of many lines), and with the do: on a line of
+  # its own: for x <- list do (block) end, each line and column kept (", do:"
+  # a " do  ", "," and "do:" a space and "do "), and " end" after the line
+  # that closes the block.
   def keyword_blocks(lines: list[string], done: list[string]): list[string] do
     case lines do
       [] -> Enum.reverse(done)
       [line | rest] ->
-        rest_trimmed = String.trim_leading(line)
-        headed = String.starts_with?(rest_trimmed, "def ") or String.starts_with?(rest_trimmed, "defp ") or String.starts_with?(rest_trimmed, "for ")
+        headed = String.starts_with?(String.trim_leading(line), "for ")
         at = if headed do keyword_do(line, 0, 0) else -1 end
         if at >= 0 do keyword_same(line, at, rest, done) else
-          if headed and String.ends_with?(String.trim_trailing(line), ",") and rest != [] and String.trim(hd(rest)) == "do:" do keyword_below(line, rest, done) else
-            # (Only a def whose head goes on below its line is looked at
-            # further: the lines of a file are walked here in a loop, which
-            # a call through keyword_else is not.)
-            if headed and wrapped_ahead?(line, rest) do keyword_else(line, rest, done) else
-              keyword_blocks(rest, [line | done])
-            end
-          end
+          if headed and String.ends_with?(String.trim_trailing(line), ",") and rest != [] and String.trim(hd(rest)) == "do:" do keyword_below(line, rest, done) else keyword_blocks(rest, [line | done]) end
         end
-    end
-  end
-  # Whether a def's line may be the first of a head that ends, on it or
-  # below it, with a comma before a do: on the next line: its brackets are
-  # open at its end, or the next line starts with do: or with its guard.
-  def wrapped_ahead?(line: string, rest: list[string]): boolean do
-    case rest do
-      [] -> false
-      [next | _] ->
-        following = String.trim_leading(next)
-        String.starts_with?(following, "do:") or String.starts_with?(following, "when ") or bracket_depth(line, 0, 0) > 0
-    end
-  end
-  def keyword_else(line: string, rest: list[string], done: list[string]): list[string] do
-    rest_trimmed = String.trim_leading(line)
-    headed = String.starts_with?(rest_trimmed, "def ") or String.starts_with?(rest_trimmed, "defp ")
-    case (if headed do keyword_wrapped(line, rest) else none end) do
-      some([made | below]) -> keyword_blocks(below, [made | done])
-      _ -> keyword_blocks(rest, [line | done])
-    end
-  end
-  # def name(...),\n do: value, as mix format writes a function whose do:
-  # does not fit its line: the head on one line or on several (a guard on
-  # a line of its own, the parameters one to a line), the value on the
-  # do:'s line or on the lines below it. It is def name(...) do value end:
-  # " do" where the comma ended the head's line and spaces where "do:" was,
-  # so that each line and column is kept and the head ends as a block's
-  # does, and " end" after the value's last line, the last before a line
-  # no deeper than the def. The lines from the def's on, or
-  # none where they are not such a function.
-  def keyword_wrapped(line: string, rest: list[string]): option[list[string]] do
-    all = [line | rest]
-    case head_end(all, 0, 0) do
-      none -> none
-      some(h) ->
-        indent = byte_size(line) - byte_size(String.trim_leading(line))
-        last = h + 1 + body_last(Enum.drop(all, h + 1), indent, 0, 0)
-        some(Enum.map(Enum.with_index(all), fn {l, i} ->
-          if i == h do
-            trimmed = String.trim_trailing(l)
-            binary_part(trimmed, 0, byte_size(trimmed) - 1) <> " do" <> binary_part(l, byte_size(trimmed), byte_size(l) - byte_size(trimmed))
-          else
-            opened = if i == h + 1 do
-              lead = byte_size(l) - byte_size(String.trim_leading(l))
-              binary_part(l, 0, lead) <> "   " <> binary_part(l, lead + 3, byte_size(l) - lead - 3)
-            else l end
-            if i == last do ended_line(opened) else opened end
-          end
-        end))
-    end
-  end
-  # The index of the line that ends a def's head with a comma, the next
-  # line starting with do:, or none: the head's brackets are closed there,
-  # and a line before it that closes them is followed by its guard.
-  def head_end(lines: list[string], i: integer, depth: integer): option[integer] do
-    case lines do
-      [l, next | more] ->
-        d = bracket_depth(l, 0, depth)
-        following = String.trim(next)
-        if i > 60 or d < 0 do none else
-          if d == 0 and String.ends_with?(String.trim_trailing(l), ",") and (following == "do:" or String.starts_with?(following, "do: ")) do some(i) else
-            if d > 0 or String.starts_with?(following, "when ") do head_end([next | more], i + 1, d) else none end
-          end
-        end
-      _ -> none
-    end
-  end
-  # The index of the last line of a value that starts on the first of
-  # lines: the last that is not blank before a line no deeper than indent.
-  def body_last(lines: list[string], indent: integer, i: integer, last: integer): integer do
-    case lines do
-      [] -> last
-      [l | more] ->
-        if String.trim(l) == "" do body_last(more, indent, i + 1, last) else
-          if i > 0 and byte_size(l) - byte_size(String.trim_leading(l)) <= indent do last else body_last(more, indent, i + 1, i) end
-        end
-    end
-  end
-  # The line with " end" after its code: before a comment that ends it.
-  def ended_line(l: string): string do
-    at = remark_at(l, 0)
-    if at < 0 do l <> " end" else binary_part(l, 0, at) <> "end " <> binary_part(l, at, byte_size(l) - at) end
-  end
-  # Where a comment starts on a line, outside strings (and not ?#), or -1.
-  def remark_at(l: string, at: integer): integer do
-    b = AlchemLexer.byte(l, at)
-    if b < 0 do -1 else
-      if b == 34 do remark_at(l, string_end(l, at)) else
-        if b == 35 and not (at > 0 and AlchemLexer.byte(l, at - 1) == 63) do at else remark_at(l, at + 1) end
-      end
     end
   end
   def keyword_same(line: string, at: integer, rest: list[string], done: list[string]): list[string] do
@@ -695,9 +705,9 @@ defmodule AlchemTagged do
     head = binary_part(trimmed, 0, byte_size(trimmed) - 1) <> " " <> binary_part(line, byte_size(trimmed), byte_size(line) - byte_size(trimmed))
     do_line = hd(rest)
     below = tl(rest)
-    if below == [] or not String.starts_with?(String.trim_leading(hd(below)), "(") do keyword_else(line, rest, done) else
+    if below == [] or not String.starts_with?(String.trim_leading(hd(below)), "(") do keyword_blocks(rest, [line | done]) else
       case closing_line(below, 0, 0) do
-        none -> keyword_else(line, rest, done)
+        none -> keyword_blocks(rest, [line | done])
         some(k) ->
           lead = byte_size(do_line) - byte_size(String.trim_leading(do_line))
           made_do = binary_part(do_line, 0, lead) <> "do " <> binary_part(do_line, lead + 3, byte_size(do_line) - lead - 3)
@@ -726,15 +736,8 @@ defmodule AlchemTagged do
       stop = name_stop(line, start)
       tail = binary_part(line, stop, byte_size(line) - stop)
       spaced = String.trim_leading(tail)
-      bare = stop > start and (String.starts_with?(tail, ":") or String.starts_with?(tail, ", do:") or ((spaced == "do" or String.starts_with?(spaced, "do ") or String.starts_with?(spaced, "when ")) and spaced != tail))
-      # def name, do: x is def name() do x end: "() do" where ", do:" was,
-      # so what follows keeps its column, as the checker noted it.
-      cut = min(5, byte_size(tail))
-      done = binary_part(tail, cut, byte_size(tail) - cut)
-      if bare and String.starts_with?(tail, ", do:") and bracket_depth(done, 0, 0) == 0 do binary_part(line, 0, stop) <> "() do" <> done <> " end" else
-        named = if not bare or String.starts_with?(tail, "::") do line else binary_part(line, 0, stop) <> "()" <> tail end
-        one_lined(named, stop)
-      end
+      bare = stop > start and (String.starts_with?(tail, ":") or ((spaced == "do" or String.starts_with?(spaced, "do ") or String.starts_with?(spaced, "when ")) and spaced != tail))
+      if not bare or String.starts_with?(tail, "::") do line else binary_part(line, 0, stop) <> "()" <> tail end
     end
   end
   # for x <- list, do: expression, a statement all on its line: for x <-
@@ -914,7 +917,7 @@ defmodule AlchemTagged do
   # What is written anew before anything else: literals over several lines
   # put on one (lines_first), then sigils and keys (sigils_first).
   def written_first(given: list[tuple[string, string]], made_all: list[tuple[string, integer, integer, string, integer]]): tuple[list[tuple[string, string]], list[tuple[string, integer, integer, string, integer]]] do
-    {joined, made_joined} = lines_first(Enum.map(given, fn {path, text} -> {path, AlchemLexer.outside_texts(text, fn(t: string): string do directives_blanked(if String.contains?(t, "def") do bracketed(t) else t end) end)} end), made_all)
+    {joined, made_joined} = lines_first(Enum.map(given, fn {path, text} -> {path, AlchemLexer.outside_texts(keyword_defs(text), fn(t: string): string do directives_blanked(if String.contains?(t, "def") do bracketed(t) else t end) end)} end), made_all)
     sigils_first(joined, made_joined)
   end
   def rewritten_plain(given: list[tuple[string, string]], made_all: list[tuple[string, integer, integer, string, integer]]): list[tuple[string, string]] do
@@ -3566,7 +3569,7 @@ defmodule AlchemTagged do
     # pattern is made into is given too.)
     structs = structs_of(text, starts, tree, here, module, tables)
     {bits_made, functions} = case tree do
-      some(t) -> bits_edits(text, starts, t, exprs, Enum.uniq(here), outside ++ structs ++ record_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -44 end), module, tables), module, tables)
+      some(t) -> bits_edits(text, starts, t, exprs, Enum.uniq(here), outside ++ structs ++ char_edits(text, starts) ++ record_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -44 end), module, tables), module, tables)
       none -> {[], ""}
     end
     ending = trimmed_end(text, 0, byte_size(text)) - 3
@@ -6529,7 +6532,7 @@ defmodule AlchemTagged do
     if errors_kept([bundle], made) != [] or errors_named(bundle) != [] or erlang_text?(bundle) do false else
       if String.contains?(bundle, ", do:") or String.contains?(bundle, "@type") or String.contains?(bundle, "@opaque") do false else
         if elixir_spelled?(bundle) or served?(bundle) or String.contains?(bundle, "<<") or String.contains?(bundle, "match?(") do false else
-          if sigiled?(bundle) or bracketed(bundle) != bundle or directives_blanked(bundle) != bundle do false else not spanning_lines?(bundle) end
+          if sigiled?(bundle) or keyword_defs(bundle) != bundle or bracketed(bundle) != bundle or directives_blanked(bundle) != bundle do false else not spanning_lines?(bundle) end
         end
       end
     end
@@ -7065,10 +7068,9 @@ defmodule AlchemTagged do
       # match and the guard written, of the names.
       testing = if fields != -18 do "" else
         guard_text = case clause_guard(tree, line, column) do
-          some(g) ->
-            # (A comparison is placed at its operator: from its left.)
-            gs = leftmost(text, starts, g)
-            edited(text, gs, trimmed_end(text, gs, guard_stop(text, gs)), edits)
+          some(f) ->
+            {gs, ge} = guard_span(text, tokens, f)
+            if gs < 0 do "true" else edited(text, gs, ge, edits) end
           none -> "true"
         end
         "\n  defp " <> helper <> "_when(bits__value: " <> compiled_type(typ, module, tables) <> ", bits__sizes: list[integer]" <> pin_params <> "): boolean do\n    case " <> helper <> "(bits__value, bits__sizes" <> pin_args <> ") do\n      some(" <> names <> ") -> " <> guard_text <> "\n      _ -> false\n    end\n  end\n"
@@ -7135,19 +7137,20 @@ defmodule AlchemTagged do
       params = AlchemJson.items_of(AlchemJson.get(f, "Params"))
       (number(f, "Line") == line and number(f, "Column") == column) or (length(params) == 1 and param_pattern_at(hd(params), line, column))
     end) do
-      some(f) -> if AlchemJson.get(f, "Guard") == AlchemJson.J.null do none else some(AlchemJson.get(f, "Guard")) end
+      some(f) -> if AlchemJson.get(f, "Guard") == AlchemJson.J.null do none else some(f) end
       none -> none
     end
   end
-  # Where a clause's guard that starts at at ends: before its do.
-  def guard_stop(text: string, at: integer): integer do
-    b = AlchemLexer.byte(text, at)
-    if b < 0 do at else
-      if b == 34 do guard_stop(text, string_end(text, at)) else
-        if b == 40 or b == 91 or b == 123 do guard_stop(text, closing(text, at + 1, 1)) else
-          if AlchemLexer.starts?(text, at, " do") and (AlchemLexer.byte(text, at + 3) == 10 or AlchemLexer.byte(text, at + 3) == 32 or AlchemLexer.byte(text, at + 3) == 13) do at else guard_stop(text, at + 1) end
-        end
-      end
+  # What a clause's guard takes of the text: from after its when to before
+  # its do. Read from the tokens: an operation is placed at its operator,
+  # and a guard may start with brackets and hold ?( or ?\".
+  def guard_span(text: string, tokens: list[tuple[integer, AlchemLexer.Token]], f: AlchemJson.J): tuple[integer, integer] do
+    from_def = Enum.drop_while(tokens, fn {_, k} -> not (k.line == number(f, "Line") and k.column == number(f, "Column")) end)
+    {opened, _} = block_end(from_def, 0, -1)
+    when_at = Enum.reduce(Enum.take_while(from_def, fn {at, _} -> at < opened - 2 end), -1, fn {at, k}, found -> if k.kind == "identifier" and k.text == "when" do at else found end end)
+    if when_at < 0 do {-1, -1} else
+      gs = spaces_end(text, when_at + 4)
+      {gs, trimmed_end(text, gs, opened - 2)}
     end
   end
   def param_pattern_at(p: AlchemJson.J, line: integer, column: integer): boolean do
@@ -7468,8 +7471,10 @@ defmodule AlchemTagged do
                 later = Enum.any?(functions, fn other -> text(other, "Name") == text(f, "Name") and length(AlchemJson.items_of(AlchemJson.get(other, "Params"))) == length(AlchemJson.items_of(AlchemJson.get(f, "Params"))) and (number(other, "Line") > number(f, "Line") or (number(other, "Line") == number(f, "Line") and number(other, "Column") > number(f, "Column"))) end)
                 if not failing or not later do [] else [%Edit{start: do_at, stop: do_at, text: "when " <> tested <> " "}] end
               else
-                gs = leftmost(text, starts, guard)
-                [%Edit{start: gs, stop: trimmed_end(text, gs, do_at), text: tested}]
+                {gs, ge} = guard_span(text, tokens, f)
+                # (A guard of several lines leaves as many, within the call.)
+                below = String.duplicate("\n", length(String.split(AlchemLexer.part(text, gs, max(gs, ge)), "\n")) - 1)
+                if gs < 0 do [] else [%Edit{start: gs, stop: ge, text: helper <> "_when(" <> below <> subject <> ", " <> given <> ")"}] end
               end
               body_end = last_token_end(text, tokens, opened, closed)
               Enum.map(renamed, fn {e, _} -> e end) ++ guarding ++ [%Edit{start: opened, stop: opened, text: " case " <> called <> " do some(" <> names <> ") ->"}, %Edit{start: body_end, stop: body_end, text: " _ -> raise(\"no function clause matches the binary\") end"}]
