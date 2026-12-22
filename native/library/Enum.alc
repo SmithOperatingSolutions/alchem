@@ -683,18 +683,55 @@
         end
     end
   end
-#: random/1
+# Random numbers: a number from 0 below n of a sequence (xorshift64, whose
+# last number is the state block's word 192). It starts from ALCHEM_SEED
+# where that is a number other than 0, as the test runner sets it, which
+# starts it anew for each test (o_seed); else from the system's source.
+#: o_draw/1 needs o_seed/2 o_step/1 Gen.seed/1 Sys.state/0
+  def o_draw(n: integer): integer do
+    w = Sys.state() + 192
+    if Sys.peek(w) == 0 do
+      given = Gen.seed(System.get_env("ALCHEM_SEED", ""))
+      m = Sys.state() + 512
+      drawn = if given == 0 and Sys.call(318, m, 8, 0) == 8 do Sys.peek(m) else System.system_time() end
+      Enum.o_seed(if given == 0 do drawn else given end, "")
+    end
+    x = Enum.o_step(Sys.peek(w))
+    Sys.poke(w, x)
+    rem((x >>> 1) &&& 9223372036854775807, n)
+  end
+#: o_step/1
+  def o_step(x: integer): integer do
+    a = x ^^^ (x <<< 13)
+    b = a ^^^ ((a >>> 7) &&& 144115188075855871)
+    b ^^^ (b <<< 17)
+  end
+# The sequence of a seed and a name: the seed, stirred with each byte.
+#: o_seed/2 needs o_stir/4 Sys.state/0
+  def o_seed(s: integer, name: string): integer do
+    x = Enum.o_stir(s, Sys.addr(name), byte_size(name), 0)
+    Sys.poke(Sys.state() + 192, if x == 0 do 1 else x end)
+    0
+  end
+#: o_stir/4 needs o_step/1 o_stir/4
+  def o_stir(x: integer, a: integer, n: integer, i: integer): integer do
+    if i >= n + 8 do x else
+      y = Enum.o_step(x ^^^ (if i < n do Sys.byte(a + i) + 1 else 8623 + i end))
+      Enum.o_stir(y, a, n, i + 1)
+    end
+  end
+#: random/1 needs o_draw/1
   def random(items: list[a]): a do
     if items == [] do raise("empty error") end
-    hd(Enum.drop(items, rem(rem(System.system_time(), 2147483647) * 48271, 2147483647) % length(items)))
+    hd(Enum.drop(items, Enum.o_draw(length(items))))
   end
-#: shuffle/1
-# Each element gets the next number of a sequence that starts at the clock,
-# and the elements are put in the order of their numbers.
+#: shuffle/1 needs o_draw/1
+# Each element gets the next number, and the elements are put in the order of
+# their numbers.
   def shuffle(items: list[a]): list[a] do
-    start: tuple[integer, list[tuple[integer, a]]] = {rem(System.system_time(), 2147483647), Enum.o_room(length(items))}
+    start: tuple[integer, list[tuple[integer, a]]] = {0, Enum.o_room(length(items))}
     keyed = elem(Enum.reduce(items, start, fn x, acc ->
-      next = rem(elem(acc, 0) * 48271 + 11, 2147483647)
+      next = Enum.o_draw(4611686018427387903)
       {next, [{next, x} | elem(acc, 1)]}
     end), 1)
     less: fn[tuple[integer, a], tuple[integer, a], boolean] = fn p, q -> elem(p, 0) < elem(q, 0) end
