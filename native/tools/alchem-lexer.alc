@@ -25,51 +25,60 @@ defmodule AlchemLexer do
     column: integer
   end
 
-  # Where the lexer is: the text and its length, the index, the line and
-  # column there, and what has been read, last first.
-  # A block an if, a case, a def, an fn and the rest open (nil_elsed):
-  # what opened it, the block it stands in, whether it is bound to a name,
-  # whether a def's result is written as the empty tuple or it is main,
-  # where its else (or
-  # rescue, catch, after) and its end are, by the index of the token.
-  struct Opened do
+  # What stands open as nil_elsed reads the tokens: a bracket, or an
+  # expression of a word (an if, a case, an fn, a def), which is in its head
+  # until its do or its arrow, then a block to its end, or a value after do:.
+  struct Held do
+    # "(" for any bracket; "if", "case", "fn", "for", "def" or "other".
     kind: string
-    parent: integer
-    eq: boolean
-    typed: boolean
-    main: boolean
-    elses: list[integer]
-    stop: integer
-    arrowed: boolean
-  end
-
-  # What a block's do will open, as read so far on its line (nil_elsed).
-  struct Head do
-    kind: string
+    state: string
+    # The token it starts with, by its index, line and column.
+    at: integer
     line: integer
-    eq: boolean
-    depth: integer
-    closed: boolean
+    column: integer
+    # The one it stands in, -1 for none.
+    parent: integer
+    # Whether what stands around it takes its value, being before it (x =,
+    # f(a,) or after it (|> f()); whether it ends what it stands in; and the
+    # index of the token after it.
+    taken: boolean
+    lasting: boolean
+    stop: integer
+    # An if( ... ): the bracket is its own; and whether do: and else (or
+    # else:) are read.
+    called: boolean
+    keyed: boolean
+    elsed: boolean
+    # A def of a written result that nil is no value of, or main.
     typed: boolean
     main: boolean
     written: string
+    # Where the statement being read starts in a block, and the value after
+    # a do:.
+    start: integer
+    # An if with do: that ends a value where this one's value ends.
+    tail: integer
   end
 
-  # An if or unless written on one line with do: and no else:, as read so
-  # far (nil_elsed): where it starts, its line, the depth of brackets in it,
-  # whether its do: is read, whether it holds what makes it no such if, and
-  # its last token.
-  struct OneLine do
+  # An if without an else: which, how it is written ("block", "value" or
+  # "paren"), its last token and the one after it.
+  struct Lacking do
     at: integer
-    line: integer
-    depth: integer
-    worded: boolean
-    blocky: boolean
-    last: integer
-    ended_kind: string
-    ended_text: string
+    form: string
+    last: Token
+    next: Token
   end
 
+  struct Elses do
+    frames: map[integer, Held]
+    stack: list[integer]
+    # Where the arms of a case or an fn after the first start.
+    heads: map[integer, boolean]
+    lacking: list[Lacking]
+  end
+
+  # Where the lexer is: the text and its length, the index, the line and
+  # column there, and what has been read, last first.
   struct At do
     s: string
     n: integer
@@ -1383,21 +1392,21 @@ defmodule AlchemLexer do
   # a guard follows. (fn(x: integer): integer do ... end, Alchem's own
   # fn of typed parameters, is followed by neither.) Those in a string's
   # \#{...} too.
-  # An if or unless written as a block without an else, whose value is
-  # taken: Elixir's is nil where the block is not run. It is given else nil
-  # before its end as the file is read (AlchemModules.read), so all that
-  # reads the file has the value written. Its value is taken where it is
-  # bound to a name, or ends a def whose result is not written as the
-  # empty tuple (not main),
-  # an fn or a for, or ends a branch of an if, or the last arm of a case,
-  # that is taken so itself. Elsewhere, a statement, it is left as it is.
-  # One written on one line with do:, if c, do: v, is given , else: nil
-  # after its value where its value is taken so.
+  # An if or unless without an else whose value is taken: Elixir's is nil
+  # where it is not run. It is given one as the file is read
+  # (AlchemModules.read), else nil before its end, or , else: nil after the
+  # value of its do:, so all that reads the file has the value written.
+  # Its value is taken where something around it takes it (x = , an
+  # operator, a bracket), or where it ends what gives its last value: a
+  # def whose result is not written as the empty tuple (not main), an fn or
+  # a for, or an arm or a branch of a case, a cond, a with, a try, a receive
+  # or an if that is taken so itself. Elsewhere, a statement, it is left as
+  # it is.
   def nil_elsed(text: string): string do elem(nil_elsed_kept(text, unscanned()), 0) end
   # (kept: what scan gave of a text before, used where it is this
   # text: scan_kept.)
   def nil_elsed_kept(text: string, kept: Scanned): tuple[string, Scanned] do
-    if not Regex.match?(~r/\b(if|unless)\b[^\n]*\bdo(\s|:|$)/, text) do {text, kept} else
+    if not Regex.match?(~r/\b(if|unless)\b/, text) do {text, kept} else
       {scanned, now} = scan_kept(text, kept)
       made = case scanned do
         error(_) -> text
@@ -1408,167 +1417,238 @@ defmodule AlchemLexer do
   end
   def nil_elsed_of(text: string, tokens: list[Token], comments: list[Comment]): string do
     gone = %Token{kind: "EOF", text: "", line: 0, column: 0}
+    no_frames: map[integer, Held] = %{}
+    no_stack: list[integer] = []
+    no_heads: map[integer, boolean] = %{}
+    no_lacking: list[Lacking] = []
+    start = %Elses{frames: no_frames, stack: no_stack, heads: no_heads, lacking: no_lacking}
     following = Enum.drop(tokens, 1) ++ [gone]
-    before = [gone | tokens]
-    unheaded = %Head{kind: "", line: -1, eq: false, depth: 0, closed: false, typed: false, main: false, written: ""}
-    nothing: map[integer, Opened] = %{}
-    none_open: list[integer] = []
-    {opened, _, _} = Enum.reduce(Enum.with_index(Enum.zip(Enum.zip(tokens, following), before)), {nothing, none_open, unheaded}, fn {{{k, n}, p}, i}, {frames, stack, head} ->
-      parent = case stack do
-        [top | _] -> top
-        [] -> -1
-      end
-      word = k.kind == "identifier" and n.kind != ":"
-      if word and k.text in ["if", "unless", "case", "cond", "receive", "try", "with", "for", "def", "defp", "defmacro", "defmacrop", "defmodule", "test", "describe", "setup", "quote", "defimpl", "defprotocol"] do
-        # (The word of an if, where its block is the one it stands in: an
-        # if written with do: opens none.)
-        worded = if k.text in ["if", "unless"] do Map.put(frames, i, %Opened{kind: "if word", parent: parent, eq: p.kind == "=", typed: false, main: false, elses: [], stop: -1, arrowed: false}) else frames end
-        {worded, stack, %Head{kind: opened_kind(k.text), line: k.line, eq: p.kind == "=", depth: 0, closed: false, typed: false, main: n.text == "main", written: ""}}
-      else
-        if word and k.text == "fn" do
-          {Map.put(frames, i, %Opened{kind: "fn", parent: parent, eq: p.kind == "=", typed: false, main: false, elses: [], stop: -1, arrowed: false}), [i | stack], head}
-        else
-          top = Map.get(frames, parent, %Opened{kind: "", parent: -1, eq: false, typed: false, main: false, elses: [], stop: -1, arrowed: true})
-          # (An fn's arrow; and the do of an fn whose head is typed,
-          # fn(x: integer): boolean do ... end, which is the fn's own.)
-          if top.kind == "fn" and not top.arrowed and (k.kind == "->" or (word and k.text == "do")) do
-            {Map.put(frames, parent, %Opened{top | arrowed: true}), stack, unheaded}
-          else
-          if word and k.text == "do" do
-            here = head.line == k.line
-            # (A def whose result is written of a type nil is no value of,
-            # def f(x): tuple[] do, as the language has it: its if is a
-            # statement, or it is refused where it is not one. An option,
-            # an atom or a union of a function's results, the checker's
-            # own writing of what it learned, holds nil.)
-            made = %Opened{kind: if here do head.kind else "other" end, parent: parent, eq: here and head.eq, typed: here and head.typed and not nil_held?(head.written), main: here and head.main, elses: [], stop: -1, arrowed: false}
-            {Map.put(frames, i, made), [i | stack], unheaded}
-          else
-            if word and k.text in ["else", "rescue", "catch", "after"] and parent >= 0 do
-              f = Map.get(frames, parent, %Opened{kind: "", parent: -1, eq: false, typed: false, main: false, elses: [], stop: -1, arrowed: false})
-              {Map.put(frames, parent, %Opened{f | elses: [i | f.elses]}), stack, head}
-            else
-              if word and k.text == "end" and parent >= 0 do
-                f = Map.get(frames, parent, %Opened{kind: "", parent: -1, eq: false, typed: false, main: false, elses: [], stop: -1, arrowed: false})
-                {Map.put(frames, parent, %Opened{f | stop: i}), tl(stack), head}
-              else
-                # (A def's head: whether a result is written after its
-                # bracket, def f(x): integer do.)
-                if head.kind == "def" and not head.closed and (k.kind == "(" or k.kind == ")") do
-                  depth = if k.kind == "(" do head.depth + 1 else head.depth - 1 end
-                  {frames, stack, %Head{head | depth: depth, closed: depth == 0, typed: depth == 0 and n.kind == ":"}}
-                else
-                  if head.typed and byte_size(head.written) < 200 do {frames, stack, %Head{head | written: head.written <> k.text}} else {frames, stack, head} end
-                end
-              end
-            end
-          end
-          end
-        end
-      end
+    walked = Enum.reduce(Enum.with_index(Enum.zip(Enum.zip([gone | tokens], tokens ++ [gone]), following ++ [gone])), start, fn {{{prev, k}, n}, i}, now ->
+      opened_by(i, prev, k, n, values_ended(i, prev, k, n, now))
     end)
-    stops = Enum.flat_map(Map.values(opened), fn f ->
-      if f.kind == "if" and f.elses == [] and f.stop >= 0 and value_taken?(opened, f) do [f.stop] else [] end
-    end)
-    lined = Enum.flat_map(one_line_ifs(tokens), fn {at, last} ->
-      case Map.get(opened, at) do
-        some(f) -> if value_taken?(opened, %Opened{f | stop: last}) do [last] else [] end
-        none -> []
-      end
-    end)
-    if stops == [] and lined == [] do text else
+    wanted = Enum.filter(walked.lacking, fn l -> value_taken?(walked, l.at) end)
+    if wanted == [] do text else
       nothing_yet: list[tuple[integer, integer]] = [{1, 0}]
       {_, lines} = Enum.reduce(String.split(text, "\n"), {0, nothing_yet}, fn line, {reached, sofar} ->
         next = reached + byte_size(line) + 1
         {next, [{length(sofar) + 1, next} | sofar]}
       end)
       firsts = Map.new(lines)
-      ends = Enum.map(stops, fn i ->
-        k = Enum.at(tokens, i, gone)
-        {place_of(text, Map.get(firsts, k.line, 0), k.column), "else nil "}
-      end)
-      valued = Enum.map(lined, fn last -> {value_end(text, firsts, comments, Enum.at(tokens, last, gone), Enum.at(tokens, last + 1, gone)), ", else: nil"} end)
-      elsed(text, Enum.sort_by(ends ++ valued, fn {place, _} -> place end), 0, "")
-    end
-  end
-  # The ifs and unlesses written on one line with do: and no else:, each
-  # whole on its line or before the end of the block it stands in, and
-  # holding no block, no fn and no other if: the index of the if and of its
-  # last token.
-  def one_line_ifs(tokens: list[Token]): list[tuple[integer, integer]] do
-    gone = %Token{kind: "EOF", text: "", line: 0, column: 0}
-    following = Enum.drop(tokens, 1) ++ [gone]
-    shut = %OneLine{at: -1, line: 0, depth: 0, worded: false, blocky: false, last: -1, ended_kind: "", ended_text: ""}
-    none_found: list[tuple[integer, integer]] = []
-    {_, found} = Enum.reduce(Enum.with_index(Enum.zip(tokens, following)), {shut, none_found}, fn {{k, n}, i}, {c, found} ->
-      word = k.kind == "identifier" and n.kind != ":"
-      ended = c.at >= 0 and (k.line != c.line or k.kind == "EOF" or (word and k.text == "end" and c.depth == 0))
-      kept = if ended and c.worded and not c.blocky and c.depth == 0 and c.last > c.at and whole_value?(c.ended_kind, c.ended_text) do [{c.at, c.last} | found] else found end
-      open = if ended do shut else c end
-      if word and k.text in ["if", "unless"] do
-        if open.at >= 0 do {%OneLine{open | blocky: true}, kept} else {%OneLine{shut | at: i, line: k.line}, kept} end
-      else
-        if open.at < 0 do {open, kept} else
-          depth = open.depth + (if k.kind in ["(", "[", "{", "%{", "<<"] do 1 else if k.kind in [")", "]", "}", ">>"] do -1 else 0 end end)
-          blocky = open.blocky or k.kind == "->" or (word and k.text in ["do", "fn", "end", "case", "cond", "with", "for", "receive", "try"]) or (k.kind == "identifier" and k.text == "else" and n.kind == ":")
-          worded = open.worded or (k.kind == "identifier" and k.text == "do" and n.kind == ":" and open.depth == 0)
-          {%OneLine{open | depth: depth, blocky: blocky, worded: worded, last: i, ended_kind: k.kind, ended_text: k.text}, kept}
+      needed = Map.new(Enum.map(wanted, fn l -> {l.at, true} end))
+      # (Of ifs with do: that end where one another do, the outermost's end
+      # says what each is given: the else: of one is read as the innermost's,
+      # which is so written between brackets.)
+      inner = Map.new(Enum.flat_map(Map.values(walked.frames), fn h -> if h.tail >= 0 do [{h.tail, true}] else [] end end))
+      places = Enum.flat_map(walked.lacking, fn l ->
+        if l.form == "block" do (if Map.has_key?(needed, l.at) do [{place_of(text, Map.get(firsts, l.next.line, 0), l.next.column), "else nil "}] else [] end) else
+          if Map.has_key?(inner, l.at) do [] else
+            written = tail_elses(walked.frames, needed, l.at)
+            opens = tail_opens(text, firsts, walked.frames, needed, l.at)
+            if written == "" do [] else opens ++ [{last_end(text, firsts, comments, l.last, l.next), written}] end
+          end
         end
-      end
+      end)
+      elsed(text, Enum.sort_by(places, fn {place, _} -> place end), 0, "")
+    end
+  end
+  def held_at(frames: map[integer, Held], at: integer): Held do
+    Map.get(frames, at, %Held{kind: "", state: "", at: -1, line: 0, column: 0, parent: -1, taken: false, lasting: false, stop: -1, called: false, keyed: false, elsed: false, typed: false, main: false, written: "", start: -1, tail: -1})
+  end
+  def top_of(now: Elses): Held do
+    case now.stack do
+      [at | _] -> held_at(now.frames, at)
+      [] -> held_at(now.frames, -1)
+    end
+  end
+  # What an if with do: is given after its value, with what the ifs that end
+  # there within it are.
+  def tail_elses(frames: map[integer, Held], needed: map[integer, boolean], at: integer): string do
+    h = held_at(frames, at)
+    within = if h.tail >= 0 do tail_elses(frames, needed, h.tail) else "" end
+    if Map.has_key?(needed, at) do within <> (if h.tail >= 0 do ")" else "" end) <> ", else: nil" else within end
+  end
+  def tail_opens(text: string, firsts: map[integer, integer], frames: map[integer, Held], needed: map[integer, boolean], at: integer): list[tuple[integer, string]] do
+    h = held_at(frames, at)
+    if h.tail < 0 do [] else
+      tail = held_at(frames, h.tail)
+      own = if Map.has_key?(needed, at) do [{place_of(text, Map.get(firsts, tail.line, 0), tail.column), "("}] else [] end
+      own ++ tail_opens(text, firsts, frames, needed, h.tail)
+    end
+  end
+  # Where a value ends whose last token and the next are given: before the
+  # spaces and the comment that stand between them.
+  def last_end(text: string, firsts: map[integer, integer], comments: list[Comment], last: Token, next: Token): integer do
+    from = place_of(text, Map.get(firsts, last.line, 0), last.column)
+    to = if next.kind == "EOF" do byte_size(text) else place_of(text, Map.get(firsts, next.line, 0), next.column) end
+    between = Enum.filter(comments, fn c -> c.line >= last.line and (next.kind == "EOF" or c.line <= next.line) end)
+    stop = Enum.reduce(between, to, fn c, sofar ->
+      at = place_of(text, Map.get(firsts, c.line, 0), c.column)
+      if at > from and at < sofar do at else sofar end
     end)
-    found
-  end
-  # Whether a token ends a value: no operator, comma or word that asks for
-  # more after it, and no string over several lines.
-  def whole_value?(kind: string, text: string): boolean do
-    if kind in ["string", "template", "sigil"] do not String.contains?(text, "\n") else
-      kind in ["integer", "float", "atom", ")", "]", "}", ">>"] or (kind == "identifier" and not (text in ["and", "or", "not", "in", "when", "do"]))
-    end
-  end
-  # Where a one-line if's value ends: before the end of the block that
-  # follows it on its line, or before the comment or the end of its line.
-  def value_end(text: string, firsts: map[integer, integer], comments: list[Comment], last: Token, next: Token): integer do
-    at = if next.line == last.line do place_of(text, Map.get(firsts, next.line, 0), next.column) else
-      case Enum.find(comments, fn c -> c.line == last.line end) do
-        some(c) -> place_of(text, Map.get(firsts, c.line, 0), c.column)
-        none -> Map.get(firsts, last.line + 1, byte_size(text) + 1) - 1
-      end
-    end
-    before_space(text, min(at, byte_size(text)))
+    before_space(text, stop)
   end
   def before_space(text: string, at: integer): integer do
     b = byte(text, at - 1)
     if at > 0 and (b == 32 or b == 9 or b == 13 or b == 10) do before_space(text, at - 1) else at end
   end
+
+  # Whether a token is a word that stands for itself: no key (do:), no name
+  # after a dot.
+  def word?(k: Token, n: Token): boolean do k.kind == "identifier" and n.kind != ":" end
+  def key?(k: Token, n: Token, name: string): boolean do k.kind == "identifier" and k.text == name and n.kind == ":" end
+  def closer?(k: Token): boolean do k.kind in [")", "]", "}", ">>"] end
+  def section?(k: Token, n: Token): boolean do word?(k, n) and k.text in ["else", "rescue", "catch", "after"] end
+  # Whether k goes on with the expression prev is in though it stands on
+  # another line: after an operator or a comma, or being one that takes what
+  # is before it (+ and - at a line's start are of the value after them).
+  def continued?(prev: Token, k: Token, n: Token): boolean do
+    asks = prev.kind in ["operator", ",", "=", "(", "[", "{", "%{", "<<", ":", "|", "=>", "\\\\", "."] or (prev.kind == "identifier" and prev.text in ["and", "or", "not", "in", "when"] and k.kind != ":")
+    takes = joining?(k, n) or closer?(k) or k.kind in [",", "=>", "->"] or (word?(k, n) and k.text in ["do", "when"])
+    asks or takes
+  end
+  # A token that takes the value before it, in the same expression.
+  def joining?(k: Token, n: Token): boolean do
+    (k.kind == "operator" and not (k.text in ["+", "-", "!", "~~~"])) or k.kind in ["|", ".", "="] or (word?(k, n) and k.text in ["and", "or", "in"])
+  end
+  # Whether k starts a statement: on a line of its own, or after a ;, an
+  # arrow or the word that opens a block or a part of it.
+  def begins?(prev: Token, k: Token, n: Token): boolean do
+    prev.kind == ";" or prev.kind == "->" or (prev.kind == "identifier" and prev.text in ["do", "else", "rescue", "catch", "after"] and k.kind != ":") or (k.line > prev.line and not continued?(prev, k, n))
+  end
+  # Whether k ends the value of a do: before it (and the head of a def
+  # without a body).
+  def ends_value?(prev: Token, k: Token, n: Token): boolean do
+    closer?(k) or k.kind in ["EOF", ";", ","] or section?(k, n) or (word?(k, n) and k.text == "end") or (k.line > prev.line and not continued?(prev, k, n))
+  end
+
+  def values_ended(i: integer, prev: Token, k: Token, n: Token, now: Elses): Elses do
+    top = top_of(now)
+    if not (top.state in ["value", "head"]) or (top.state == "head" and k.kind == ",") or top.kind == "fn" or not ends_value?(prev, k, n) do now else
+      if k.kind == "," and key?(n, %Token{n | kind: ":"}, "else") and not top.elsed and top.state == "value" do
+        # (The else: that follows is this one's.)
+        %Elses{now | frames: Map.put(now.frames, top.at, %Held{top | elsed: true})}
+      else
+        under = held_at(now.frames, top.parent)
+        ended = under.state == "value"
+        done = %Held{top | stop: i, lasting: ended or ends_block?(k, n)}
+        frames = Map.put(now.frames, top.at, done)
+        lacks = top.kind == "if" and top.state == "value" and not top.elsed
+        tailed = if ended and lacks and under.kind == "if" and not under.elsed do Map.put(frames, under.at, %Held{under | tail: top.at}) else frames end
+        lacking = if lacks do [%Lacking{at: top.at, form: "value", last: prev, next: k} | now.lacking] else now.lacking end
+        values_ended(i, prev, k, n, %Elses{now | frames: tailed, stack: tl(now.stack), lacking: lacking})
+      end
+    end
+  end
+  # Whether k ends the block, the bracket or the part of a block before it.
+  def ends_block?(k: Token, n: Token): boolean do
+    closer?(k) or k.kind == "EOF" or section?(k, n) or (word?(k, n) and k.text == "end")
+  end
+
+  # What the word of an expression holds until its end, "" for no such word.
+  def held_kind(k: Token, prev: Token, n: Token): string do
+    if not word?(k, n) or prev.kind == "." or prev.kind == "&" do "" else
+      case k.text do
+        "if" -> "if"
+        "unless" -> "if"
+        "for" -> "for"
+        "fn" -> "fn"
+        _ ->
+          if k.text in ["case", "cond", "receive", "try", "with"] do "case" else
+            if k.text in ["def", "defp", "defmacro", "defmacrop"] do "def" else
+              if k.text in ["defmodule", "test", "describe", "setup", "setup_all", "quote", "defimpl", "defprotocol"] do "other" else "" end
+            end
+          end
+      end
+    end
+  end
+
+  def opened_by(i: integer, prev: Token, k: Token, n: Token, given: Elses): Elses do
+    top0 = top_of(given)
+    # (Where a statement starts in the block read.)
+    now = if top0.state == "block" and begins?(prev, k, n) do %Elses{given | frames: Map.put(given.frames, top0.at, %Held{top0 | start: i})} else given end
+    top = top_of(now)
+    kind = held_kind(k, prev, n)
+    if k.kind in ["(", "[", "{", "%{", "<<"] do
+      # (The bracket of a def's result, option[integer], is of its type.)
+      result = top.kind == "def" and top.state == "head" and top.typed
+      over = if result do %Elses{now | frames: Map.put(now.frames, top.at, %Held{top | written: top.written <> k.text})} else now end
+      called = top.kind == "if" and top.state == "head" and top.at == i - 1 and k.kind == "(" and k.line == prev.line and k.column == prev.column + String.length(prev.text)
+      pushed(over, %Held{held_at(now.frames, -1) | kind: "(", state: "bracket", at: i, line: k.line, column: k.column, parent: top.at, called: called})
+    else
+      if closer?(k) and top.kind == "(" do
+        out = %Elses{now | stack: tl(now.stack)}
+        if top.called and top.keyed do
+          owner = held_at(now.frames, top.parent)
+          done = finished(out, owner, i + 1, n)
+          if top.elsed do done else %Elses{done | lacking: [%Lacking{at: owner.at, form: "paren", last: prev, next: k} | done.lacking]} end
+        else out end
+      else
+        if kind != "" do
+          # (The value of a do: itself is taken as its own is; what follows
+          # a word that opens a block or an arrow is a statement.)
+          first = top.state == "value" and top.start == i
+          taken = not first and not begins?(prev, k, n) and prev.kind != "EOF"
+          pushed(now, %Held{held_at(now.frames, -1) | kind: kind, state: "head", at: i, line: k.line, column: k.column, parent: top.at, taken: taken, main: kind == "def" and n.text == "main"})
+        else worded_by(i, k, n, top, now) end
+      end
+    end
+  end
+  def pushed(now: Elses, h: Held): Elses do %Elses{now | frames: Map.put(now.frames, h.at, h), stack: [h.at | now.stack]} end
+  # h, the last held, ended before the token at i, n.
+  def finished(now: Elses, h: Held, i: integer, n: Token): Elses do
+    joined = joining?(n, %Token{n | kind: ""})
+    lasting = ends_block?(n, %Token{n | kind: ""})
+    %Elses{now | frames: Map.put(now.frames, h.at, %Held{h | stop: i, taken: h.taken or joined, lasting: lasting or held_at(now.frames, h.parent).state == "value"}), stack: tl(now.stack)}
+  end
+  def worded_by(i: integer, k: Token, n: Token, top: Held, now: Elses): Elses do
+    keep = fn(h: Held): Elses do %Elses{now | frames: Map.put(now.frames, h.at, h)} end
+    if key?(k, n, "do") and top.state == "head" and top.kind != "fn" do keep.(%Held{top | state: "value", start: i + 2, typed: top.typed and not nil_held?(top.written)}) else
+      if key?(k, n, "do") and top.called do keep.(%Held{top | keyed: true}) else
+        if key?(k, n, "else") and top.called do keep.(%Held{top | elsed: true}) else
+          if word?(k, n) and k.text == "do" do
+            if top.state == "head" do keep.(%Held{top | state: "block", typed: top.typed and not nil_held?(top.written)}) else
+              pushed(now, %Held{held_at(now.frames, -1) | kind: "other", state: "block", at: i, line: k.line, column: k.column, parent: top.at})
+            end
+          else
+            if k.kind == "->" and top.kind == "fn" and top.state == "head" do keep.(%Held{top | state: "block"}) else
+              if k.kind == "->" and top.state == "block" and top.start >= 0 do %Elses{now | heads: Map.put(now.heads, top.start, true)} else
+                if section?(k, n) and top.state == "block" do
+                  marked = %Elses{now | heads: Map.put(now.heads, i, true)}
+                  if k.text == "else" do %Elses{marked | frames: Map.put(now.frames, top.at, %Held{top | elsed: true})} else marked end
+                else
+                  if word?(k, n) and k.text == "end" and top.state == "block" do
+                    done = finished(now, top, i + 1, n)
+                    if top.kind == "if" and not top.elsed do %Elses{done | lacking: [%Lacking{at: top.at, form: "block", last: k, next: k} | done.lacking]} else done end
+                  else
+                    # (A def's result, written after its bracket.)
+                    if top.kind == "def" and top.state == "head" and (top.typed or k.kind == ":") and byte_size(top.written) < 200 do keep.(%Held{top | typed: true, written: top.written <> k.text}) else now end
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
   def nil_held?(written: string): boolean do
     String.starts_with?(written, ":option[") or written == ":atom" or String.ends_with?(written, "_result")
   end
-  def opened_kind(word: string): string do
-    case word do
-      "if" -> "if"
-      "unless" -> "if"
-      "for" -> "fn"
-      "def" -> "def"
-      "defp" -> "def"
-      _ -> if word in ["case", "cond", "receive", "try", "with"] do "case" else "other" end
-    end
-  end
-  # Whether the value of the block f opens is taken (nil_elsed).
-  def value_taken?(opened: map[integer, Opened], f: Opened): boolean do
-    if f.eq do true else
-      case Map.get(opened, f.parent) do
-        none -> false
-        some(p) ->
-          last = f.stop + 1 == p.stop or (f.stop + 1) in p.elses
-          if not last do false else
-            case p.kind do
-              "def" -> not p.typed and not p.main
-              "fn" -> true
-              "if" -> value_taken?(opened, p)
-              "case" -> value_taken?(opened, p)
-              _ -> false
-            end
-          end
+  # Whether the value of the expression held at at is taken (nil_elsed).
+  def value_taken?(walked: Elses, at: integer): boolean do
+    h = held_at(walked.frames, at)
+    if h.taken do true else
+      over = held_at(walked.frames, h.parent)
+      if not (h.lasting or Map.has_key?(walked.heads, h.stop)) do false else
+        case over.kind do
+          "(" -> true
+          "fn" -> true
+          "for" -> true
+          "def" -> not over.typed and not over.main
+          "if" -> value_taken?(walked, over.at)
+          "case" -> value_taken?(walked, over.at)
+          _ -> false
+        end
       end
     end
   end

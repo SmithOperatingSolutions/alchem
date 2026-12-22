@@ -392,7 +392,7 @@ python3 harness/check_docs_test.py build/dev/alchem
 - **New sentences.** A claim holds the words of its phrase and no
   others. `spec/doc-unbacked.json` lists the sentences of the syntax
   topics, of the `alchem doc` descriptions and of the differences from
-  Elixir that claims do not wholly hold: so many have none yet (1945),
+  Elixir that claims do not wholly hold: so many have none yet (1944),
   or one for a part. The list and `UNBACKED` only come down. A sentence
   that is new, or whose words change, is not on the list and fails
   until claims hold all of it, so what is written from now on comes with

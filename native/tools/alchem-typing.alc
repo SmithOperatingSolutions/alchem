@@ -535,6 +535,13 @@ defmodule AlchemTyping do
     # functions that test what it gives by truthiness (truthy_scope): its
     # tails may give any value that stands as a condition.
     truthy: boolean = false
+    # Whether nothing reads what the function walked gives (dropped_result?):
+    # its tails may give values of several types, each written :ok
+    # (dropped_made), so that a call of itself it ends in stays its end.
+    dropped: boolean = false
+    # Whether the block walked is a try's that ends such a function: the
+    # values its body and arms end in are written so too.
+    dropping: boolean = false
   end
 
   def at(e: AlchemJson.J, message: string): tuple[string, string] do
@@ -3435,7 +3442,9 @@ defmodule AlchemTyping do
     nils = Enum.any?(given, fn v -> nil_literal?(v) end)
     rest_shapes = Enum.uniq(Enum.flat_map(Enum.zip(given, each), fn {v, sh} -> if nil_literal?(v) do [] else [sh] end end))
     optional = nils and length(rest_shapes) == 1 and hd(rest_shapes) in ["integer", "float", "string", "boolean"]
-    if optional or "" in shapes or length(shapes) < 2 or list_typed?(c, e, scope, f) do false else
+    # (Nor one of values of a type beside values of it that may be nil:
+    # optional_items makes it a list of options.)
+    if optional or "" in shapes or length(shapes) < 2 or list_typed?(c, e, scope, f) or optional_items_known(c, given, scope, "", f, known) != "" do false else
       case declared_holding(c, given, scope, f) do
         some(held) -> note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "value\u{1F}list\u{1F}=list[" <> held <> "]", -54))
         none ->
@@ -5945,7 +5954,15 @@ defmodule AlchemTyping do
       # first walk noted put back, unwrapped_join.)
       saved = Agent.get(c.notes, fn held -> held end)
       case value_as(c, e, scope, "", false, f) do
-        error(s) -> error(s)
+        error(s) ->
+          # (An arm written nil beside a value, [if(c, do: 1, else: nil)]:
+          # the block's value may be nil, as one bound to a name: nil_wanted,
+          # whose own trial of it asks no more.)
+          wanted = if Map.has_key?(scope, "#nil-tried") or not nil_within?(e) do "" else nil_wanted(c, "bind", e, "", Map.put(scope, "#nil-tried", ""), f) end
+          if wanted == "" do error(s) else
+            Agent.update(c.notes, fn _ -> saved end)
+            value_as(c, e, scope, wanted, false, f)
+          end
         ok({t, after}) ->
           now = Agent.get(c.notes, fn held -> held end)
           joined = if String.starts_with?(t, "option[") or not concrete?(t) do "" else unwrapped_join(e, Enum.take(now, length(now) - length(saved)), t, "") end
@@ -6923,6 +6940,10 @@ defmodule AlchemTyping do
         end
     end
   end
+  # (An arm of an if the body ends in that ends in IO.puts gives :ok.)
+  def tried_body(c: Ctx, body: list[AlchemJson.J], discard: boolean, f: Flow): list[AlchemJson.J] do
+    if discard do unit_tail(body) else (if f.dropping or tx(List.last(body, nojson()), "Kind") in ["if", "case"] do ok_finals(c, body, "yield") else yields(body) end) end
+  end
   def attempted(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     statement = hd(its(e, "Body"))
     arms = its(statement, "Arms")
@@ -6936,7 +6957,7 @@ defmodule AlchemTyping do
         ok({finished, after}) -> if not finished or after.yield == "" do error(at(e, "the body of a try with else must end in a value")) else ok({true, false, after.yield, back(inner, after)}) end
       end
     else
-      case block(c, prepared(tried, st), scope, "void", inner) do
+      case block(c, tried_body(c, tried, st, f), scope, "void", inner) do
         error(stop) -> if not undetermined?(stop) do error(remark(stop, f, true)) else ok({false, true, "", resumed(inner, stop)}) end
         ok({complete, after}) -> ok({complete, false, "", after})
       end
@@ -6964,7 +6985,7 @@ defmodule AlchemTyping do
                       case guarded do
                         error(stop) -> error(stop)
                         ok({_, watched}) ->
-                          case block(c, prepared(its(arm, "Body"), st), branch, "void", %Flow{now | thrown: Map.merge(now.thrown, watched.thrown)}) do
+                          case block(c, tried_body(c, its(arm, "Body"), st, f), branch, "void", %Flow{now | thrown: Map.merge(now.thrown, watched.thrown)}) do
                             error(stop) -> error(remark(stop, f, true))
                             ok({finished, next}) -> ok({complete and finished, next})
                           end
@@ -6977,7 +6998,7 @@ defmodule AlchemTyping do
           error(stop) -> error(stop)
           ok({complete, now}) ->
             if not retry do ok({complete, now}) else
-              case block(c, prepared(tried, st), scope, "void", now) do
+              case block(c, tried_body(c, tried, st, f), scope, "void", now) do
                 error(stop) -> error(remark(stop, f, true))
                 ok(done) -> ok(done)
               end
@@ -7279,7 +7300,23 @@ defmodule AlchemTyping do
       ok({_, after}) -> typed("fn[" <> Enum.join(params ++ ["tuple[]"], ",") <> "]", back(f, after))
     end
   end
-  def lambda(c: Ctx, e: AlchemJson.J, scope: map[string, string], params: list[string], result: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+  # A function whose result nothing reads (#dropped, dropped_result?), as
+  # Enum.each's: its tails may be of several types, the else nil of an if
+  # beside what the if gives (#609). It is walked as any other first, and
+  # where that finds a problem as one that gives :ok whatever it ends in.
+  def lambda(c: Ctx, e: AlchemJson.J, scope0: map[string, string], params: list[string], result: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    scope = Map.delete(scope0, "#dropped")
+    if not Map.has_key?(scope0, "#dropped") or tx(e, "Kind") != "lambda" or length(lambda_tails(its(e, "Body"))) < 2 do lambda_walked(c, e, scope, params, result, false, f) else
+      saved = Agent.get(c.notes, fn held -> held end)
+      case lambda_walked(c, e, scope, params, result, false, f) do
+        ok(done) -> ok(done)
+        error(_) ->
+          Agent.update(c.notes, fn _ -> saved end)
+          lambda_walked(c, e, scope, params, "atom", true, f)
+      end
+    end
+  end
+  def lambda_walked(c: Ctx, e: AlchemJson.J, scope: map[string, string], params: list[string], result: string, dropped: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     {written, body0} = if tx(e, "Kind") == "capture" do
       n = num(g(e, "Value"), "Integer")
       {Enum.map(Enum.with_index(List.duplicate(0, n)), fn {_, i} -> object([{"Name", AlchemJson.str("&" <> Integer.to_string(i + 1))}, {"Type", AlchemJson.str("")}, {"Pattern", nojson()}, {"Line", g(e, "Line")}, {"Column", g(e, "Column")}]) end),
@@ -7318,12 +7355,12 @@ defmodule AlchemTyping do
           # gives :ok, as Elixir's does, and not {}: what is written of
           # it says what it gives and makes it give nothing else.)
           if result == "tuple[]" and ok_ended?(c, body0) do fail(List.last(body0, e), "this function ends in what gives :ok, as Elixir's does, and " <> describe_type("fn[" <> Enum.join(params ++ ["tuple[]"], ",") <> "]") <> " asks for the empty tuple: write atom for what it gives, " <> describe_type("fn[" <> Enum.join(params ++ ["atom"], ",") <> "]") <> ", or end it with {}") else
-          body = if result == "tuple[]" do lambda_tail(c, binds ++ body0, true) else ok_tail(c, binds ++ body0) end
+          body = if result == "tuple[]" do lambda_tail(c, binds ++ body0, true) else if dropped do ok_finals(c, binds ++ body0, "return") else ok_tail(c, binds ++ body0) end end
           # (Elixir's {:ok, value} and {:error, reason} where the body
           # ends: a result, as a function's whose result is learned.)
           # (Only where both are there: {:ok, value} alone is a tuple.)
           tagged = result == "" and not Map.has_key?(scope, "#tuple-result") and tail_tags(body) == "tagged" and both_tails?(c, body, local, f)
-          inner = %Flow{f | yielding: false, yield: "", inferring: true, infer: if tagged do "result[?,?]" else result end, shaping: false, truthy: result == "boolean" and Map.has_key?(scope, "#truthy@" <> spot(e))}
+          inner = %Flow{f | yielding: false, yield: "", inferring: true, infer: if tagged do "result[?,?]" else result end, shaping: false, truthy: result == "boolean" and Map.has_key?(scope, "#truthy@" <> spot(e)), dropped: dropped}
           # Where every way out of the function raises it never returns a
           # value, and its result type does not matter.
           walked = case block(c, body, local, "?", inner) do
@@ -7340,6 +7377,7 @@ defmodule AlchemTyping do
               if not returns or after.infer == "" do fail(e, "every path of this function must produce a value") else
                 made = params ++ [if tagged do filled_result(after.infer) else after.infer end]
                 refutable_noted(c, e, written, made)
+                nil_led_noted(c, e, body0, made)
                 typed("fn[" <> Enum.join(made, ",") <> "]", back(f, after))
               end
               end
@@ -7347,6 +7385,18 @@ defmodule AlchemTyping do
           end
           end
       end
+    end
+  end
+  # A function whose first arm ends in an if or a case that gives nil alone,
+  # fn k -> case k do 1 -> if c, do: nil ... _ -> k end end: nothing there
+  # says to the compiler what the value may be besides nil, so the function
+  # is given it with its types written (-13).
+  def nil_led_noted(c: Ctx, e: AlchemJson.J, body: list[AlchemJson.J], types: list[string]): boolean do
+    last = List.last(body, nojson())
+    arm = if tx(last, "Kind") == "case" do List.last(its(hd(its(last, "Arms") ++ [nojson()]), "Body"), nojson()) else nojson() end
+    led = tx(arm, "Kind") in ["if", "case"] and Enum.all?(arm_tails(arm), fn t -> nil_literal?(t) end)
+    if c.gathering or tx(e, "Kind") != "lambda" or not led or not String.starts_with?(List.last(types, ""), "option[") or not Enum.all?(types, fn t -> concrete?(t) end) do false else
+      note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), Enum.join(types, "\u{1E}"), -13))
     end
   end
   # The values a function written ends with, of each arm of an if, a case
@@ -7921,6 +7971,29 @@ defmodule AlchemTyping do
       error(_) -> ""
     end
   end
+  # Whether nothing reads what a function given as param gives: its result
+  # is a type variable that no other parameter and not the result names.
+  def dropped_result?(param: string, params: list[string], result: string): boolean do
+    case fn_parts(param) do
+      some({parts, r}) -> tvar?(r) and Enum.count(Enum.flat_map(params ++ [result], fn t -> names_in_type(t) end), fn v -> v == r end) == 1 and not (r in parts)
+      none -> false
+    end
+  end
+  def names_in_type(t: string): list[string] do
+    {head, args} = split(t)
+    [head | Enum.flat_map(args, fn a -> names_in_type(a) end)]
+  end
+  # What a function of the program gives, as far as it is known.
+  def given_type(c: Ctx, name: string): string do
+    case Map.get(c.functions, name) do
+      some(fun) -> tx(fun, "Type")
+      none -> ""
+    end
+  end
+  def dropped_scope(scope: map[string, string], param: string, params: list[string], result: string): map[string, string] do
+    if dropped_result?(param, params, result) do Map.put(scope, "#dropped", "") else scope end
+  end
+
   def lambda_argument(c: Ctx, arg: AlchemJson.J, scope: map[string, string], param: string, vars: list[string], b: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     # A parameter of a type variable that an argument before has made a
     # function, Map.get(map, key, fn ...)'s default beside the map's
@@ -8330,7 +8403,7 @@ defmodule AlchemTyping do
           kept = if kind != "lambda" and kind != "capture" and param in vars and Map.has_key?(b, param) do kept_apart(c, arg, scope, expected, now) else "" end
           beside = kept == "" and kind != "lambda" and kind != "capture" and expected != "" and instantiate(param, vars, b) != param and beside_fetch?(c, arg, scope, expected, now)
           got = if beside do error(at(arg, beside_said("the arguments of " <> what))) else if kept != "" do error(at(arg, "an argument of " <> what <> apart_said())) else
-            if kind == "lambda" or kind == "capture" do lambda_argument(c, arg, Map.put(scope, "#hinted", "," <> Enum.join(Map.keys(b0), ",") <> ","), param, vars, b, now) else ex(c, chosen_reference(c, arg, param, vars, b), scope, expected, false, now) end
+            if kind == "lambda" or kind == "capture" do lambda_argument(c, arg, dropped_scope(Map.put(scope, "#hinted", "," <> Enum.join(Map.keys(b0), ",") <> ","), param, params, given_type(c, what)), param, vars, b, now) else ex(c, chosen_reference(c, arg, param, vars, b), scope, expected, false, now) end
           end end
           if hints != b0 and kind in ["lambda", "capture"] do
             invoked_noted(c, arg, Map.put(scope, "#invoked", ""), got)
@@ -9771,7 +9844,9 @@ defmodule AlchemTyping do
           # (At the value an arm ends with, not within it.)
           inner = if tx(e, "Kind") == "value" do List.last(its(e, "Body"), nojson()) else e end
           mixed = mixed0 and Enum.any?(arm_tails(inner), fn t -> String.starts_with?(said, spot(t) <> ":") end)
-          if mixed and not (List.last(found_pair, "") == "atom" and nil_within?(e)) do "Binary.switch" else
+          # (nil first and a value after it: the atom expected is nil's.)
+          nil_led = hd(found_pair) == "atom" and nil_literal?(hd(arm_tails(inner) ++ [nojson()])) and not Enum.any?(arm_tails(inner), fn t -> written_kind(t) in ["atom", "boolean"] end)
+          if mixed and not nil_led and not (List.last(found_pair, "") == "atom" and nil_within?(e)) do "Binary.switch" else
           headed = nil_headed(e, kind, wanted_at, found_pair)
           if headed != "" do headed else
           if not String.ends_with?(said, ", found atom") or length(wanted_at) != 2 or not nil_within?(e) or kind != "bind" do want else
@@ -11687,7 +11762,7 @@ defmodule AlchemTyping do
             truthy_ref = referenced and Map.has_key?(scope, "#truthy@" <> spot(written_arg))
             plain_scope = Map.delete(scope, "#truthy@" <> spot(written_arg))
             got0 = if referenced do maybe_reference(c, written_arg, tx(written_arg, "Name"), lambda_argument(c, arg, if truthy_ref do Map.put(plain_scope, "#open-result", "") else plain_scope end, param, vars, b, now)) else
-            if kind == "lambda" or kind == "capture" do lambda_argument(c, arg, Map.put(scope, "#hinted", "," <> Enum.join(Map.keys(b00), ",") <> ","), param, vars, b, now) else
+            if kind == "lambda" or kind == "capture" do lambda_argument(c, arg, dropped_scope(Map.put(scope, "#hinted", "," <> Enum.join(Map.keys(b00), ",") <> ","), param, entry.params, entry.result), param, vars, b, now) else
               chosen = chosen_reference(c, arg, param, vars, b)
               expected00 = if resolved?(param, vars, b) do instantiate(param, vars, b) else emptied(c, chosen, args, entry, scope, vars, b, now) end
               expected01 = if expected00 == "" and nil_literal?(chosen) do nil_started(c, args, entry, scope, vars, b, now) else expected00 end
@@ -15743,11 +15818,27 @@ defmodule AlchemTyping do
     # ending a function of a result written or where a type is expected
     # of it, is no join: each arm is made that type, an option given where
     # a fetch's is expected or the other way.)
-    written = tx(s0, "Declared") != "" or (last and not (result in ["", "?", "void"])) or Map.get(scope, "#fitted", "") == spot(s0)
+    # (Nor is one whose value nothing reads.)
+    written = tx(s0, "Declared") != "" or (last and not (result in ["", "?", "void"])) or Map.get(scope, "#fitted", "") == spot(s0) or f0.dropped or unread?(s0)
     case (if written do none else arms_fetch_mixed(c, s0, scope, f0) end) do
       some(stop) -> error(mark(stop, f0))
       none -> statement_checked(c, s0, last, scope, result, f0)
     end
+  end
+  # Whether a statement's value is read by nothing: a call or a value alone
+  # on its line, or an if or a case none of whose arms ends in the value of
+  # what it stands in.
+  def unread?(s: AlchemJson.J): boolean do
+    case tx(s, "Kind") do
+      "call" -> true
+      "if" -> unread_end?(its(s, "Then")) and unread_end?(its(s, "Else"))
+      "case" -> Enum.all?(its(s, "Arms"), fn arm -> unread_end?(its(arm, "Body")) end)
+      _ -> false
+    end
+  end
+  def unread_end?(body: list[AlchemJson.J]): boolean do
+    last = List.last(body, nojson())
+    body == [] or unread?(last) or not (tx(last, "Kind") in ["return", "yield", "if", "case"])
   end
   # An if's or a case's arms (a with's, which is cases) joined, that end,
   # one in Alchem's own form, another in what one of Elixir's functions gives:
@@ -15889,14 +15980,21 @@ defmodule AlchemTyping do
           # (What a predicate gives, of a type that stands as a condition:
           # whether it is truthy, truthy_made.)
           truthy = kind == "return" and f.truthy and wanted0 == "boolean" and truthy_typed?(c, quietly(c, e, scope, "", f))
-          wanted = if truthy do "" else wanted0 end
+          # (What a function whose result nothing reads gives, of another
+          # type than an atom: :ok in its place, dropped_made.)
+          unread = (kind == "return" and f.dropped) or (kind == "yield" and f.dropping)
+          plain = %Flow{f | dropped: false, dropping: false}
+          alone = if unread do quietly(c, e, scope, "", plain) else none end
+          dropped = unread and other_than_atom?(alone)
+          within = unread and tx(e, "Kind") == "try" and alone == none
+          wanted = if truthy or dropped do "" else if within do "atom" else wanted0 end end
           # Only the expression a branch ends with adds to the hint.
-          case ex(c, e, tail_scope(kind, e, scope), wanted, kind == "call", %Flow{f | hint_for: if kind == "yield" do spot(e) <> ":" <> tx(e, "Name") else "" end}) do
+          case ex(c, e, tail_scope(kind, e, scope), wanted, kind == "call", %Flow{f | dropping: within, hint_for: if kind == "yield" do spot(e) <> ":" <> tx(e, "Name") else "" end}) do
             error(stop) -> error(stop)
             ok({typ1, entered}) ->
-              typ0 = if truthy and truthy_made(c, e, typ1) do "boolean" else typ1 end
+              typ0 = if truthy and truthy_made(c, e, typ1) do "boolean" else if dropped and dropped_made(c, e, typ1) do "atom" else typ1 end end
               typ = bind_gathered(c, s, kind, e, unfetched(c, e, typ0, statement_patterns(s, kind)))
-              next = %Flow{entered | hint_for: f.hint_for}
+              next = %Flow{entered | hint_for: f.hint_for, dropping: f.dropping}
               case kind do
                 "bind" ->
                   # (_ = value, bound to nothing: for the compiler a name
@@ -16241,6 +16339,17 @@ defmodule AlchemTyping do
           end
         end
       end
+    end
+  end
+  # A value of typ where a function whose result nothing reads ends: given
+  # to Kernel._to_ok, which gives :ok. An atom stands as it is, and so
+  # does a call that gives one: a function that ends in a call of itself
+  # still ends in it.
+  def dropped_made(c: Ctx, x: AlchemJson.J, typ: string): boolean do typ != "atom" and present(c, x, "Kernel._to_ok") end
+  def other_than_atom?(typ: option[string]): boolean do
+    case typ do
+      some(t) -> t != "atom" and t != "void"
+      none -> false
     end
   end
   def truthy_typed?(c: Ctx, typ: option[string]): boolean do
