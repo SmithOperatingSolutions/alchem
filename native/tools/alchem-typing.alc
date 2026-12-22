@@ -16828,7 +16828,7 @@ defmodule AlchemTyping do
     tag = atom_written(e)
     if tx(e, "Kind") == "literal" and tag != "" and not String.starts_with?(tag, "Elixir.") do (if tag == "nil" do "nil" else atom_text(tag) end) else
       first = if tx(e, "Kind") == "tuple" and parts != [] do atom_written(hd(parts)) else "" end
-      if first != "" and tx(hd(parts), "Kind") == "literal" and not String.starts_with?(first, "Elixir.") do
+      if first != "" and first != "nil" and tx(hd(parts), "Kind") == "literal" and not String.starts_with?(first, "Elixir.") do
         typed = Enum.map(tl(parts), fn part -> shape_type(c, part, scope, within_flow(c, part, f)) end)
         if "" in typed do "" else "{" <> Enum.join([atom_text(first) | typed], ", ") <> "}" end
       else shape_type(c, e, scope, f) end
@@ -16846,7 +16846,7 @@ defmodule AlchemTyping do
     tag = atom_written(e)
     if tx(e, "Kind") == "literal" and tag != "" and not String.starts_with?(tag, "Elixir.") do (if tag == "nil" do "nil" else atom_text(tag) end) else
       first = if tx(e, "Kind") == "tuple" and parts != [] do atom_written(hd(parts)) else "" end
-      if first != "" and tx(hd(parts), "Kind") == "literal" and not String.starts_with?(first, "Elixir.") do
+      if first != "" and first != "nil" and tx(hd(parts), "Kind") == "literal" and not String.starts_with?(first, "Elixir.") do
         typed = Enum.map(tl(parts), fn part -> shape_type(c, part, scope, within_flow(c, part, f)) end)
         if "" in typed do "" else "{" <> Enum.join([atom_text(first) | typed], ", ") <> "}" end
       else shape_typed(q) end
@@ -16937,7 +16937,10 @@ defmodule AlchemTyping do
       # the other way round, is no other shape: the option, its value made
       # some(v), as Elixir keeps nil beside the value.)
       optioned = f.infer == "option[" <> here <> "]" or here == "option[" <> f.infer <> "]"
-      if optioned or (not literal_shape?(e) and not numbers and not after_nil and not after_shape) do false else here != f.infer end
+      # (Or a tuple, a list or a map beside another whose parts are of other
+      # types: one that holds both, field_joined.)
+      built = same_built?(here, f.infer)
+      if optioned or (not literal_shape?(e) and not numbers and not after_nil and not after_shape and not built) do false else here != f.infer end
     end
     end
   end
@@ -16959,12 +16962,13 @@ defmodule AlchemTyping do
   # A tail of a function whose result is learned (-54, shapes_noted).
   def shape_noted(c: Ctx, key: string, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
     whole = shape_of(c, e, scope, f)
-    # (A value of the tuple written nil is said to be: beside another of a
+    # (A part of the value written nil is said to be: beside another of a
     # type there, one that may be nil, shapes_merged.)
     parts = its(e, "Args")
-    shape = if whole == "" or not literal_shape?(e) or parts == [] or not Enum.any?(parts, fn part -> nil_literal?(part) end) do whole else
-      fields = shape_fields(whole)
-      "{" <> Enum.join([shape_tag(whole) | Enum.map(Enum.zip(fields, tl(parts)), fn {t, part} -> if nil_literal?(part) do "nil" else t end end)], ", ") <> "}"
+    shape = if whole == "" or not nil_somewhere?(e) or nil_literal?(e) do whole else
+      if literal_shape?(e) and not nil_literal?(hd(parts)) do
+        "{" <> Enum.join([shape_tag(whole) | Enum.map(tl(parts), fn part -> marked_type(c, part, scope, f) end)], ", ") <> "}"
+      else marked_type(c, e, scope, f) end
     end
     if shape == "" do false else note(c, Note.named(key <> "\u{1F}" <> shape, [shape])) end
   end
@@ -17321,6 +17325,8 @@ defmodule AlchemTyping do
     # (Nor a union where one tag has values that no one type holds.)
     apart = Enum.filter(shapes, fn sh -> String.starts_with?(sh, "{:") end)
     twice = length(Enum.uniq(Enum.map(apart, fn sh -> shape_tag(sh) <> "/" <> Integer.to_string(length(shape_fields(sh))) end))) < length(apart)
+    # (Tuples, lists or maps whose parts are of several types: one type.)
+    if length(given) > 1 and length(shapes) == 1 and same_built?(hd(shapes), hd(shapes)) and not (hd(shapes) in given) do "=" <> hd(shapes) else
     if twice or (shapes == given and length(Enum.uniq(tupled)) == 1) do "" else
     if length(shapes) < length(given) and Enum.all?(shapes, fn sh -> result_shape?(sh) or String.starts_with?(sh, "result[") end) and Enum.any?(shapes, fn sh -> String.starts_with?(sh, "{:error, ") end) do
       # ({:error, reason} of reasons of several plain types: a result.)
@@ -17345,6 +17351,7 @@ defmodule AlchemTyping do
     end
     end
     end
+    end
   end
   # The types of a tuple shape's values after its tag.
   def shape_fields(sh: string): list[string] do
@@ -17355,7 +17362,12 @@ defmodule AlchemTyping do
   # none does.
   def shapes_merged(shapes: list[string]): list[string] do
     merged = Enum.reduce(shapes, none_strings(), fn sh, done ->
-      if not String.starts_with?(sh, "{:") do done ++ [sh] else
+      if not String.starts_with?(sh, "{:") do
+        case Enum.find(done, fn other -> not String.starts_with?(other, "{:") and same_built?(other, sh) and field_joined(other, sh) != "" end) do
+          none -> done ++ [sh]
+          some(other) -> Enum.map(done, fn d -> if d == other do field_joined(other, sh) else d end end)
+        end
+      else
         fields = shape_fields(sh)
         same = fn(other: string): boolean do String.starts_with?(other, "{:") and shape_tag(other) == shape_tag(sh) and length(shape_fields(other)) == length(fields) end
         case Enum.find(done, same) do
@@ -17368,12 +17380,15 @@ defmodule AlchemTyping do
     end)
     # (A value that is nil in each is that atom.)
     Enum.map(merged, fn sh ->
-      fields = shape_fields(sh)
-      if "nil" in fields do "{" <> Enum.join([shape_tag(sh) | Enum.map(fields, fn t -> if t == "nil" do "atom" else t end end)], ", ") <> "}" else sh end
+      if sh == "nil" or not String.contains?(sh, "nil") do sh else
+        if String.starts_with?(sh, "{:") do "{" <> Enum.join([shape_tag(sh) | Enum.map(shape_fields(sh), fn t -> unmarked(t) end)], ", ") <> "}" else unmarked(sh) end
+      end
     end)
   end
-  # The type that holds a value of either type: one that may be nil, or a
-  # plain value of several types; "" where none does.
+  # The type that holds a value of either type: one that may be nil, a
+  # plain value of several types, or, of two tuples of as many places, two
+  # lists or two maps of one type of key, the same of what each holds; ""
+  # where none does. (nil is what is written so, whose type alone is atom.)
   def field_joined(a: string, b: string): string do
     plain = ["integer", "float", "string", "boolean", "atom", "Binary.switch"]
     if a == b do a else
@@ -17382,15 +17397,60 @@ defmodule AlchemTyping do
           other = if a == "nil" do b else a end
           if String.starts_with?(other, "option[") or other == "atom" do other else "option[" <> other <> "]" end
         else
-          if a == "option[" <> b <> "]" do a else
-            if b == "option[" <> a <> "]" do b else
-              if a in plain and b in plain do "Binary.switch" else "" end
+          if String.starts_with?(a, "option[") or String.starts_with?(b, "option[") do
+            inner = field_joined(unoptioned(a), unoptioned(b))
+            if inner == "" or String.starts_with?(inner, "option[") or (inner == "Binary.switch" and "atom" in [unoptioned(a), unoptioned(b)]) do "" else "option[" <> inner <> "]" end
+          else
+            if a in plain and b in plain do "Binary.switch" else parts_joined(a, b) end
+          end
+        end
+      end
+    end
+  end
+  def unoptioned(t: string): string do if String.starts_with?(t, "option[") do String.slice(t, 7, String.length(t) - 8) else t end end
+  def parts_joined(a: string, b: string): string do
+    {head, parts} = split(a)
+    {other, others} = split(b)
+    if not same_built?(a, b) do "" else
+      joined = Enum.map(Enum.zip(parts, others), fn {x, y} -> field_joined(x, y) end)
+      if "" in joined or (head == "map" and hd(joined) != hd(parts)) or other != head do "" else head <> "[" <> Enum.join(joined, ",") <> "]" end
+    end
+  end
+  # Two tuples of as many places, two lists or two maps.
+  def same_built?(a: string, b: string): boolean do
+    {head, parts} = split(a)
+    {other, others} = split(b)
+    head == other and head in ["tuple", "list", "map"] and length(parts) == length(others) and parts != []
+  end
+  # A type with nil, a value written so and nothing else there, as the atom
+  # it is.
+  def unmarked(t: string): string do
+    {head, parts} = split(t)
+    if t == "nil" do "atom" else
+      if parts == [] or not String.contains?(t, "nil") do t else head <> "[" <> Enum.join(Enum.map(parts, fn part -> unmarked(part) end), ",") <> "]" end
+    end
+  end
+  # The type of a value written as a tuple, a list or a map, a part of it
+  # written nil said to be: nil, not the atom's type. "" for one not typed.
+  def marked_type(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): string do
+    kind = tx(e, "Kind")
+    args = its(e, "Args")
+    if nil_literal?(e) do "nil" else
+      if args == [] or not (kind == "tuple" or (kind == "list" and null?(e, "Right")) or (kind == "map" and null?(e, "Left"))) or not nil_somewhere?(e) do shape_type(c, e, scope, within_flow(c, e, f)) else
+        parts = Enum.map(args, fn a -> marked_type(c, a, scope, f) end)
+        if "" in parts do "" else
+          if kind == "tuple" do "tuple[" <> Enum.join(parts, ",") <> "]" else
+            one = Enum.reduce(tl(parts), hd(parts), fn t, sofar -> field_joined(sofar, t) end)
+            keys = Enum.uniq(Enum.map(its(e, "Keys"), fn k -> shape_type(c, k, scope, f) end))
+            if one == "" or (kind == "map" and (length(keys) != 1 or "" in keys)) do shape_type(c, e, scope, f) else
+              if kind == "list" do "list[" <> one <> "]" else "map[" <> hd(keys) <> "," <> one <> "]" end
             end
           end
         end
       end
     end
   end
+  def nil_somewhere?(e: AlchemJson.J): boolean do nil_literal?(e) or (tx(e, "Kind") in ["tuple", "list", "map"] and Enum.any?(its(e, "Args"), fn a -> nil_somewhere?(a) end)) end
 
   # A literal a block ends with where nothing takes its value, :ok in an
   # arm of a case or a receive that is a statement, as Elixir writes them:
