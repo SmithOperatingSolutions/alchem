@@ -3748,10 +3748,14 @@ defmodule AlchemTyping do
         note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), String.slice(record_name(Enum.sort(named)), 14, 200), -44))
         some(struct_literal(c, AlchemJson.put_all(e, [{"Kind", AlchemJson.str("struct")}, {"Name", AlchemJson.str(record_name(Enum.sort(named)))}, {"Labels", AlchemJson.J.list(Enum.map(named, fn k -> AlchemJson.str(k) end))}]), scope, want, f))
       else
-      if "" in typed_values or length(Enum.uniq(typed_values)) < 2 do none else
+      # (Values of one type, where a record of these keys is wanted: a map of
+      # them with nil in it was made one.)
+      alike = length(Enum.uniq(typed_values)) < 2
+      if "" in typed_values or (alike and want == "") do none else
         pairs = Enum.sort_by(Enum.zip(named, typed_values), fn {k, _} -> k end)
         keyed = Enum.join(Enum.map(pairs, fn {k, _} -> k end), ",")
-        variant = record_variant(c, pairs)
+        nils = Enum.flat_map(Enum.zip(named, its(e, "Args")), fn {k, v} -> if nil_literal?(v) do [k] else [] end end)
+        variant = record_variant(c, pairs, nils)
         record = record_name(Enum.map(pairs, fn {k, _} -> k end)) <> variant
         note(c, Note.named(if variant == "" do "record:" <> keyed else "recordv:" <> keyed <> "\u{1F}" <> variant end, Enum.map(pairs, fn {_, t} -> t end)))
         # (A key given nil here, struct-nil: of what a later map gives it,
@@ -3776,26 +3780,27 @@ defmodule AlchemTyping do
   # be nil or a record within fits any), by its values' types after them,
   # __0 and the types. "" for the
   # first; one already learned that these values fit otherwise.
-  def record_variant(c: Ctx, pairs: list[tuple[string, string]]): string do
+  # (nils: the keys given nil here, which fits any value a key holds.)
+  def record_variant(c: Ctx, pairs: list[tuple[string, string]], nils: list[string]): string do
     keys = Enum.map(pairs, fn {k, _} -> k end)
     keyed = Enum.join(keys, ",")
     case Map.get(c.names, "record:" <> keyed) do
       none -> ""
       some(held) ->
-        if record_fits?(c, record_name(keys), pairs, held) do "" else
+        if record_fits?(c, record_name(keys), pairs, held, nils) do "" else
           others = Enum.sort(Enum.filter(Map.keys(c.names), fn k -> String.starts_with?(k, "recordv:" <> keyed <> "\u{1F}") end))
           own = "__0" <> Enum.join(Enum.map(pairs, fn {_, t} -> record_word(t) end), "_")
-          case Enum.find(others, fn k -> record_fits?(c, record_name(keys) <> String.slice(k, String.length("recordv:" <> keyed) + 1, 400), pairs, Map.get(c.names, k, none_strings())) end) do
+          case Enum.find(others, fn k -> record_fits?(c, record_name(keys) <> String.slice(k, String.length("recordv:" <> keyed) + 1, 400), pairs, Map.get(c.names, k, none_strings()), nils) end) do
             some(k) -> String.slice(k, String.length("recordv:" <> keyed) + 1, 400)
             none -> own
           end
         end
     end
   end
-  def record_fits?(c: Ctx, record: string, pairs: list[tuple[string, string]], held: list[string]): boolean do
+  def record_fits?(c: Ctx, record: string, pairs: list[tuple[string, string]], held: list[string], nils: list[string]): boolean do
     loose = fn(t: string): boolean do String.starts_with?(t, "option[") or String.contains?(t, "AlchemRecords.") end
     length(held) == length(pairs) and Enum.all?(Enum.zip(pairs, held), fn {{k, t}, h} ->
-      t == h or (h == "atom" and Map.has_key?(c.names, "struct-nil:" <> record <> "." <> k)) or loose.(t) or loose.(h)
+      t == h or (h == "atom" and Map.has_key?(c.names, "struct-nil:" <> record <> "." <> k)) or (k in nils and nil_joined?(h)) or loose.(t) or loose.(h)
     end)
   end
   # A type as part of a name: its letters and digits, _ for the rest.
@@ -3831,7 +3836,11 @@ defmodule AlchemTyping do
       some([t]) -> t
       _ -> ""
     end
-    if typ == "atom" and Map.has_key?(names, "struct-nil:" <> record <> "." <> field_name) and later != "" and later != "atom" do (if String.starts_with?(later, "option[") do later else "option[" <> later <> "]" end) else typ end
+    nilled = Map.has_key?(names, "struct-nil:" <> record <> "." <> field_name)
+    # (Or given a value and later nil.)
+    if nilled and nil_joined?(typ) do "option[" <> typ <> "]" else
+    if typ == "atom" and nilled and later != "" and later != "atom" do (if String.starts_with?(later, "option[") do later else "option[" <> later <> "]" end) else typ end
+    end
   end
   # The records the compiler is to be given: each its name and fields (-45).
   def records_noted(c: Ctx): boolean do
@@ -17258,7 +17267,7 @@ defmodule AlchemTyping do
     by_name = Map.new(Enum.map(functions, fn fun -> {tx(fun, "Name"), fun} end))
     none_linked: map[string, list[string]] = %{}
     own_of = fn(name: string): list[string] do Map.get(shaped, group_of.(name), none_strings()) end
-    built = fn(name: string): boolean do Map.has_key?(by_name, name) and Enum.all?(own_of.(name), fn sh -> same_built?(sh, sh) end) end
+    built = fn(name: string): boolean do Map.has_key?(by_name, name) and Enum.all?(shapes_merged(own_of.(name)), fn sh -> same_built?(sh, sh) end) end
     links = Enum.reduce(Map.to_list(given), none_linked, fn {name, entries}, sofar ->
       Enum.reduce(entries, sofar, fn entry, more ->
         [callee, typ] = String.split(entry, "\u{1F}")
