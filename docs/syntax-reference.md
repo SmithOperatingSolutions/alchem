@@ -472,7 +472,7 @@ See also: alchem syntax functions, alchem syntax structs, alchem syntax sum-type
 if condition do ... else ... end, as a statement or a value.
 
 - The condition is any value, as in Elixir: nil and false take the else branch and every other value, 0 and "" too, the first.
-- As a value, an if bound to a name or ending a function may leave out else, and is nil when the condition fails. Inside a larger expression, such as a call's argument, write the else.
+- As a value, an if may leave out else, and is nil when the condition fails. So it is inside a larger expression, such as a call's argument or a list.
 - The branches may end in different types where the if is bound to a name; a function with a written result type gives that type from both.
 - There is no else if: nest, or use cond.
 - unless condition do ... end runs its body when the condition fails; it may have an else and be used as a value.
