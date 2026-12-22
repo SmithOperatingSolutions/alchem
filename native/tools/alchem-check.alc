@@ -232,7 +232,7 @@ defmodule AlchemCheck do
   end
 
   def program_noted(entry: string, directory: string, analyzing: boolean, overlay: map[string, string]): tuple[option[Problem], option[AlchemJson.J], list[tuple[string, integer, integer, string, integer]]] do
-    {found, made, noted, _} = program_probed(entry, directory, analyzing, overlay, 0)
+    {found, made, noted, _} = program_specced(entry, directory, analyzing, overlay)
     {found, made, noted}
   end
   # Keep each module as parsed on the last walk, including inferred
@@ -243,7 +243,7 @@ defmodule AlchemCheck do
   # (Each file read is among the texts, so there are none only there.)
   def load_typed(entry: string, directory: string): tuple[option[Problem], list[tuple[string, integer, integer, string, integer]], map[string, string], boolean] do
     nothing: map[string, string] = %{}
-    {found, _, made, written} = program_probed(entry, directory, true, nothing, 0)
+    {found, _, made, written} = program_specced(entry, directory, true, nothing)
     {found, made, written, found != none or map_size(written) > 0}
   end
 
@@ -307,6 +307,24 @@ defmodule AlchemCheck do
         end
     end
   end
+  # A program that inference refuses and whose text has a @spec: read again
+  # from the start with what each @spec says given to the functions first
+  # (AlchemTyping.outcome_noted), which stands where it is taken, or where
+  # inference only said that it found no type.
+  def program_specced(entry: string, directory: string, analyzing: boolean, overlay: map[string, string]): tuple[option[Problem], option[AlchemJson.J], list[tuple[string, integer, integer, string, integer]], map[string, string]] do
+    inferred = program_probed(entry, directory, analyzing, overlay, 0)
+    case elem(inferred, 0) do
+      none -> inferred
+      some(problem) ->
+        if not analyzing or not Enum.any?(Map.values(elem(inferred, 3)), fn text -> String.contains?(text, "@spec ") end) do inferred else
+          specced = program_probed(entry, directory, analyzing, Map.put(overlay, specs_first(), ""), 0)
+          unlearned = String.contains?(problem.text, "cannot infer") or String.contains?(problem.text, "requires an expected")
+          if elem(specced, 0) == none or unlearned do specced else inferred end
+        end
+    end
+  end
+  # The overlay's mark that @specs are taken first, no file's path.
+  def specs_first(): string do "\u{0}specs" end
   # A program with a module that uses GenServer and leaves types of its
   # callbacks unwritten, as Elixir's are: the checker reads it as a probe
   # (AlchemGenServer.probe) and notes what it learns (-53); those types are
@@ -615,7 +633,8 @@ defmodule AlchemCheck do
       none ->
         outside = if analyzing do extern_problem(loaded.order) else none end
         if outside != none do {outside, nothing_made, none_tagged} else
-          made = assembled(loaded, path)
+          assembled_first = assembled(loaded, path)
+          made = if Map.has_key?(loaded.overlay, specs_first()) do AlchemTyping.with_field(assembled_first, "SpecsFirst", AlchemJson.bool(true)) else assembled_first end
           {found, tagged} = if analyzing do
             renamed = Enum.map(loaded.order, fn u -> {u, elem(AlchemLower.separate_arities(u.tree), 0)} end)
             first = AlchemAnalyze.problem(Enum.map(renamed, fn {u, functions} -> {shown(u.path), u.tree, functions} end), shown(path))

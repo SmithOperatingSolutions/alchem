@@ -15135,7 +15135,7 @@ defmodule AlchemTyping do
     if length(results) + length(placed) < 2 do results ++ placed else
       functions = its(program, "Functions")
       changing = Enum.filter(functions, fn fun -> Enum.any?(results, fn n -> noted_at?(n, fun) end) end)
-      first_given = Map.new(Enum.flat_map(Map.to_list(names), fn {k, v} -> if String.starts_with?(k, "result:") do [{String.replace_prefix(hd(String.split(k, "(")), "result:", ""), hd(v)}] else [] end end))
+      first_given = results_learned(names)
       given = Map.new(Enum.flat_map(changing, fn fun ->
         case Map.get(first_given, tx(fun, "Name")) do
           some(typ) -> [{tx(fun, "Name"), typ}]
@@ -16730,7 +16730,6 @@ defmodule AlchemTyping do
       some(fun) ->
         if result_written?(fun) and not turning_call?(c, given) do plain_tail_seen(c, e, scope, f) else
           here = shape_type(c, e, scope, f)
-          if here != "" and tx(fun, "Type") != "void" and not turning_call?(c, given) do note(c, Note.named("tailshape:" <> c.current <> "\u{1F}" <> tx(fun, "Name") <> "\u{1F}" <> here, [here])) end
           paired = String.starts_with?(f.infer, "result[") and (String.starts_with?(here, "tuple[atom,") or String.starts_with?(here, "result[")) and concrete?(here)
           apart = f.shaping and here != "" and here != f.infer and (paired or (concrete?(f.infer) and not String.starts_with?(f.infer, "result["))) and not (f.infer == "option[" <> here <> "]" or here == "option[" <> f.infer <> "]")
           # (Its arguments still say what the function called takes.)
@@ -16943,10 +16942,10 @@ defmodule AlchemTyping do
   def shapes_noted(program: AlchemJson.J, names: map[string, list[string]]): list[Note] do
     none_seen: map[string, list[string]] = %{}
     own = shapes_of_names(names, "shapes:", 1)
-    given = shapes_of_names(names, "tailshape:", 2)
-    if map_size(own) == 0 and map_size(given) == 0 do [] else
+    if map_size(own) == 0 do [] else
       functions = its(program, "Functions")
       {_, _, turns} = unread_results(functions)
+      given = ends_given(functions, names, turns)
       group_of = fn(name: string): string do
         case Map.get(turns, name) do
           some(turn) -> turn.first
@@ -17076,6 +17075,32 @@ defmodule AlchemTyping do
     oks = Enum.filter(shapes, fn sh -> String.starts_with?(sh, "{:ok, ") end)
     errors = Enum.filter(shapes, fn sh -> String.starts_with?(sh, "{:error, ") end)
     if length(oks) > 1 or length(errors) != 1 do "" else "result[" <> first_found(Enum.flat_map(oks, fn sh -> shape_fields(sh) end) ++ ["tuple[]"]) <> "," <> hd(shape_fields(hd(errors))) <> "]" end
+  end
+  # What a function ends in calls of, but those that end in calls of it in
+  # turn, by its name: each as the function called and the type it gives.
+  def ends_given(functions: list[AlchemJson.J], names: map[string, list[string]], turns: map[string, Turn]): map[string, list[string]] do
+    none_seen: map[string, list[string]] = %{}
+    learned = results_learned(names)
+    written = Map.new(Enum.flat_map(functions, fn fun -> [{tx(fun, "Name"), tx(fun, "Type")}] end))
+    Enum.reduce(functions, none_seen, fn fun, sofar ->
+      name = tx(fun, "Name")
+      turning = case Map.get(turns, name) do
+        some(turn) -> turn.members
+        none -> [name]
+      end
+      entries = if tx(fun, "Type") != "void" do [] else
+        Enum.flat_map(tail_exprs(followed_body(fun)), fn e ->
+          callee = if tx(e, "Kind") == "call" do tx(e, "Name") else "" end
+          typ = if Map.get(written, callee, "") in ["", "void"] do Map.get(learned, callee, "") else Map.get(written, callee, "") end
+          if callee == "" or callee in turning or not Map.has_key?(written, callee) or typ in ["", "void"] do [] else [callee <> "\u{1F}" <> typ] end
+        end)
+      end
+      if entries == [] do sofar else Map.put(sofar, name, Enum.uniq(entries)) end
+    end)
+  end
+  # The type each function is learned to give, by its name.
+  def results_learned(names: map[string, list[string]]): map[string, string] do
+    Map.new(Enum.flat_map(Map.to_list(names), fn {k, v} -> if String.starts_with?(k, "result:") do [{String.replace_prefix(hd(String.split(k, "(")), "result:", ""), hd(v)}] else [] end end))
   end
   # The shapes noted by the function they are of (keys: PREFIX, the
   # function, and further parts, of which an entry keeps those before the
@@ -19071,27 +19096,14 @@ defmodule AlchemTyping do
 
   # What the walk ends in: {"found", message}, {"skip", message} where it
   # stops, or {"clean", ""}.
-  # (Where the program is refused and nothing is left to be learned of it,
-  # a @spec says what inference does not: it is walked again with what
-  # each says in full, specs_used, and that stands where it is taken.)
+  # (Of a program read again as inference refused it, AlchemCheck's
+  # program_specced, with what each @spec says: the types first, and the
+  # unions of tuples of a tag where that is not enough.)
   def outcome_noted(written: AlchemJson.J): tuple[tuple[string, string], list[Note]] do
-    {said, notes} = outcome_inferred(written)
-    learning = Enum.any?(notes, fn n ->
-      case n do
-        Note.tagged(_, _, _, _, fields) -> fields == -53 or fields == -54
-        _ -> false
-      end
-    end)
-    if elem(said, 0) != "found" or learning do {said, notes} else
-      unions = spec_unions(written)
-      if unions != [] do {said, notes ++ unions} else
-        specced = specs_used(written)
-        if specced == written do {said, notes} else
-          {again, renoted} = outcome_inferred(specced)
-          unlearned = String.contains?(elem(said, 1), "cannot infer") or String.contains?(elem(said, 1), "requires an expected")
-          if elem(again, 0) != "found" or unlearned do {again, renoted} else {said, notes} end
-        end
-      end
+    if not truth(written, "SpecsFirst") do outcome_inferred(written) else
+      {said, notes} = outcome_inferred(specs_used(written))
+      unions = if elem(said, 0) != "found" do [] else spec_unions(written) end
+      {said, if unions != [] do unions else notes end}
     end
   end
   def spec_said(fun: AlchemJson.J): list[string] do Enum.map(its(fun, "SpecFull"), fn j -> AlchemJson.text_of(j) end) end
@@ -19158,7 +19170,7 @@ defmodule AlchemTyping do
     {again2, notes2} = if never do walked(t, program, known2, false, false) else {again1, notes1} end
     helped = not waiting or elem(again2, 0) == "clean"
     {known, again3, notes} = if helped do {known2, again2, notes2} else {known0, again0, notes0} end
-    again = {elem(again3, 0), if elem(again3, 0) == "found" and String.contains?(elem(again3, 1), ", found ") do elem(again3, 1) <> several_said(program, known, elem(again3, 1)) else elem(again3, 1) end}
+    again = {elem(again3, 0), if elem(again3, 0) == "found" and String.contains?(elem(again3, 1), ", found ") do elem(again3, 1) <> several_said(program, known, elem(again3, 1)) else elem(again3, 1) <> unlearned_said(elem(again3, 1)) end}
     {again, Enum.filter(notes, fn n ->
       case n do
         Note.tagged(_, _, _, _, _) -> true
@@ -19168,6 +19180,13 @@ defmodule AlchemTyping do
     end) ++ imported_notes(program, notes) ++ probe_noted(program, known) ++ unions_settled(program, known, settled_shapes(shapes_noted(program, known), empty_noted(again), known), items_noted(program, known)) ++ heads_noted(program, known) ++ empty_noted(again)}
   end
 
+  # What to write where no walk learns what a function gives.
+  def unlearned_said(message: string): string do
+    case Regex.run(~r/: cannot infer the result of (\S+) (here )?yet$/, message) do
+      some([_, name | _]) -> "; write what it gives, @spec " <> name <> "(...) :: type"
+      _ -> ""
+    end
+  end
   # What to write where a function gives a tuple of one tag with values that
   # no one type holds, {:a, 1} here and {:a, [1]} there: "" for a problem
   # that stands in no such function.
@@ -19351,7 +19370,7 @@ defmodule AlchemTyping do
   def presumed_wrong?(names: map[string, list[string]]): boolean do
     presumed = Enum.filter(Map.to_list(names), fn {k, _} -> String.starts_with?(k, "presumed:") end)
     if presumed == [] do false else
-      results = Map.new(Enum.flat_map(Map.to_list(names), fn {k, v} -> if String.starts_with?(k, "result:") do [{String.replace_prefix(hd(String.split(k, "(")), "result:", ""), hd(v)}] else [] end end))
+      results = results_learned(names)
       Enum.any?(presumed, fn {k, callees} ->
         own = case Map.get(names, String.replace_prefix(k, "presumed:", "")) do
           some([t]) -> t
