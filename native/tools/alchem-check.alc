@@ -10,6 +10,7 @@ defmodule AlchemCheck do
   import "alchem-fetch.alc"
   import "alchem-modules.alc"
   import "alchem-tagged.alc"
+  import "alchem-placed.alc"
   # What the pinned compiler says of a program it refuses, as far as this
   # module follows it (spec/alchem-front-end.md): the program an entry file
   # makes with the files it imports, read as the pinned compiler's
@@ -59,22 +60,33 @@ defmodule AlchemCheck do
     if Sys.windows() == 1 do String.replace(path, "\\", "/") else path end
   end
 
-  def diagnostic(file: string, line: integer, column0: integer, message: string): Problem do
+  def diagnostic(file: string, line0: integer, column0: integer, message: string): Problem do
+    {line, column} = written_place(AlchemModules.shown(file), line0, column0)
+    diagnostic_at(file, line, column, message)
+  end
+  # A place of the text a file is read as, as the file has it: past what was
+  # written before a script's statements (script_shift), and past what an
+  # assignment within an expression is written as (AlchemPlaced).
+  def written_place(file: string, line: integer, column0: integer): tuple[integer, integer] do
+    column = column0 - script_shift(file, line, column0)
+    case File.read(file) do
+      ok(raw) -> AlchemPlaced.moved_back(raw, line, column)
+      error(_) -> {line, column}
+    end
+  end
+  # A problem at a place as the file has it.
+  def diagnostic_at(file: string, line: integer, column: integer, message: string): Problem do
     # A module of a file of several is said by the file (AlchemModules).
     said = shown(AlchemModules.shown(file))
-    column = column0 - script_shift(AlchemModules.shown(file), line, column0)
     %Problem{text: said <> ":" <> Integer.to_string(line) <> ":" <> Integer.to_string(column) <> ": " <> message, file: said, line: line, column: column, message: message}
   end
-  # A problem's text at a place of a script, its column as the file has it
-  # (script_shift).
+  # A problem's text with its place as the file has it (written_place).
   def script_placed(text: string): string do
-    if not String.contains?(text, ".exs") do text else
-      case Regex.run(~r/^([^\n]*?\.exs(?:\/[A-Z][A-Za-z0-9_.]*\.alc)?):([0-9]+):([0-9]+): /, text) do
-        some([whole, file, line, column]) ->
-          by = script_shift(AlchemModules.shown(file), String.to_integer(line), String.to_integer(column))
-          if by == 0 do text else file <> ":" <> line <> ":" <> Integer.to_string(String.to_integer(column) - by) <> ": " <> binary_part(text, byte_size(whole), byte_size(text) - byte_size(whole)) end
-        _ -> text
-      end
+    case Regex.run(~r/^([^\n]*?\.(?:exs|alc)(?:\/[A-Z][A-Za-z0-9_.]*\.alc)?):([0-9]+):([0-9]+): /, text) do
+      some([whole, file, line, column]) ->
+        {l, c} = written_place(AlchemModules.shown(file), String.to_integer(line), String.to_integer(column))
+        if l == String.to_integer(line) and c == String.to_integer(column) do text else file <> ":" <> Integer.to_string(l) <> ":" <> Integer.to_string(c) <> ": " <> binary_part(text, byte_size(whole), byte_size(text) - byte_size(whole)) end
+      _ -> text
     end
   end
   # A script's statements are read as a module's main, written on the line
@@ -835,8 +847,13 @@ defmodule AlchemCheck do
   end
 
   # syntaxDiagnostic: a message with its place is unsupported syntax there.
-  def syntax_problem(path: string, why: string): Problem do
+  # (One that says where it is itself, U+0001 before it, is of the text as it
+  # is written: AlchemPlaced.refused.)
+  def syntax_problem(path: string, given: string): Problem do
+    placed = String.starts_with?(given, "\u{1}")
+    why = if placed do String.trim_leading(given, "\u{1}") else given end
     case Regex.run(~r/^([0-9]+):([0-9]+): (.*)$/, why) do
+      some([_, line, column, message]) when placed -> diagnostic_at(path, String.to_integer(line), String.to_integer(column), "unsupported syntax: " <> message)
       some([_, line, column, message]) -> diagnostic(path, String.to_integer(line), String.to_integer(column), "unsupported syntax: " <> message)
       _ -> diagnostic(path, 1, 1, why)
     end
@@ -997,9 +1014,9 @@ defmodule AlchemCheck do
         found = Enum.reduce(renamed, "", fn {u, functions}, sofar ->
           if sofar != "" do sofar else unit_problem(u, functions, entry, protocols, private, module_of) end
         end)
-        if found != "" do some(plain(found)) else
+        if found != "" do some(plain(script_placed(found))) else
           arity = arities_problem(renamed, entry)
-          if arity != "" do some(plain(arity)) else none end
+          if arity != "" do some(plain(script_placed(arity))) else none end
         end
     end
   end

@@ -1,0 +1,1492 @@
+defmodule AlchemPlaced do
+  import "alchem-lexer.alc"
+  import "alchem-json.alc"
+  import "alchem-parse.alc"
+  # An assignment, a block and arms written where an expression stands, as
+  # Elixir takes them anywhere, written as the statements they are, which is
+  # what all that reads a program after this knows:
+  #
+  #     if user = find(id), do: user.name     user = find(id); if user, do: user.name
+  #     total = (a = n; b = a + 1; a + b)     a = n; b = a + 1; total = a + b
+  #     f(g(1), x = h(2))                     at_1_3__ = g(1); x = h(2); f(at_1_3__, x)
+  #     case(n, do: (1 -> :a; _ -> :b))       case n do 1 -> :a; _ -> :b end
+  #     list |> length() |> case do ... end   case list |> length() do ... end
+  #     def f(n) do ... rescue ... end        def f(n) do try do ... rescue ... end end
+  #
+  # What Elixir evaluates before an assignment is evaluated before it here
+  # too, bound to a name of its own where it is no plain value; and a name
+  # is bound for what follows, not for what stands beside it: {x = 2, x}
+  # reads the x before it. What is evaluated only sometimes (the right side
+  # of and, a clause's value) is a case of its own, whose names end with it.
+  #
+  # Each line stays the line it was. Columns move, and moved_back gives a
+  # place of the text made its place in the text written.
+
+  # A stretch of the text written, from up to to, or text put in at from.
+  struct Piece do
+    from: integer
+    to: integer
+    text: string
+    # The name an assignment binds, standing for its value.
+    name: boolean = false
+    # What stands between the parts of an expression, brackets, commas and
+    # words, whose line ends may move before what is taken out of it: then
+    # it is one line (flat). Of one that is left out (blank) only its line
+    # ends stay.
+    gap: boolean = false
+    flat: boolean = false
+    blank: boolean = false
+  end
+  # A statement taken out of an expression, and what it covers in the text.
+  struct Step do
+    from: integer
+    to: integer
+    made: list[Piece]
+  end
+  # An expression as it is written now: what is evaluated before it, what
+  # stands in its place, and the names bound for what follows.
+  struct Out do
+    steps: list[Step]
+    made: list[Piece]
+    changed: boolean
+    binds: list[string]
+    wrong: string = ""
+  end
+  # Statements one after another, from the first to the end of the last.
+  struct Body do
+    from: integer
+    to: integer
+    made: list[Piece]
+    changed: boolean
+    # Whether they are more than one expression, which do: takes not.
+    several: boolean
+    binds: list[string]
+    wrong: string = ""
+  end
+  # A part of an expression, where it stands and what it is now.
+  struct Part do
+    node: AlchemJson.J
+    from: integer
+    to: integer
+    out: Out
+  end
+  # The text, where its lines start, where each comment starts by where its
+  # line ends, and where the text written anew starts and ends.
+  struct Source do
+    text: string
+    starts: map[integer, integer]
+    comments: map[integer, integer]
+    from: integer
+    to: integer
+    # How often each name stands for its value in it.
+    names: map[string, integer] = %{}
+  end
+
+  def g(o: AlchemJson.J, name: string): AlchemJson.J do AlchemJson.get(o, name) end
+  def tx(o: AlchemJson.J, name: string): string do AlchemJson.text_of(AlchemJson.get(o, name)) end
+  def its(o: AlchemJson.J, name: string): list[AlchemJson.J] do AlchemJson.items_of(AlchemJson.get(o, name)) end
+  def num(o: AlchemJson.J, name: string): integer do AlchemJson.int_of(AlchemJson.get(o, name)) end
+  def truth(o: AlchemJson.J, name: string): boolean do AlchemJson.truth_of(AlchemJson.get(o, name)) end
+  def null?(v: AlchemJson.J): boolean do AlchemJson.null?(v) end
+
+  # --- places -------------------------------------------------------------------
+
+  def number_at(e: AlchemJson.J, k: integer): integer do AlchemJson.int_of(Enum.at(its(e, "Span"), k, AlchemJson.J.null)) end
+  def spanned?(e: AlchemJson.J): boolean do its(e, "Span") != [] end
+  def from_of(c: Source, e: AlchemJson.J): integer do AlchemLexer.line_offset(c.text, c.starts, number_at(e, 0), number_at(e, 1)) end
+  def to_of(c: Source, e: AlchemJson.J): integer do ended(c, AlchemLexer.line_offset(c.text, c.starts, number_at(e, 2), number_at(e, 3))) end
+  # Where the token before at ends: past the blanks and the comments.
+  def ended(c: Source, at: integer): integer do
+    b = AlchemLexer.byte(c.text, at - 1)
+    if at <= 0 do 0 else
+      if b == 32 or b == 9 or b == 13 do ended(c, at - 1) else
+        if b == 10 do ended(c, Map.get(c.comments, at - 1, at - 1)) else at end
+      end
+    end
+  end
+  def place(c: Source, o: AlchemJson.J): integer do AlchemLexer.line_offset(c.text, c.starts, num(o, "Line"), num(o, "Column")) end
+  # A name no program has, by where what it holds stands.
+  def fresh(e: AlchemJson.J): string do "at_" <> Integer.to_string(number_at(e, 0)) <> "_" <> Integer.to_string(number_at(e, 1)) <> "__" end
+
+  # --- pieces ------------------------------------------------------------------
+
+  def copy(from: integer, to: integer): list[Piece] do
+    if to <= from do [] else [%Piece{from: from, to: to, text: ""}] end
+  end
+  def gap(from: integer, to: integer): list[Piece] do
+    if to <= from do [] else [%Piece{from: from, to: to, text: "", gap: true}] end
+  end
+  # A name of the program's put in, or several as a tuple: it is written as
+  # another where what it stands in is (renamed).
+  def name_at(at: integer, name: string): list[Piece] do [%Piece{from: at, to: at, text: name, name: true}] end
+  def names_at(at: integer, names: list[string]): list[Piece] do
+    case names do
+      [one] -> name_at(at, one)
+      _ -> put(at, "{") ++ Enum.flat_map(Enum.with_index(names), fn {name, i} -> (if i == 0 do [] else put(at, ", ") end) ++ name_at(at, name) end) ++ put(at, "}")
+    end
+  end
+  def blank(from: integer, to: integer): list[Piece] do
+    if to <= from do [] else [%Piece{from: from, to: to, text: "", gap: true, blank: true}] end
+  end
+  def put(at: integer, text: string): list[Piece] do [%Piece{from: at, to: at, text: text}] end
+  # text in the place of what stands from from to to, whose line ends stay.
+  def instead(from: integer, to: integer, text: string): list[Piece] do put(from, text) ++ blank(from, to) end
+  # The same with its line ends first: of a word that starts a form or ends
+  # one, which what follows it stands on the line of.
+  def instead_last(from: integer, to: integer, text: string): list[Piece] do blank(from, to) ++ put(to, text) end
+  def lines_within(c: Source, from: integer, to: integer): integer do
+    if to <= from do 0 else length(String.split(AlchemLexer.part(c.text, from, to), "\n")) - 1 end
+  end
+  def same(c: Source, e: AlchemJson.J): Out do
+    %Out{steps: [], made: copy(from_of(c, e), to_of(c, e)), changed: false, binds: []}
+  end
+  def step(from: integer, to: integer, made: list[Piece]): Step do %Step{from: from, to: to, made: made} end
+
+  # What is evaluated before an expression and the expression, one after
+  # another on the lines they stood on: the line ends that stood before
+  # what is taken out go before it, and what stood around it is one line.
+  def together(c: Source, from: integer, steps: list[Step], made: list[Piece]): list[Piece] do
+    if steps == [] do made else
+      cut = Enum.reduce(steps, from, fn s, most -> max(most, s.to) end)
+      split = Enum.flat_map(made, fn p -> cut_at(p, cut) end)
+      early = Enum.filter(split, fn p -> p.gap and p.to <= cut end)
+      {before, {_, told}} = Enum.map_reduce(steps, {early, 0}, fn s, {ahead, sofar} ->
+        {passed, rest} = Enum.split_while(ahead, fn p -> p.from < s.from end)
+        ends = gap_lines(c, passed)
+        {put(s.from, String.duplicate("\n", ends)) ++ s.made ++ put(s.to, "; "), {rest, sofar + ends}}
+      end)
+      Enum.concat(before) ++ put(cut, String.duplicate("\n", gap_lines(c, early) - told)) ++ Enum.map(split, fn p -> if p.gap and p.to <= cut do %Piece{p | flat: true} else p end end)
+    end
+  end
+  def gap_lines(c: Source, gaps: list[Piece]): integer do
+    Enum.reduce(gaps, 0, fn p, n -> n + lines_within(c, p.from, p.to) end)
+  end
+  def cut_at(p: Piece, cut: integer): list[Piece] do
+    if p.gap and p.from < cut and p.to > cut do [%Piece{p | to: cut}, %Piece{p | from: cut}] else [p] end
+  end
+  # An expression between from and to with its parts as they are now.
+  def joined(from: integer, to: integer, parts: list[Part]): list[Piece] do
+    {made, reached} = Enum.map_reduce(parts, from, fn q, at -> {gap(at, q.from) ++ q.out.made, max(at, q.to)} end)
+    Enum.concat(made) ++ gap(reached, to)
+  end
+  def part_of(c: Source, e: AlchemJson.J, out: Out): Part do %Part{node: e, from: from_of(c, e), to: to_of(c, e), out: out} end
+  def first_wrong(wrongs: list[string]): string do
+    case Enum.find(wrongs, fn w -> w != "" end) do
+      some(w) -> w
+      none -> ""
+    end
+  end
+
+  # --- names -------------------------------------------------------------------
+
+  # The names a pattern binds.
+  def bound_names(pat: AlchemJson.J): list[string] do
+    if null?(pat) do [] else
+      own = if tx(pat, "Kind") == "name" and tx(pat, "Name") != "_" do [tx(pat, "Name")] else [] end
+      own ++ Enum.flat_map(its(pat, "Children"), fn p -> bound_names(p) end) ++ bound_names(g(pat, "Tail"))
+    end
+  end
+  # Where a name stands for its value in the text from from to to: not a
+  # key, a function's name or a field's.
+  def uses(c: Source, from: integer, to: integer, name: string): list[integer] do
+    Enum.flat_map(named_within(c.text, from, to), fn {found, at} -> if found == name do [at] else [] end end)
+  end
+  # Each name that does, and where.
+  def named_within(text: string, from: integer, to: integer): list[tuple[string, integer]] do
+    written = AlchemLexer.part(text, from, to)
+    case AlchemLexer.scan(written) do
+      error(_) -> []
+      ok({tokens, _}) ->
+        starts = AlchemLexer.line_starts(written)
+        gone = %AlchemLexer.Token{kind: "EOF", text: "", line: 0, column: 0}
+        Enum.flat_map(Enum.zip(Enum.zip([gone | tokens], tokens), tl(tokens) ++ [gone]), fn {{prev, k}, next} ->
+          if k.kind == "identifier" do
+            plain = not String.contains?(k.text, ".")
+            called = plain and next.kind == "(" and next.line == k.line and next.column == k.column + String.length(k.text)
+            if called or next.kind == ":" or prev.kind in [".", "@"] do [] else [{hd(String.split(k.text, ".")), from + AlchemLexer.line_offset(written, starts, k.line, k.column)}] end
+          else
+            if k.kind == "template" or k.kind == "sigil" do
+              at = AlchemLexer.line_offset(written, starts, k.line, k.column)
+              stop = if next.kind == "EOF" do byte_size(written) else AlchemLexer.line_offset(written, starts, next.line, next.column) end
+              named_in_holes(text, from + at, from + stop)
+            else [] end
+          end
+        end)
+    end
+  end
+  # The same in each \#{...} of the text from at to to.
+  def named_in_holes(text: string, at: integer, to: integer): list[tuple[string, integer]] do
+    b = AlchemLexer.byte(text, at)
+    if at >= to or b < 0 do [] else
+      if b == 92 do named_in_holes(text, at + 2, to) else
+        if b == 35 and AlchemLexer.byte(text, at + 1) == 123 do
+          {stop, wrong} = AlchemLexer.interpolation_end(text, at)
+          if wrong != "" do [] else named_within(text, at + 2, stop) ++ named_in_holes(text, stop + 1, to) end
+        else named_in_holes(text, at + 1, to) end
+      end
+    end
+  end
+  # out with a name written as another wherever the text it was made of has
+  # it, at the places given.
+  def renamed(out: Out, places: list[integer], name: string, anew: string): Out do
+    each = fn(made: list[Piece]): list[Piece] do Enum.flat_map(made, fn p -> renamed_piece(p, places, name, anew) end) end
+    %Out{out | steps: Enum.map(out.steps, fn s -> %Step{s | made: each.(s.made)} end), made: each.(out.made)}
+  end
+  def renamed_piece(p: Piece, places: list[integer], name: string, anew: string): list[Piece] do
+    if p.from == p.to do (if p.name and p.text == name do [%Piece{p | text: anew}] else [p] end) else
+    if p.blank do [p] else
+      case Enum.find(places, fn at -> at >= p.from and at < p.to end) do
+        none -> [p]
+        some(at) ->
+          size = byte_size(name)
+          (if at > p.from do [%Piece{p | to: at}] else [] end) ++ put(at, anew) ++ (if at + size < p.to do renamed_piece(%Piece{p | from: at + size}, Enum.filter(places, fn q -> q > at end), name, anew) else [] end)
+      end
+    end
+    end
+  end
+
+  # The names an expression reads and does not itself bind before.
+  def reads(e: AlchemJson.J): list[string] do
+    if null?(e) do [] else
+      kind = tx(e, "Kind")
+      held = its(e, "Body")
+      case kind do
+        "name" -> [tx(e, "Name")]
+        "literal" -> []
+        "assign" -> reads(g(e, "Right")) ++ pins(g(e, "Left"))
+        "lambda" -> reads_in(held, Enum.flat_map(its(e, "Params"), fn p -> [tx(p, "Name") | bound_names(g(p, "Pattern"))] end))
+        "closure" -> reads_in(held, Enum.map(its(e, "Params"), fn p -> tx(p, "Name") end))
+        _ ->
+          called = if kind == "call" and truth(e, "Dotted") do [tx(e, "Name")] else [] end
+          called ++ reads(g(e, "Left")) ++ reads(g(e, "Right")) ++ Enum.flat_map(its(e, "Args") ++ its(e, "Keys"), fn a -> reads(a) end) ++ reads_in(held, [])
+      end
+    end
+  end
+  # The names a pattern reads: ^x, and x of size(x).
+  def pins(pat: AlchemJson.J): list[string] do
+    if null?(pat) do [] else
+      own = if tx(pat, "Kind") == "pin" do [tx(pat, "Name")] else [] end
+      sizes = Enum.flat_map(its(pat, "Labels"), fn l ->
+        case Regex.run(~r/@\^?([^)]*)\)/, AlchemJson.text_of(l)) do
+          some([_, name]) -> [name]
+          _ -> []
+        end
+      end)
+      own ++ sizes ++ Enum.flat_map(its(pat, "Children"), fn p -> pins(p) end) ++ pins(g(pat, "Tail"))
+    end
+  end
+  # Those of statements, each after those before it, with names bound.
+  def reads_in(body: list[AlchemJson.J], bound: list[string]): list[string] do
+    case body do
+      [] -> []
+      [s | rest] -> without(reads_of(s), bound) ++ reads_in(rest, bound_by(s) ++ bound)
+    end
+  end
+  def without(names: list[string], bound: list[string]): list[string] do
+    if bound == [] do names else Enum.filter(names, fn name -> not (name in bound) end) end
+  end
+  def reads_of(s: AlchemJson.J): list[string] do
+    given = g(s, "Expr")
+    kind = tx(s, "Kind")
+    cond do
+      kind == "bind" -> reads(given) ++ pins(g(s, "Pattern"))
+      kind == "for" or kind == "with" -> reads_clauses(its(s, "Arms"), its(s, "Then"), []) ++ reads_in(its(s, "Else"), [])
+      true ->
+        bound = bound_in(given)
+        within = reads_in(its(s, "Then"), bound) ++ reads_in(its(s, "Else"), bound) ++ Enum.flat_map(its(s, "Arms"), fn a -> without(reads(g(a, "Guard")) ++ reads_in(its(a, "Body"), []), bound_names(g(a, "Pattern")) ++ bound) end)
+        reads(given) ++ within
+    end
+  end
+  def reads_clauses(arms: list[AlchemJson.J], body: list[AlchemJson.J], bound: list[string]): list[string] do
+    case arms do
+      [] -> reads_in(body, bound)
+      [a | rest] ->
+        more = if null?(g(a, "Pattern")) do bound_in(g(a, "Guard")) else bound_names(g(a, "Pattern")) end
+        without(reads(g(a, "Guard")), bound) ++ reads_clauses(rest, body, more ++ bound)
+    end
+  end
+  # The names a statement binds for those after it, and an expression.
+  def bound_by(s: AlchemJson.J): list[string] do
+    bound_in(g(s, "Expr")) ++ (if tx(s, "Kind") == "bind" do bound_names(g(s, "Pattern")) else [] end)
+  end
+  def bound_in(e: AlchemJson.J): list[string] do
+    if null?(e) do [] else
+      kind = tx(e, "Kind")
+      cond do
+        kind == "assign" -> bound_in(g(e, "Right")) ++ bound_names(g(e, "Left"))
+        kind == "value" and tx(e, "Name") == "block" -> Enum.flat_map(its(e, "Body"), fn s -> bound_by(s) end)
+        kind == "value" -> Enum.flat_map(Enum.take(its(e, "Body"), 1), fn s -> if tx(s, "Kind") in ["if", "case"] do bound_in(g(s, "Expr")) else [] end end)
+        kind in ["lambda", "closure", "capture", "for", "try", "name", "literal"] -> []
+        lazy?(e) -> bound_in(g(e, "Left"))
+        true -> bound_in(g(e, "Left")) ++ bound_in(g(e, "Right")) ++ Enum.flat_map(its(e, "Args") ++ its(e, "Keys"), fn a -> bound_in(a) end)
+      end
+    end
+  end
+  # a and b, a or b, a && b, a || b: whose right side is evaluated by the left.
+  def lazy?(e: AlchemJson.J): boolean do tx(e, "Kind") == "binary" and tx(e, "Op") in ["and", "or"] end
+
+  # --- expressions ---------------------------------------------------------------
+
+  # The parts of an expression in the order they are evaluated, those of a
+  # list, a tuple, a map or a struct within it each a part of their own: what
+  # holds them only puts them together.
+  def parts_of(c: Source, e: AlchemJson.J): list[AlchemJson.J] do
+    kind = tx(e, "Kind")
+    direct = case kind do
+      "call" -> its(e, "Args")
+      "binary" -> [g(e, "Left"), g(e, "Right")]
+      "in" -> [g(e, "Left"), g(e, "Right")]
+      "range" -> [g(e, "Left"), g(e, "Right")] ++ its(e, "Args")
+      "unary" -> [g(e, "Left")]
+      "field" -> [g(e, "Left")]
+      "index" -> [g(e, "Left"), g(e, "Right")]
+      "invoke" -> [g(e, "Left") | its(e, "Args")]
+      "list" -> its(e, "Args") ++ [g(e, "Right")]
+      "tuple" -> its(e, "Args")
+      "bytes" -> its(e, "Args")
+      "struct" -> [g(e, "Left") | its(e, "Args")]
+      "map" -> [g(e, "Left")] ++ its(e, "Keys") ++ its(e, "Args")
+      "bits" -> its(e, "Args") ++ its(e, "Keys")
+      "template" -> its(e, "Args")
+      "sigil" -> [g(e, "Left")]
+      "value" -> [g(hd(its(e, "Body")), "Expr")]
+      _ -> []
+    end
+    found = Enum.flat_map(direct, fn p ->
+      if null?(p) do [] else
+        if not spanned?(p) or (holder?(p) and not mixed?(p)) do parts_of(c, p) else [p] end
+      end
+    end)
+    if kind == "map" or kind == "bits" do Enum.sort_by(found, fn p -> from_of(c, p) end) else found end
+  end
+  def holder?(e: AlchemJson.J): boolean do
+    tx(e, "Kind") in ["list", "tuple", "map", "struct", "bits", "bytes"] or (tx(e, "Kind") == "call" and tx(e, "Name") in ["ok", "error", "some"])
+  end
+  # A list that ends in name: value after elements that are none, ["a", b: 1],
+  # which the compiler takes as the tuple it is, {:b, 1}.
+  def mixed?(e: AlchemJson.J): boolean do
+    args = its(e, "Args")
+    tx(e, "Kind") == "list" and tx(e, "Op") != "keywords" and args != [] and tx(hd(args), "Op") != "keyword" and Enum.any?(args, fn a -> tx(a, "Op") == "keyword" end)
+  end
+
+  # Whether what an expression gives is the same wherever it is evaluated.
+  def plain?(e: AlchemJson.J): boolean do tx(e, "Kind") in ["literal", "name", "constant", "funcref", "lambda", "closure", "capture"] end
+
+  def expression(c: Source, e: AlchemJson.J): Out do
+    kind = tx(e, "Kind")
+    cond do
+      kind == "literal" and tx(e, "Name") == "empty" -> %Out{steps: [], made: put(from_of(c, e), "nil") ++ blank(from_of(c, e), to_of(c, e)), changed: true, binds: []}
+      kind in ["literal", "name", "constant", "funcref"] -> same(c, e)
+      kind == "assign" -> assignment(c, e, g(e, "Left"), g(e, "Right"))
+      kind == "value" and tx(e, "Name") == "block" -> bracketed(c, e)
+      kind == "value" and tx(e, "Name") != "match?" -> form(c, e, hd(its(e, "Body")), true)
+      kind == "try" -> form(c, e, hd(its(e, "Body")), true)
+      kind == "for" -> comprehension(c, e, hd(its(e, "Body")))
+      kind == "call" and tx(e, "Op") == "form" -> form(c, e, AlchemJson.put_all(hd(its(e, "Body")), [{"Expr", hd(its(e, "Args"))}]), true)
+      kind == "call" and tx(e, "Op") == "do" -> called_block(c, e)
+      kind == "lambda" or kind == "closure" -> function(c, e)
+      kind == "capture" -> if block_within?(e) do %Out{same(c, e) | wrong: said(e, "block expressions are not allowed inside the capture operator &")} else within(c, e, g(e, "Left")) end
+      lazy?(e) -> lazy(c, e)
+      kind in ["template", "sigil"] and unplaced?(e) -> %Out{same(c, e) | wrong: said(e, "an assignment or a block of statements in a \#{...} of a heredoc or a sigil is not taken: write it as a statement of its own before this one")}
+      mixed?(e) -> mixed(c, e)
+      true -> strict(c, e, parts_of(c, e))
+    end
+  end
+
+  # Whether a text holds what is written anew where its places are not known.
+  def unplaced?(e: AlchemJson.J): boolean do
+    held = if tx(e, "Kind") == "sigil" do its(g(e, "Left"), "Args") else its(e, "Args") end
+    Enum.any?(held, fn p -> tx(p, "Op") != "text" and not spanned?(p) and written_anew?(p) end)
+  end
+  # An expression whose parts are all evaluated, one after another. No part
+  # sees a name another binds; and what comes before one that is taken out
+  # is taken out before it, but for a plain value.
+  def strict(c: Source, e: AlchemJson.J, nodes: list[AlchemJson.J]): Out do
+    strict_parts(c, e, Enum.map(nodes, fn n -> part_of(c, n, expression(c, n)) end))
+  end
+  def strict_parts(c: Source, e: AlchemJson.J, given: list[Part]): Out do
+    wrong = first_wrong(Enum.map(given, fn q -> q.out.wrong end))
+    if not Enum.any?(given, fn q -> q.out.changed end) or wrong != "" do %Out{same(c, e) | wrong: wrong} else
+      {parts, saved} = apart(c, e, given)
+      numbered = Enum.with_index(parts)
+      last = Enum.reduce(numbered, -1, fn {q, i}, most -> if q.out.steps != [] do i else most end end)
+      # (The last part that binds each name.)
+      binding_last = Map.new(Enum.flat_map(numbered, fn {q, i} -> Enum.map(q.out.binds, fn name -> {name, i} end) end))
+      made = Enum.map(numbered, fn {q, i} ->
+        if i >= last or steady?(q, binding_last, i) do {q.out.steps, if i < last do lined(c, q) else q end} else
+          name = fresh(q.node)
+          {q.out.steps ++ [step(q.from, q.to, put(q.from, name <> " = ") ++ q.out.made)], %Part{q | out: %Out{q.out | made: put(q.from, name)}}}
+        end
+      end)
+      %Out{steps: saved ++ Enum.flat_map(made, fn {steps, _} -> steps end), made: joined(from_of(c, e), to_of(c, e), Enum.map(made, fn {_, q} -> q end)), changed: true, binds: Enum.uniq(Enum.flat_map(parts, fn q -> q.out.binds end))}
+    end
+  end
+  # An fn of several lines before what is taken out: on one line, its line
+  # ends before what follows it, which stays on its own.
+  def lined(c: Source, q: Part): Part do
+    if q.out.changed or not (tx(q.node, "Kind") in ["lambda", "closure"]) or lines_within(c, q.from, q.to) == 0 do q else
+      case one_line_code(AlchemLexer.part(c.text, q.from, q.to)) do
+        "" -> q
+        written -> %Part{q | out: %Out{q.out | made: put(q.from, written) ++ blank(q.from, q.to), changed: true}}
+      end
+    end
+  end
+  # Code of several lines on one, a ; where a line's end parts two
+  # statements; "" where a text within it has lines of its own.
+  def one_line_code(code: string): string do
+    case AlchemLexer.scan(code) do
+      error(_) -> ""
+      ok({tokens, comments}) ->
+        starts = AlchemLexer.line_starts(code)
+        gone = %AlchemLexer.Token{kind: "EOF", text: "", line: 0, column: 0}
+        c = %Source{text: code, starts: starts, comments: remarked(code, starts, comments), from: 0, to: byte_size(code)}
+        pieces = Enum.map(Enum.zip(Enum.zip([gone | tokens], tokens), tl(tokens) ++ [gone]), fn {{prev, k}, next} ->
+          at = AlchemLexer.line_offset(code, starts, k.line, k.column)
+          text = if k.kind == "EOF" do "" else AlchemLexer.part(code, at, ended(c, if next.kind == "EOF" do byte_size(code) else AlchemLexer.line_offset(code, starts, next.line, next.column) end)) end
+          parts_two = k.line > prev.line and prev.kind != "->" and not (prev.kind == "identifier" and prev.text in ["do", "else", "rescue", "catch", "after"]) and not (AlchemLexer.word?(k, next) and k.text in ["end", "else", "rescue", "catch", "after"]) and k.kind != "EOF" and AlchemLexer.begins?(prev, k, next)
+          gapped = if prev.kind == "EOF" do "" else (if k.line > prev.line do (if parts_two do "; " else " " end) else AlchemLexer.part(code, ended(c, at), at) end) end
+          {gapped, text}
+        end)
+        if Enum.any?(pieces, fn {_, text} -> String.contains?(text, "\n") end) do "" else Enum.join(Enum.map(pieces, fn {before, text} -> before <> text end), "") end
+    end
+  end
+  # Where each comment starts, by where its line ends.
+  def remarked(text: string, starts: map[integer, integer], comments: list[AlchemLexer.Comment]): map[integer, integer] do
+    Map.new(Enum.map(comments, fn r ->
+      at = AlchemLexer.line_offset(text, starts, r.line, r.column)
+      {case AlchemLexer.index_of(text, at, 10) do
+        -1 -> byte_size(text)
+        stop -> stop
+      end, at}
+    end))
+  end
+  # Whether the i-th part gives the same after the steps of those that follow
+  # it, which bind names of their own.
+  def steady?(q: Part, binding_last: map[string, integer], i: integer): boolean do
+    case q.out.made do
+      [p] when p.name -> Map.get(binding_last, p.text, -1) <= i
+      _ -> plain?(q.node) and not (tx(q.node, "Kind") == "name" and Map.get(binding_last, tx(q.node, "Name"), -1) > i)
+    end
+  end
+  # The parts given names of their own where one reads a name that another
+  # binds: the name as it was before them all is kept under another, which
+  # that part reads (and binds, where it binds it too).
+  def apart(c: Source, e: AlchemJson.J, given: list[Part]): tuple[list[Part], list[Step]] do
+    nothing: list[Step] = []
+    # (How many parts bind each name.)
+    counts = Enum.frequencies(Enum.flat_map(given, fn q -> Enum.uniq(q.out.binds) end))
+    if map_size(counts) == 0 do {given, nothing} else
+      made = Enum.map(given, fn q ->
+        read = Enum.filter(Enum.uniq(reads(q.node)), fn name -> Map.get(counts, name, 0) > (if name in q.out.binds do 1 else 0 end) end)
+        Enum.reduce(read, {q, nothing}, fn name, {now, kept} ->
+          anew = "was_" <> plain_name(name) <> "_" <> fresh(q.node)
+          out = renamed(now.out, uses(c, q.from, q.to, name), name, anew)
+          # (Bound by it too: for what follows it is the name again.)
+          back = if name in now.out.binds do [step(q.to, q.to, name_at(q.to, name) ++ put(q.to, " = " <> anew))] else [] end
+          {%Part{now | out: %Out{out | steps: out.steps ++ back}}, kept ++ [step(from_of(c, e), from_of(c, e), put(q.from, anew <> " = ") ++ name_at(q.from, name))]}
+        end)
+      end)
+      {Enum.map(made, fn {q, _} -> q end), Enum.flat_map(made, fn {_, kept} -> kept end)}
+    end
+  end
+  def plain_name(name: string): string do String.replace(String.replace(name, "?", ""), "!", "") end
+
+  # a && b and the like: b is evaluated by what a is, sees what a binds, and
+  # binds nothing for what follows.
+  def lazy(c: Source, e: AlchemJson.J): Out do
+    left = expression(c, g(e, "Left"))
+    right = alone(c, g(e, "Right"), expression(c, g(e, "Right")))
+    wrong = first_wrong([left.wrong, right.wrong])
+    if wrong != "" or not (left.changed or right.changed) do %Out{same(c, e) | wrong: wrong} else
+      %Out{steps: left.steps, made: joined(from_of(c, e), to_of(c, e), [part_of(c, g(e, "Left"), left), part_of(c, g(e, "Right"), right)]), changed: true, binds: left.binds}
+    end
+  end
+  # An expression evaluated where it stands, and not always: with statements
+  # before it, a case of them.
+  def alone(c: Source, e: AlchemJson.J, out: Out): Out do
+    if out.steps == [] do %Out{out | binds: []} else
+      %Out{steps: [], made: cased(c, from_of(c, e), out), changed: true, binds: []}
+    end
+  end
+  def cased(c: Source, from: integer, out: Out): list[Piece] do
+    put(from, "(case 0 do _ -> ") ++ together(c, from, out.steps, out.made) ++ put(from, " end)")
+  end
+  # Whether an expression holds statements in brackets, which Elixir takes in
+  # no capture.
+  def block_within?(j: AlchemJson.J): boolean do
+    case j do
+      AlchemJson.J.list(items) -> Enum.any?(items, fn i -> block_within?(i) end)
+      AlchemJson.J.object(fields) -> (tx(j, "Kind") == "value" and tx(j, "Name") == "block") or Enum.any?(fields, fn {_, v} -> block_within?(v) end)
+      _ -> false
+    end
+  end
+  # An expression around another that is evaluated by itself, a capture's.
+  def within(c: Source, e: AlchemJson.J, inner: AlchemJson.J): Out do
+    out = alone(c, inner, expression(c, inner))
+    if out.wrong != "" or not out.changed do %Out{same(c, e) | wrong: out.wrong} else
+      %Out{steps: [], made: joined(from_of(c, e), to_of(c, e), [part_of(c, inner, out)]), changed: true, binds: []}
+    end
+  end
+
+  # pattern = value: the binding a statement before, and its value in its
+  # place, by the name it binds where it is one.
+  def assignment(c: Source, e: AlchemJson.J, pat: AlchemJson.J, value: AlchemJson.J): Out do
+    out = expression(c, value)
+    at = place(c, pat)
+    begun = from_of(c, value)
+    ends = to_of(c, value)
+    binds = Enum.uniq(out.binds ++ bound_names(pat))
+    if out.wrong != "" do %Out{same(c, e) | wrong: out.wrong} else
+      if tx(pat, "Kind") == "name" and not String.starts_with?(tx(pat, "Name"), "_") do
+        %Out{steps: out.steps ++ [step(at, ends, gap(at, begun) ++ out.made)], made: around(c, e, at, ends, [%Piece{from: at, to: at, text: tx(pat, "Name"), name: true}]), changed: true, binds: binds}
+      else
+        if atomic?(value, out) do
+          %Out{steps: out.steps ++ [step(at, ends, gap(at, begun) ++ out.made)], made: around(c, e, at, ends, Enum.filter(out.made, fn p -> not p.gap end)), changed: true, binds: binds}
+        else
+          name = fresh(value)
+          bound = [step(begun, ends, put(begun, name <> " = ") ++ out.made), step(ends, ends, Enum.map(gap(at, begun), fn p -> %Piece{p | flat: true} end) ++ put(begun, name))]
+          %Out{steps: out.steps ++ bound, made: around(c, e, at, ends, blank(at, begun) ++ put(begun, name)), changed: true, binds: binds}
+        end
+      end
+    end
+  end
+  # (Where a value may be written twice: a name or a literal.)
+  def atomic?(e: AlchemJson.J, out: Out): boolean do
+    case out.made do
+      [p] when p.name -> true
+      _ -> tx(e, "Kind") in ["name", "literal"] and tx(e, "Heredoc") == "" and not out.changed
+    end
+  end
+  # made in the place of an expression, whose brackets are left out: what
+  # they held stands from at to ends.
+  def around(c: Source, e: AlchemJson.J, at: integer, ends: integer, made: list[Piece]): list[Piece] do
+    blank(from_of(c, e), at) ++ made ++ blank(ends, to_of(c, e))
+  end
+
+  # (a = 1; a + 1): each statement but the last before, and the last the value.
+  def bracketed(c: Source, e: AlchemJson.J): Out do
+    given = Enum.filter(its(e, "Body"), fn s -> tx(s, "Kind") != "comment" end)
+    last = List.last(given, AlchemJson.J.null)
+    first = Enum.take(given, length(given) - 1)
+    made = Enum.map(first, fn s -> {s, statement(c, s, false)} end)
+    ended_in = last_value(c, last)
+    wrong = first_wrong(Enum.map(made, fn {_, b} -> b.wrong end) ++ [ended_in.wrong])
+    if wrong != "" do %Out{same(c, e) | wrong: wrong} else
+      {gaps0, reached} = Enum.map_reduce(given, from_of(c, e), fn s, at -> {blank(at, from_of(c, s)), to_of(c, s)} end)
+      gaps = Enum.concat(gaps0)
+      # (Each up to where the next stands, so that the line ends between them
+      # go before it.)
+      steps = Enum.map(Enum.zip(made, tl(given)), fn {{s, b}, next} -> step(from_of(c, s), from_of(c, next), b.made) end)
+      value = if tight?(last) do ended_in.made else put(from_of(c, last), "(") ++ ended_in.made ++ put(reached, ")") end
+      %Out{steps: steps ++ ended_in.steps, made: gaps ++ value ++ blank(reached, to_of(c, e)), changed: true, binds: Enum.uniq(Enum.flat_map(made, fn {_, b} -> b.binds end) ++ ended_in.binds)}
+    end
+  end
+  # Whether a statement's value stands beside an operator as it is written.
+  def tight?(s: AlchemJson.J): boolean do
+    e = g(s, "Expr")
+    kind = tx(e, "Kind")
+    tx(s, "Kind") == "bind" or (tx(s, "Kind") == "call" and (kind in ["name", "literal", "list", "tuple", "map", "template", "index", "field", "invoke", "assign"] or
+      (kind == "call" and tx(e, "Op") == "" and not truth(e, "Pipe")) or (kind == "value" and tx(e, "Name") == "block")))
+  end
+  # The last statement of a block as the value it is.
+  def last_value(c: Source, s: AlchemJson.J): Out do
+    kind = tx(s, "Kind")
+    cond do
+      kind == "bind" -> assignment(c, s, g(s, "Pattern"), g(s, "Expr"))
+      kind == "call" -> expression(c, g(s, "Expr"))
+      true ->
+        b = statement(c, s, true)
+        %Out{steps: [], made: b.made, changed: b.changed, binds: b.binds, wrong: b.wrong}
+    end
+  end
+
+  # [a, b: 1]: each name: value after an element that is none, its tuple.
+  def mixed(c: Source, e: AlchemJson.J): Out do
+    parts = Enum.flat_map(its(e, "Args") ++ [g(e, "Right")], fn a ->
+      if null?(a) do [] else
+        if tx(a, "Op") != "keyword" do [part_of(c, a, expression(c, a))] else
+          value = Enum.at(its(a, "Args"), 1, AlchemJson.J.null)
+          key = place(c, a)
+          quoted = AlchemLexer.byte(c.text, key) == 34
+          stop = if quoted do elem(AlchemLexer.string_end(c.text, key), 0) else key + byte_size(tx(g(hd(its(a, "Args")), "Value"), "Text")) end
+          out = expression(c, value)
+          paired = put(key, "{:") ++ copy(key, stop) ++ put(stop, ", ") ++ blank(stop, from_of(c, value)) ++ out.made ++ put(to_of(c, value), "}")
+          [%Part{node: value, from: key, to: to_of(c, value), out: %Out{out | made: paired, changed: true}}]
+        end
+      end
+    end)
+    strict_parts(c, e, parts)
+  end
+
+  # f(x) do ... end: a call given a block.
+  def called_block(c: Source, e: AlchemJson.J): Out do
+    out = strict(c, e, parts_of(c, e))
+    held = body(c, its(e, "Body"), false)
+    wrong = first_wrong([out.wrong, held.wrong])
+    if wrong != "" or not held.changed do %Out{out | wrong: wrong} else
+      if out.changed do %Out{out | wrong: said(e, "a block given to a call that is also given an assignment: write the assignment as a statement of its own before it")} else
+        %Out{steps: [], made: joined(from_of(c, e), to_of(c, e), [body_part(e, held)]), changed: true, binds: []}
+      end
+    end
+  end
+  def body_part(e: AlchemJson.J, b: Body): Part do
+    %Part{node: e, from: b.from, to: b.to, out: %Out{steps: [], made: b.made, changed: b.changed, binds: [], wrong: b.wrong}}
+  end
+  # What is wrong with an expression, at its place in the text written.
+  def said(e: AlchemJson.J, message: string): string do
+    Integer.to_string(number_at(e, 0)) <> ":" <> Integer.to_string(number_at(e, 1)) <> ": " <> message
+  end
+
+  # fn ... end: its body, or its clauses' bodies.
+  def function(c: Source, e: AlchemJson.J): Out do
+    given = its(e, "Body")
+    clauses = given != [] and tx(hd(given), "Kind") == "clauses"
+    parts = if clauses do arm_parts(c, its(hd(given), "Arms"), true) else [body_part(e, body(c, given, true))] end
+    closed(c, e, parts)
+  end
+  # An expression around statements that are evaluated by themselves.
+  def closed(c: Source, e: AlchemJson.J, parts: list[Part]): Out do
+    wrong = first_wrong(Enum.map(parts, fn q -> q.out.wrong end))
+    if wrong != "" or not Enum.any?(parts, fn q -> q.out.changed end) do %Out{same(c, e) | wrong: wrong} else
+      %Out{steps: [], made: joined(from_of(c, e), to_of(c, e), parts), changed: true, binds: []}
+    end
+  end
+  # The bodies of arms, each a part.
+  def arm_parts(c: Source, arms: list[AlchemJson.J], valued: boolean): list[Part] do
+    Enum.map(arms, fn a -> body_part(a, body(c, its(a, "Body"), valued)) end)
+  end
+
+  # --- statements ------------------------------------------------------------------
+
+  # Statements one after another. valued: whether the last one's value is
+  # taken, which a binding's then is written after it.
+  def body(c: Source, given: list[AlchemJson.J], valued: boolean): Body do
+    stmts = Enum.filter(given, fn s -> tx(s, "Kind") != "comment" end)
+    count = length(stmts)
+    if count == 0 do %Body{from: 0, to: 0, made: [], changed: false, several: false, binds: []} else
+      each = Enum.map(Enum.with_index(stmts), fn {s, i} -> statement(c, s, valued and i == count - 1) end)
+      from = from_of(c, hd(stmts))
+      {made, reached} = Enum.map_reduce(each, from, fn b, at -> {copy(at, b.from) ++ b.made, b.to} end)
+      %Body{from: from, to: reached, made: Enum.concat(made), changed: Enum.any?(each, fn b -> b.changed end), several: Enum.any?(each, fn b -> b.several end), binds: Enum.flat_map(each, fn b -> b.binds end), wrong: first_wrong(Enum.map(each, fn b -> b.wrong end))}
+    end
+  end
+  def kept(c: Source, s: AlchemJson.J): Body do
+    %Body{from: from_of(c, s), to: to_of(c, s), made: copy(from_of(c, s), to_of(c, s)), changed: false, several: false, binds: bound_by(s)}
+  end
+  # A statement of an expression, steps before it.
+  def stated(c: Source, s: AlchemJson.J, out: Out): Body do
+    if out.wrong != "" or not out.changed do %Body{kept(c, s) | wrong: out.wrong} else
+      %Body{from: from_of(c, s), to: to_of(c, s), made: together(c, from_of(c, s), out.steps, out.made), changed: true, several: out.steps != [], binds: out.binds}
+    end
+  end
+
+  def statement(c: Source, s: AlchemJson.J, valued: boolean): Body do
+    kind = tx(s, "Kind")
+    e = g(s, "Expr")
+    cond do
+      kind == "bind" -> binding(c, s, g(s, "Pattern"), e, valued)
+      kind == "call" and tx(e, "Kind") == "assign" -> binding(c, e, g(e, "Left"), g(e, "Right"), valued)
+      kind == "call" and tx(e, "Kind") == "value" and tx(e, "Name") == "block" -> opened(c, e, valued)
+      kind == "call" and tx(e, "Kind") == "value" and tx(e, "Name") == "" -> stated(c, s, form(c, e, hd(its(e, "Body")), valued))
+      kind == "call" and tx(e, "Kind") == "try" -> stated(c, s, form(c, e, hd(its(e, "Body")), valued))
+      kind == "call" -> stated(c, s, expression(c, e))
+      kind in ["if", "case", "cond", "with", "receive_block"] -> stated(c, s, form(c, s, s, valued))
+      kind == "assert" and tx(e, "Kind") == "assign" -> asserted(c, s, e, valued)
+      kind == "output" or kind == "return" or kind == "assert" -> stated(c, s, strict(c, s, if holder?(e) do parts_of(c, e) else [e] end))
+      true -> %Body{kept(c, s) | wrong: untaken(s)}
+    end
+  end
+  # assert x = value: the binding, and that what x is bound to is neither nil
+  # nor false. assert pattern = value: that the pattern takes it, and the
+  # binding. What a function ends in gives the value.
+  def asserted(c: Source, s: AlchemJson.J, e: AlchemJson.J, valued: boolean): Body do
+    pat = g(e, "Left")
+    out = expression(c, if tx(pat, "Kind") == "name" do e else g(e, "Right") end)
+    if out.wrong != "" do %Body{kept(c, s) | wrong: out.wrong} else
+      if tx(pat, "Kind") == "name" do
+        given_back(c, s, stated(c, s, %Out{out | made: joined(from_of(c, s), to_of(c, s), [part_of(c, e, %Out{out | made: put(from_of(c, e), "!!") ++ out.made})])}), if valued do tx(pat, "Name") else "" end)
+      else
+        if refused?(pat) do given_back(c, s, stated(c, s, matched(c, s, pat, g(e, "Right"), out)), if valued do fresh(g(e, "Right")) else "" end) else
+          b = binding(c, e, pat, g(e, "Right"), valued)
+          %Body{b | from: from_of(c, s), to: to_of(c, s), made: blank(from_of(c, s), b.from) ++ b.made ++ blank(b.to, to_of(c, s)), changed: true, several: true}
+        end
+      end
+    end
+  end
+  def given_back(c: Source, s: AlchemJson.J, b: Body, name: string): Body do
+    if name == "" do b else %Body{b | made: b.made ++ put(to_of(c, s), "; ") ++ name_at(to_of(c, s), name)} end
+  end
+  # Whether a pattern is one that values of its type may fail, and not only
+  # names.
+  def refused?(pat: AlchemJson.J): boolean do
+    kind = tx(pat, "Kind")
+    if kind in ["name", "wildcard", "bits"] do false else
+      if kind in ["tuple", "map", "struct", "as", "typed"] do Enum.any?(its(pat, "Children"), fn p -> refused?(p) end) else true end
+    end
+  end
+  # assert {:ok, x} = f(): at__ = f(); case at__ do {:ok, x} -> :ok; _ ->
+  # flunk(...) end; {:ok, x} = at__. A value the pattern does not take is an
+  # assertion's failure.
+  def matched(c: Source, s: AlchemJson.J, pat: AlchemJson.J, value: AlchemJson.J, out: Out): Out do
+    at = place(c, pat)
+    begun = from_of(c, value)
+    ends = to_of(c, value)
+    name = fresh(value)
+    written = String.trim(AlchemLexer.part(c.text, from_of(c, s), ends))
+    told = "match (=) failed" <> (if String.contains?(written, "\n") do "" else "\ncode:  " <> written end) <> "\nright: "
+    quoted = String.replace(AlchemLexer.go_quote(told), "\#{", "\\\#{")
+    message = String.slice(quoted, 0, String.length(quoted) - 1) <> "\#{inspect(" <> name <> ")}\""
+    pattern = Enum.map(copy(at, until(c, at, begun)), fn p -> %Piece{p | flat: true} end)
+    tried = put(begun, "case " <> name <> " do ") ++ pattern ++ put(begun, " -> :ok; _ -> flunk(" <> message <> ") end")
+    bound = if bound_names(pat) == [] do [] else put(begun, "; ") ++ pattern ++ put(begun, " = " <> name) end
+    held = [step(begun, ends, put(begun, name <> " = ") ++ out.made)]
+    %Out{steps: out.steps ++ held, made: blank(from_of(c, s), begun) ++ tried ++ bound ++ blank(ends, to_of(c, s)), changed: true, binds: Enum.uniq(out.binds ++ bound_names(pat))}
+  end
+  # Where a pattern from at ends whose = stands before begun.
+  def until(c: Source, at: integer, begun: integer): integer do
+    held = String.trim_trailing(AlchemLexer.part(c.text, at, begun))
+    at + byte_size(String.trim_trailing(binary_part(held, 0, byte_size(held) - 1)))
+  end
+  # What is said of an assignment or a block in a statement whose parts are
+  # not evaluated one after another (check all, assert_receive).
+  def untaken(s: AlchemJson.J): string do
+    if not written_anew?(s) do "" else said(s, "an assignment or a block of statements is not taken here: write it as a statement of its own before this one") end
+  end
+  # Whether a node holds what is written anew here.
+  def written_anew?(j: AlchemJson.J): boolean do
+    case j do
+      AlchemJson.J.list(items) -> Enum.any?(items, fn i -> written_anew?(i) end)
+      AlchemJson.J.object(fields) -> tx(j, "Kind") == "assign" or (tx(j, "Kind") == "value" and tx(j, "Name") == "block") or tx(j, "Op") == "form" or Enum.any?(fields, fn {_, v} -> written_anew?(v) end)
+      _ -> false
+    end
+  end
+
+  # pattern = value as a statement, and what it gives where that is taken.
+  def binding(c: Source, s: AlchemJson.J, pat: AlchemJson.J, value: AlchemJson.J, valued: boolean): Body do
+    out = expression(c, value)
+    at = place(c, pat)
+    from = from_of(c, s)
+    ends = to_of(c, value)
+    begun = from_of(c, value)
+    binds = Enum.uniq(out.binds ++ bound_names(pat))
+    if out.wrong != "" or (not out.changed and not valued and from == at) do %Body{kept(c, s) | wrong: out.wrong, several: true} else
+      held = gap(at, begun) ++ out.made
+      made = blank(from, at) ++ (if not valued do together(c, from, out.steps, held) else
+        if tx(pat, "Kind") == "name" and not String.starts_with?(tx(pat, "Name"), "_") do together(c, from, out.steps, held) ++ put(ends, "; ") ++ name_at(ends, tx(pat, "Name")) else
+          if atomic?(value, out) do together(c, from, out.steps, held) ++ put(ends, "; ") ++ out.made else
+            name = fresh(value)
+            together(c, from, out.steps ++ [step(begun, ends, put(begun, name <> " = ") ++ out.made)], gap(at, begun) ++ put(begun, name)) ++ put(ends, "; " <> name)
+          end
+        end
+      end)
+      %Body{from: from, to: to_of(c, s), made: made ++ blank(ends, to_of(c, s)), changed: true, several: true, binds: binds}
+    end
+  end
+  # (a = 1; b = 2) as a statement: those in it, in its place.
+  def opened(c: Source, e: AlchemJson.J, valued: boolean): Body do
+    inner = body(c, its(e, "Body"), valued)
+    from = from_of(c, e)
+    to = to_of(c, e)
+    %Body{inner | from: from, to: to, made: blank(from, inner.from) ++ inner.made ++ blank(inner.to, to), changed: true, several: true}
+  end
+
+  # --- if, case, cond, with, receive and try ------------------------------------------
+
+  # A form, st, that stands as e: what it is given is evaluated before it
+  # stands, and each of its bodies by itself. One written with do: that
+  # needs statements in it, or arms, is written with do ... end.
+  # (Brackets it stands in stay around it.)
+  def form(c: Source, given: AlchemJson.J, st: AlchemJson.J, valued: boolean): Out do
+    first = if tx(given, "Op") == "form" do from_of(c, g(st, "Expr")) else (if spanned?(st) or tx(given, "Kind") != "value" and tx(given, "Kind") != "try" and tx(given, "Kind") != "for" do from_of(c, given) else place(c, st) end) end
+    unbracketed(c, given, first, fn(e: AlchemJson.J): Out do form_of(c, e, st, valued) end)
+  end
+  # An expression that starts at first within the brackets around it, which
+  # stay: what is made of it without them.
+  def unbracketed(c: Source, e: AlchemJson.J, first: integer, make: fn[AlchemJson.J, Out]): Out do
+    from = from_of(c, e)
+    if first <= from do make.(e) else
+      ends = inner_end(c, to_of(c, e), length(String.split(AlchemLexer.part(c.text, from, first), "(")) - 1)
+      {l1, c1} = spot(c.text, first)
+      {l2, c2} = spot(c.text, ends)
+      out = make.(AlchemJson.put(e, "Span", AlchemJson.J.list([AlchemJson.int(l1), AlchemJson.int(c1), AlchemJson.int(l2), AlchemJson.int(c2)])))
+      if not out.changed do %Out{same(c, e) | wrong: out.wrong} else %Out{out | made: gap(from, first) ++ out.made ++ gap(ends, to_of(c, e))} end
+    end
+  end
+  # Where what stands within the last brackets, so many, before at ends.
+  def inner_end(c: Source, at: integer, count: integer): integer do
+    if count <= 0 do ended(c, at) else inner_end(c, ended(c, at) - 1, count - 1) end
+  end
+  def form_of(c: Source, e: AlchemJson.J, st: AlchemJson.J, valued: boolean): Out do
+    case tx(st, "Kind") do
+      "if" -> if_form(c, e, st, valued)
+      "case" -> case_form(c, e, st, valued)
+      "cond" -> cond_form(c, e, st, valued)
+      "with" -> with_form(c, e, st, valued)
+      "try" -> try_form(c, e, st, valued)
+      "receive_block" when tx(st, "Declared") == "" -> receive_form(c, e, st, valued)
+      _ -> %Out{same(c, e) | wrong: untaken(e)}
+    end
+  end
+  def keyed?(st: AlchemJson.J): boolean do tx(st, "Declared") == "do:" end
+  # The word a form starts with, where it is the form's own and not what it
+  # is given piped (list |> case do).
+  def word_start(c: Source, e: AlchemJson.J, st: AlchemJson.J): integer do
+    if tx(e, "Op") == "form" do place(c, st) else from_of(c, e) end
+  end
+
+  # What a form is given, and what stands between it and its do: for one
+  # piped into it, the word before it (case x do).
+  def given_head(c: Source, e: AlchemJson.J, st: AlchemJson.J, out: Out, keyed: boolean, next: integer): list[Piece] do
+    word = if tx(st, "Name") == "unless" do "unless" else tx(st, "Kind") end
+    from = from_of(c, e)
+    to = to_of(c, g(st, "Expr"))
+    if tx(e, "Op") == "form" do
+      after = place(c, st) + byte_size(word)
+      put(from, word <> " ") ++ out.made ++ blank(to, after) ++ (if keyed do instead(after, next, " do ") else gap(after, next) end)
+    else
+      if keyed do instead_last(from, from_of(c, g(st, "Expr")), word <> " ") ++ out.made ++ instead(to, next, " do ") else gap(from, from_of(c, g(st, "Expr"))) ++ out.made ++ gap(to, next) end
+    end
+  end
+  def if_form(c: Source, e: AlchemJson.J, st: AlchemJson.J, valued: boolean): Out do
+    out = expression(c, g(st, "Expr"))
+    then_body = body(c, its(st, "Then"), valued)
+    else_body = body(c, its(st, "Else"), valued)
+    piped = tx(e, "Op") == "form"
+    wrong = first_wrong([out.wrong, then_body.wrong, else_body.wrong])
+    # (if(c, do: a) keeps its do: where its values are expressions still;
+    # what is piped into one written so is not in its brackets.)
+    keyed = keyed?(st) and (piped or then_body.several or else_body.several)
+    if wrong != "" or not (piped or keyed or out.changed or then_body.changed or else_body.changed) do %Out{same(c, e) | wrong: wrong} else
+      otherwise = if its(st, "Else") == [] do [] else (if keyed do instead(then_body.to, else_body.from, " else ") else gap(then_body.to, else_body.from) end) ++ else_body.made end
+      reached = if its(st, "Else") == [] do then_body.to else else_body.to end
+      made = given_head(c, e, st, out, keyed, then_body.from) ++ then_body.made ++ otherwise ++ (if keyed do instead_last(reached, to_of(c, e), " end") else gap(reached, to_of(c, e)) end)
+      %Out{steps: out.steps, made: made, changed: true, binds: out.binds}
+    end
+  end
+  # The arms of a form: from its first to the end of its last, each with its
+  # body as it is now.
+  def arms_made(c: Source, arms: list[AlchemJson.J], bodies: list[Part]): list[Piece] do
+    joined(from_of(c, hd(arms)), arms_end(c, arms), bodies)
+  end
+  def arms_end(c: Source, arms: list[AlchemJson.J]): integer do to_of(c, List.last(arms, hd(arms))) end
+  def case_form(c: Source, e: AlchemJson.J, st: AlchemJson.J, valued: boolean): Out do
+    out = expression(c, g(st, "Expr"))
+    arms = its(st, "Arms")
+    bodies = arm_parts(c, arms, valued)
+    keyed = keyed?(st)
+    wrong = first_wrong([out.wrong | Enum.map(bodies, fn q -> q.out.wrong end)])
+    if wrong != "" or not (keyed or tx(e, "Op") == "form" or out.changed or Enum.any?(bodies, fn q -> q.out.changed end)) do %Out{same(c, e) | wrong: wrong} else
+      made = given_head(c, e, st, out, keyed, from_of(c, hd(arms))) ++ arms_made(c, arms, bodies) ++ (if keyed do instead_last(arms_end(c, arms), to_of(c, e), " end") else gap(arms_end(c, arms), to_of(c, e)) end)
+      %Out{steps: out.steps, made: made, changed: true, binds: out.binds}
+    end
+  end
+  # A cond: a condition with statements before it is one of a cond of its
+  # own, in an arm the arms before it leave; and what it binds is its own
+  # arm's alone.
+  def cond_form(c: Source, e: AlchemJson.J, st: AlchemJson.J, valued: boolean): Out do
+    arms = its(st, "Arms")
+    keyed = keyed?(st)
+    each = Enum.map(arms, fn a -> cond_arm(c, a, valued) end)
+    wrong = first_wrong(Enum.map(each, fn {out, b} -> first_wrong([out.wrong, b.wrong]) end))
+    if wrong != "" or not (keyed or Enum.any?(each, fn {out, b} -> out.changed or b.changed end)) do %Out{same(c, e) | wrong: wrong} else
+      begun = from_of(c, hd(arms))
+      head = if keyed do instead_last(from_of(c, e), begun, "cond do ") else gap(from_of(c, e), begun) end
+      steps = elem(hd(each), 0).steps
+      {made, {reached, open}} = Enum.map_reduce(Enum.with_index(Enum.zip(arms, each)), {begun, 0}, fn {{a, {out, b}}, i}, {at, deep} ->
+        from = from_of(c, a)
+        rest = gap(to_of(c, g(a, "Guard")), b.from) ++ b.made
+        own = i > 0 and out.steps != []
+        here = if own do put(from, "true -> ") ++ together(c, from, out.steps, put(from, "cond do ") ++ out.made ++ rest) else out.made ++ rest end
+        {copy(at, from) ++ here, {b.to, if own do deep + 1 else deep end}}
+      end)
+      ends = put(reached, String.duplicate(" end", open)) ++ (if keyed do instead_last(reached, to_of(c, e), " end") else gap(reached, to_of(c, e)) end)
+      %Out{steps: steps, made: head ++ Enum.concat(made) ++ ends, changed: true, binds: []}
+    end
+  end
+  # A condition and its body, the names the condition binds under others
+  # where the function has them elsewhere too.
+  def cond_arm(c: Source, a: AlchemJson.J, valued: boolean): tuple[Out, Body] do
+    own_names(c, g(a, "Guard"), expression(c, g(a, "Guard")), body(c, its(a, "Body"), valued), from_of(c, a), to_of(c, a), fresh(a))
+  end
+  # What binds for a body alone, and the body: under names of their own where
+  # those are used outside the text from from to to. (Such a name begins as
+  # what the other holds where the expression reads that.)
+  def own_names(c: Source, e: AlchemJson.J, out: Out, b: Body, from: integer, to: integer, place_named: string): tuple[Out, Body] do
+    held = %Out{steps: [], made: b.made, changed: b.changed, binds: []}
+    {anew, held_anew} = Enum.reduce(Enum.uniq(out.binds), {out, held}, fn name, {o, h} ->
+      here = uses(c, from, to, name)
+      if Map.get(c.names, name, 0) == length(here) do {o, h} else
+        own = plain_name(name) <> "_" <> place_named
+        anew = renamed(o, here, name, own)
+        first = if name in reads(e) do [step(from, from, put(from, own <> " = ") ++ name_at(from, name))] else [] end
+        {%Out{anew | steps: first ++ anew.steps}, renamed(h, here, name, own)}
+      end
+    end)
+    {anew, %Body{b | made: held_anew.made}}
+  end
+
+  # The clauses of a with or a for: what each takes from is evaluated by
+  # itself, and pattern = value among them binds for those after it.
+  def clause_parts(c: Source, arms: list[AlchemJson.J]): list[Part] do
+    Enum.flat_map(arms, fn a ->
+      if truth(a, "FromWhen") do [] else
+        value = g(a, "Guard")
+        if truth(a, "Bound") do [bound_clause(c, a, value)] else
+          if null?(g(a, "Pattern")) and spanned?(value) do [filter_clause(c, value)] else
+            if spanned?(value) do [part_of(c, value, alone(c, value, expression(c, value)))] else
+              Enum.map(parts_of(c, value), fn p -> part_of(c, p, alone(c, p, expression(c, p))) end)
+            end
+          end
+        end
+      end
+    end)
+  end
+  # b = a + 1 in a with: b <- a + 1; of a pattern, the names it binds.
+  def bound_clause(c: Source, a: AlchemJson.J, value: AlchemJson.J): Part do
+    pat = g(a, "Pattern")
+    out = expression(c, value)
+    from = place(c, pat)
+    begun = from_of(c, value)
+    names = names_at(from, Enum.uniq(bound_names(pat)))
+    made = if tx(pat, "Kind") == "name" do name_at(from, tx(pat, "Name")) ++ put(from, " <- ") ++ blank(from, begun) ++ alone(c, value, out).made else
+      names ++ put(from, " <- ") ++ cased(c, from, given_names(c, assignment(c, a, pat, value), names))
+    end
+    %Part{node: a, from: from, to: to_of(c, value), out: %Out{steps: [], made: made, changed: true, binds: [], wrong: out.wrong}}
+  end
+  def given_names(c: Source, out: Out, names: list[Piece]): Out do
+    %Out{out | made: Enum.filter(out.made, fn p -> p.blank end) ++ names}
+  end
+  # y = x + 1 among the clauses of a for: y from a list of it alone, and y
+  # itself, since what gives nil or false is left out.
+  def filter_clause(c: Source, value: AlchemJson.J): Part do
+    out = expression(c, value)
+    if out.steps == [] do part_of(c, value, %Out{out | binds: []}) else
+      if length(out.steps) == 1 and tx(value, "Kind") == "assign" and tx(g(value, "Left"), "Kind") == "name" and tx(g(value, "Left"), "Name") in out.binds do single_filter(c, value) else
+      from = from_of(c, value)
+      names = names_at(from, Enum.uniq(out.binds ++ held_names(out.steps)))
+      # (What is before the value, and after it the value itself.)
+      blanks = Enum.map(Enum.filter(out.made, fn p -> p.gap end), fn p -> %Piece{p | blank: true} end)
+      first = names ++ put(from, " <- [") ++ cased(c, from, %Out{out | made: blanks ++ names}) ++ put(from, "], ")
+      rest = Enum.map(Enum.filter(out.made, fn p -> not p.blank end), fn p -> %Piece{p | flat: p.gap} end)
+      part_of(c, value, %Out{steps: [], made: first ++ rest, changed: true, binds: [], wrong: out.wrong})
+      end
+    end
+  end
+  # The names of its own that what is taken out of an expression is given.
+  def held_names(steps: list[Step]): list[string] do
+    Enum.flat_map(steps, fn s ->
+      case s.made do
+        [p | _] when p.from == p.to -> if (String.starts_with?(p.text, "at_") or String.starts_with?(p.text, "was_")) and String.ends_with?(p.text, "__ = ") do [String.trim_trailing(p.text, " = ")] else [] end
+        _ -> []
+      end
+    end)
+  end
+  def single_filter(c: Source, value: AlchemJson.J): Part do
+    name = tx(g(value, "Left"), "Name")
+    out = expression(c, g(value, "Right"))
+    from = from_of(c, value)
+    begun = from_of(c, g(value, "Right"))
+    ends = to_of(c, g(value, "Right"))
+    made = name_at(from, name) ++ put(from, " <- [") ++ blank(from, begun) ++ out.made ++ put(ends, "], ") ++ name_at(ends, name)
+    part_of(c, value, %Out{steps: [], made: made, changed: true, binds: [], wrong: out.wrong})
+  end
+  def with_form(c: Source, e: AlchemJson.J, st: AlchemJson.J, valued: boolean): Out do
+    clauses = clause_parts(c, its(st, "Arms"))
+    then_body = body(c, its(st, "Then"), valued)
+    arms = if its(st, "Else") == [] do [] else its(hd(its(st, "Else")), "Arms") end
+    bodies = arm_parts(c, arms, valued)
+    parts = clauses ++ [body_part(e, then_body)] ++ bodies
+    # (One with a guard and arms after else: is written so too: the compiler
+    # is given its arms once for each clause, AlchemTagged.with_guarded.)
+    guarded = arms != [] and Enum.any?(its(st, "Arms"), fn a -> not null?(g(a, "Class")) end)
+    keyed = keyed?(st) and (then_body.several or guarded)
+    wrong = first_wrong(Enum.map(parts, fn q -> q.out.wrong end))
+    if wrong != "" or not (keyed or Enum.any?(parts, fn q -> q.out.changed end)) do %Out{same(c, e) | wrong: wrong} else
+      if not keyed do %Out{steps: [], made: joined(from_of(c, e), to_of(c, e), parts), changed: true, binds: []} else
+        first = clause_start(c, hd(its(st, "Arms")))
+        last = List.last(clauses, hd(parts))
+        otherwise = if arms == [] do [] else instead(then_body.to, from_of(c, hd(arms)), " else ") ++ arms_made(c, arms, bodies) end
+        reached = if arms == [] do then_body.to else arms_end(c, arms) end
+        made = instead_last(from_of(c, e), first, "with ") ++ joined(first, last.to, clauses) ++ instead(last.to, then_body.from, " do ") ++ then_body.made ++ otherwise ++ instead(reached, to_of(c, e), " end")
+        %Out{steps: [], made: made, changed: true, binds: []}
+      end
+    end
+  end
+  def clause_start(c: Source, a: AlchemJson.J): integer do
+    if null?(g(a, "Pattern")) do from_of(c, g(a, "Guard")) else (if spanned?(a) do from_of(c, a) else place(c, g(a, "Pattern")) end) end
+  end
+  def comprehension(c: Source, given: AlchemJson.J, st: AlchemJson.J): Out do
+    unbracketed(c, given, place(c, st), fn(e: AlchemJson.J): Out do comprehension_of(c, e, st) end)
+  end
+  def comprehension_of(c: Source, e: AlchemJson.J, st: AlchemJson.J): Out do
+    clauses = clause_parts(c, its(st, "Arms"))
+    options = Enum.map(Enum.filter(its(e, "Args"), fn a -> spanned?(a) end), fn a -> part_of(c, a, alone(c, a, expression(c, a))) end)
+    given = its(st, "Then")
+    reducing = given != [] and tx(hd(given), "Kind") == "clauses"
+    held = if reducing do body(c, [], true) else body(c, given_spans(c, given), true) end
+    bodies = if reducing do arm_parts(c, its(hd(given), "Arms"), true) else [body_part(e, held)] end
+    before = Enum.sort_by(clauses ++ options, fn q -> q.from end)
+    parts = before ++ bodies
+    keyed = tx(st, "Name") == "do:" and held.several
+    wrong = first_wrong(Enum.map(parts, fn q -> q.out.wrong end))
+    if wrong != "" or not (keyed or Enum.any?(parts, fn q -> q.out.changed end)) do %Out{same(c, e) | wrong: wrong} else
+      if not keyed do %Out{steps: [], made: joined(from_of(c, e), to_of(c, e), parts), changed: true, binds: []} else
+        last = List.last(before, hd(parts))
+        first = clause_start(c, hd(its(st, "Arms")))
+        made = instead_last(from_of(c, e), first, "for ") ++ joined(first, last.to, before) ++ instead(last.to, held.from, " do ") ++ held.made ++ instead(held.to, to_of(c, e), " end")
+        %Out{steps: [], made: made, changed: true, binds: []}
+      end
+    end
+  end
+  # (A for's do: value as the statement it is: it has its value's place.)
+  def given_spans(c: Source, given: list[AlchemJson.J]): list[AlchemJson.J] do
+    Enum.map(given, fn s -> if spanned?(s) do s else AlchemParse.added(s, [{"Span", g(g(s, "Expr"), "Span")}]) end end)
+  end
+  def receive_form(c: Source, e: AlchemJson.J, st: AlchemJson.J, valued: boolean): Out do
+    arms = arm_parts(c, its(st, "Arms"), valued)
+    if null?(g(st, "Expr")) do closed(c, e, arms) else
+      # (How long it waits is evaluated before it does; what that binds is
+      # bound for what follows after alone.)
+      time = g(st, "Expr")
+      after_body = body(c, its(st, "Else"), valued)
+      {waits, late} = own_names(c, time, expression(c, time), after_body, from_of(c, time), after_body.to, fresh(time))
+      out = closed(c, e, arms ++ [part_of(c, time, waits), body_part(e, late)])
+      if out.changed do %Out{out | steps: waits.steps} else out end
+    end
+  end
+  def try_form(c: Source, e: AlchemJson.J, st: AlchemJson.J, valued: boolean): Out do
+    then_body = body(c, its(st, "Then"), valued)
+    arms = its(st, "Arms")
+    bodies = arm_parts(c, arms, valued)
+    after_body = body(c, its(st, "Else"), false)
+    parts = [body_part(e, then_body)] ++ bodies ++ (if its(st, "Else") == [] do [] else [body_part(e, after_body)] end)
+    if not keyed?(st) do closed(c, e, Enum.sort_by(parts, fn q -> q.from end)) else
+      wrong = first_wrong(Enum.map(parts, fn q -> q.out.wrong end))
+      if wrong != "" do %Out{same(c, e) | wrong: wrong} else
+        # (Its parts in the order they are written, each kind of arms under
+        # its word.)
+        sections = [{then_body.from, then_body.to, " do ", then_body.made}] ++ Enum.flat_map(["", "catch", "else"], fn kind ->
+          mine = Enum.filter(Enum.zip(arms, bodies), fn {a, _} -> tx(a, "Kind") == kind end)
+          if mine == [] do [] else
+            own = Enum.map(mine, fn {a, _} -> a end)
+            [{from_of(c, hd(own)), arms_end(c, own), " " <> (if kind == "" do "rescue" else kind end) <> " ", arms_made(c, own, Enum.map(mine, fn {_, q} -> q end))}]
+          end
+        end) ++ (if its(st, "Else") == [] do [] else [{after_body.from, after_body.to, " after ", after_body.made}] end)
+        {made, reached} = Enum.reduce(Enum.sort_by(sections, fn {from, _, _, _} -> from end), {put(from_of(c, e), "try"), from_of(c, e)}, fn {from, to, word, held}, {sofar, at} -> {sofar ++ instead(at, from, word) ++ held, to} end)
+        %Out{steps: [], made: made ++ instead_last(reached, to_of(c, e), " end"), changed: true, binds: []}
+      end
+    end
+  end
+
+  # --- a file -----------------------------------------------------------------------
+
+  # A def, a test, or a script's statements: what they are read from, and
+  # what is written anew within them.
+  struct Unit do
+    kind: string
+    tokens: list[AlchemLexer.Token]
+    named: string
+  end
+  # What is open around a token: a bracket, or what do or fn opens.
+  struct Frame do
+    kind: string
+    # The word it was opened by: that before a bracket, or the form whose
+    # do it is.
+    word: string = ""
+    # What the statement read within it has had: a word of a form, an =.
+    form: string = ""
+    bound: boolean = false
+    # Whether the statement before the one read ends in a binding.
+    ended: boolean = false
+    # A pattern is read: a def's or an fn's head.
+    head: boolean = false
+    # A list whose first element is none written name: value.
+    plain: boolean = false
+    any: boolean = false
+  end
+  struct Walk do
+    frames: list[Frame]
+    # How many are open.
+    open: integer
+    unit: option[Unit]
+    depth: integer
+    # Whether what is read holds what is to be written anew.
+    hit: boolean
+    found: list[Unit]
+  end
+
+  # The units of a text with something to write anew, told by its tokens
+  # alone: an = or a ; within brackets, a form given do: that takes arms,
+  # and the like. (A unit with none that is given so is read, and left as it
+  # is.)
+  def units(tokens: list[AlchemLexer.Token]): list[Unit] do
+    gone = %AlchemLexer.Token{kind: "", text: "", line: 0, column: 0}
+    no_units: list[Unit] = []
+    walked = walk(tokens, gone, gone, %Walk{frames: [%Frame{kind: "do"}], open: 1, unit: none, depth: 0, hit: false, found: no_units})
+    Enum.reverse(ended_unit(walked).found)
+  end
+  def ended_unit(w: Walk): Walk do
+    case w.unit do
+      some(u) -> %Walk{w | unit: none, hit: false, found: if w.hit do [u | w.found] else w.found end}
+      none -> w
+    end
+  end
+  def walk(tokens: list[AlchemLexer.Token], prev: AlchemLexer.Token, before: AlchemLexer.Token, w: Walk): Walk do
+    case tokens do
+      [] -> w
+      [k | rest] ->
+        next = case rest do
+          [following | _] -> following
+          [] -> %AlchemLexer.Token{kind: "EOF", text: "", line: k.line, column: k.column}
+        end
+        now = started(w, tokens, prev, k, next)
+        walk(rest, k, prev, case now.unit do
+          none -> crossed(now, k, next)
+          some(_) -> token_read(now, prev, before, k, next)
+        end)
+    end
+  end
+  # A unit begins where a def, a test or a setup does, and a script's
+  # statements where they stand outside any module; and it ends where the
+  # next statement at its level begins.
+  def started(w: Walk, tokens: list[AlchemLexer.Token], prev: AlchemLexer.Token, k: AlchemLexer.Token, next: AlchemLexer.Token): Walk do
+    level = w.open
+    if (w.unit != none and level != w.depth) or not begins?(prev, k, next) do w else
+      word = if AlchemLexer.word?(k, next) do k.text else "" end
+      defines = word in ["def", "defp"] and next.kind == "identifier"
+      tests = (word == "test" and next.kind == "string") or word in ["setup", "setup_all"]
+      done = if defines or tests or level > 1 or word in ["defmodule", "end"] do ended_unit(w) else w end
+      if defines or tests do %Walk{done | unit: some(%Unit{kind: if defines do "def" else "test" end, tokens: tokens, named: next.text}), depth: level} else
+        if level == 1 and done.unit == none and k.kind != "EOF" and word != "defmodule" do %Walk{done | unit: some(%Unit{kind: "script", tokens: tokens, named: ""}), depth: 1} else done end
+      end
+    end
+  end
+  def begins?(prev: AlchemLexer.Token, k: AlchemLexer.Token, next: AlchemLexer.Token): boolean do
+    if k.line == prev.line and not (prev.kind in [";", "->"]) and not (prev.kind == "identifier" and prev.text in ["do", "else", "rescue", "catch", "after"]) do false else AlchemLexer.begins?(prev, k, next) end
+  end
+  # A token outside every unit: only what opens and ends blocks is told.
+  def crossed(w: Walk, k: AlchemLexer.Token, next: AlchemLexer.Token): Walk do
+    top = hd(w.frames)
+    if k.kind == "->" and top.kind == "fn" do headed(w) else
+      if not AlchemLexer.word?(k, next) do w else
+        if k.text == "fn" and next.kind != "[" do opened_by(w, %Frame{kind: "fn", head: true}) else
+          if k.text == "do" do (if top.kind == "fn" and top.head do headed(w) else opened_by(w, %Frame{kind: "do"}) end) else
+            if k.text == "end" do closed_by(w) else w end
+          end
+        end
+      end
+    end
+  end
+  # The fn last opened, past its head: what its end ends is its body.
+  def headed(w: Walk): Walk do %Walk{w | frames: [%Frame{hd(w.frames) | head: false} | tl(w.frames)]} end
+  def token_read(given: Walk, prev: AlchemLexer.Token, before: AlchemLexer.Token, k: AlchemLexer.Token, next: AlchemLexer.Token): Walk do
+    top0 = hd(given.frames)
+    fresh_one = begins?(prev, k, next)
+    several = fresh_one and top0.kind == "(" and prev.kind != "(" and not AlchemLexer.closer?(k)
+    top = if fresh_one do %Frame{top0 | form: if bare_call?(k, next) do "call" else "" end, ended: top0.bound, bound: false} else top0 end
+    w = if fresh_one do %Walk{given | frames: [top | tl(given.frames)], hit: given.hit or several} else given end
+    under = tl(w.frames)
+    word = AlchemLexer.word?(k, next)
+    case k.kind do
+      "=" ->
+        if top.head do w else
+          if top.kind != "do" and top.kind != "fn" do marked(w) else
+            if top.bound or top.form != "" do marked(w) else %Walk{w | frames: [%Frame{top | bound: true} | under]} end
+          end
+        end
+      "->" ->
+        inner = %Frame{top | head: false, form: "", bound: false}
+        now = %Walk{w | frames: [inner | under]}
+        if (top.kind == "(" and not top.head) or top.ended or (top.word in ["cond", "receive"] and top.bound) do marked(now) else now end
+      ";" -> if top.kind == "(" do marked(w) else w end
+      "charlist" -> w
+      "template" -> if held_anew?(k.text, 0) do marked(listed(w, k, next)) else listed(w, k, next) end
+      "sigil" -> if held_anew?(k.text, 0) do marked(listed(w, k, next)) else listed(w, k, next) end
+      _ ->
+        if k.kind in ["(", "[", "{", "%{", "<<"] do
+          called = prev.kind == "identifier" and prev.line == k.line
+          opened_by(listed(w, k, next), %Frame{kind: k.kind, word: if called do prev.text else "" end, head: top.head or (called and prev.text == "fn") or (before.kind == "identifier" and before.text in ["def", "defp"] and called)})
+        else
+          if AlchemLexer.closer?(k) do closed_by(w) else
+            if word do word_read(listed(w, k, next), prev, k, next) else
+              if k.kind == "identifier" and k.text == "do" and (top.form in ["case", "cond", "try"] or (top.kind == "(" and top.word in ["case", "cond", "try"])) do marked(w) else listed(w, k, next) end
+            end
+          end
+        end
+    end
+  end
+  # Whether a statement begins as a call written without brackets, whose
+  # first argument may be an assignment: assert {:ok, x} = f(), IO.inspect x = 5.
+  def bare_call?(k: AlchemLexer.Token, next: AlchemLexer.Token): boolean do
+    apart = k.kind == "identifier" and next.line == k.line and next.column > k.column + String.length(k.text)
+    argument = next.kind in ["{", "%{", "[", "<<", "%Name", "string"] or next.text == "^" or (next.kind == "identifier" and not (next.text in ["in", "and", "or", "when", "not", "do", "end"]))
+    apart and argument and not (k.text in ["type", "typep", "opaque", "return", "not"])
+  end
+  # Whether a \#{...} of a string may hold what is written anew.
+  def held_anew?(text: string, at: integer): boolean do
+    b = AlchemLexer.byte(text, at)
+    if b < 0 do false else
+      if b == 92 do held_anew?(text, at + 2) else
+        if b == 35 and AlchemLexer.byte(text, at + 1) == 123 do
+          {stop, wrong} = AlchemLexer.interpolation_end(text, at)
+          inside = if wrong == "" do AlchemLexer.part(text, at + 2, stop) else "" end
+          if String.contains?(inside, "=") or String.contains?(inside, ";") or String.contains?(inside, "|> ") or String.contains?(inside, "do: (") or String.contains?(inside, "[") do true else wrong == "" and held_anew?(text, stop + 1) end
+        else held_anew?(text, at + 1) end
+      end
+    end
+  end
+  def marked(w: Walk): Walk do %Walk{w | hit: true} end
+  def opened_by(w: Walk, f: Frame): Walk do %Walk{w | frames: [f | w.frames], open: w.open + 1} end
+  def closed_by(w: Walk): Walk do if w.open < 2 do w else %Walk{w | frames: tl(w.frames), open: w.open - 1} end end
+  # A list's first element, and a name: value after one that is none.
+  def listed(w: Walk, k: AlchemLexer.Token, next: AlchemLexer.Token): Walk do
+    top = hd(w.frames)
+    if top.kind != "[" or top.head do w else
+      keyed = next.kind == ":" and k.kind in ["identifier", "string"]
+      if not top.any do %Walk{w | frames: [%Frame{top | any: true, plain: not keyed} | tl(w.frames)]} else
+        if keyed and top.plain do marked(w) else w end
+      end
+    end
+  end
+  def word_read(w: Walk, prev: AlchemLexer.Token, k: AlchemLexer.Token, next: AlchemLexer.Token): Walk do
+    top = hd(w.frames)
+    under = tl(w.frames)
+    if prev.kind == "." or prev.kind == "&" do w else
+      if k.text in ["if", "unless", "case", "cond", "with", "for", "try", "receive", "def", "defp", "test", "setup", "setup_all"] do
+        formed = %Walk{w | frames: [%Frame{top | form: k.text} | under]}
+        if prev.text == "|>" and k.text in ["if", "unless", "case"] do marked(formed) else formed end
+      else
+        if k.text == "do" and top.kind == "fn" and top.head do headed(w) else
+        if k.text == "do" do opened_by(%Walk{w | frames: [%Frame{top | form: if top.form == "" do "" else "done" end} | under]}, %Frame{kind: "do", word: top.form}) else
+          if k.text == "fn" and next.kind != "[" do opened_by(w, %Frame{kind: "fn", head: true}) else
+            if k.text == "end" do
+              now = closed_by(w)
+              if (top.bound or top.ended) and not (top.word in ["test", "setup", "setup_all"]) do marked(now) else now end
+            else
+              if k.text in ["rescue", "catch", "after", "else"] and top.kind == "do" do
+                handled = top.word in ["def", "defp"]
+                now = %Walk{w | frames: [%Frame{top | bound: false, ended: false, form: ""} | under]}
+                if handled or top.bound or top.ended do marked(now) else now end
+              else w end
+            end
+          end
+        end
+        end
+      end
+    end
+  end
+
+  # What a text is written as, what the lexer finds of it, and where each
+  # stretch of it stood: each an offset of the text made, the offset it was
+  # written at, and its length.
+  def placed(text: string): string do elem(placed_kept(text, AlchemLexer.unscanned()), 0) end
+  def placed_kept(text: string, kept: AlchemLexer.Scanned): tuple[string, AlchemLexer.Scanned] do
+    {scanned, now} = AlchemLexer.scan_kept(text, kept)
+    case scanned do
+      error(_) -> {text, now}
+      ok({tokens, comments}) ->
+        case pieces_of(text, tokens, comments) do
+          [] -> {text, now}
+          pieces -> {Enum.join(Enum.map(pieces, fn {_, _, written} -> written end), ""), now}
+        end
+    end
+  end
+  # The text made in stretches, each {from, to, text}: where it stood in the
+  # text written, and what it is. [] where nothing is written anew.
+  def pieces_of(text: string, tokens: list[AlchemLexer.Token], comments: list[AlchemLexer.Comment]): list[tuple[integer, integer, string]] do
+    nothing: list[tuple[integer, integer, string]] = []
+    wanted = units(tokens)
+    quoted = Enum.filter(tokens, fn k -> k.kind == "charlist" or (k.kind in ["template", "sigil"] and String.contains?(k.text, "'")) end)
+    if wanted == [] and quoted == [] do nothing else
+      starts = AlchemLexer.line_starts(text)
+      c = %Source{text: text, starts: starts, comments: remarked(text, starts, comments), from: 0, to: byte_size(text)}
+      fixes = Enum.flat_map(quoted, fn k -> charlists(text, k, AlchemLexer.line_offset(text, starts, k.line, k.column)) end)
+      made = Enum.flat_map(wanted, fn u -> unit_pieces(c, u) end)
+      if made == [] and fixes == [] do nothing else
+        {all, reached} = Enum.map_reduce(made, 0, fn {from, to, pieces}, at -> {copy(at, from) ++ pieces, to} end)
+        placed_fixes = Map.new(Enum.map(fixes, fn {from, to, anew} -> {from, {to, anew}} end))
+        Enum.flat_map(Enum.concat(all) ++ copy(reached, byte_size(text)), fn p -> written(text, p, placed_fixes) end)
+      end
+    end
+  end
+  # A charlist token at at as it is written now, and those in each \#{...} of
+  # a string there: from, to and the text.
+  def charlists(text: string, k: AlchemLexer.Token, at: integer): list[tuple[integer, integer, string]] do
+    if k.kind == "charlist" do [{at, at + byte_size(k.text), charlist(k.text)}] else hole_charlists(text, at + 1, at + byte_size(k.text)) end
+  end
+  def hole_charlists(text: string, at: integer, to: integer): list[tuple[integer, integer, string]] do
+    b = AlchemLexer.byte(text, at)
+    if at >= to or b < 0 do [] else
+      if b == 92 do hole_charlists(text, at + 2, to) else
+        if b == 35 and AlchemLexer.byte(text, at + 1) == 123 do
+          {stop, wrong} = AlchemLexer.interpolation_end(text, at)
+          if wrong != "" do [] else
+            code = AlchemLexer.part(text, at + 2, stop)
+            found = case AlchemLexer.scan(code) do
+              error(_) -> []
+              ok({tokens, _}) ->
+                starts = AlchemLexer.line_starts(code)
+                Enum.flat_map(tokens, fn k -> if k.kind == "charlist" or k.kind in ["template", "sigil"] do charlists(text, k, at + 2 + AlchemLexer.line_offset(code, starts, k.line, k.column)) else [] end end)
+            end
+            found ++ hole_charlists(text, stop + 1, to)
+          end
+        else hole_charlists(text, at + 1, to) end
+      end
+    end
+  end
+  # 'abc' as ~c"abc", and a charlist's heredoc as ~c's.
+  def charlist(quoted: string): string do
+    if String.starts_with?(quoted, "'''") do "~c\"\"\"" <> binary_part(quoted, 3, byte_size(quoted) - 6) <> "\"\"\"" else
+      "~c\"" <> Enum.join(Enum.reverse(charlist_text(binary_part(quoted, 1, byte_size(quoted) - 2), 0, [])), "") <> "\""
+    end
+  end
+  def charlist_text(s: string, i: integer, done: list[string]): list[string] do
+    b = AlchemLexer.byte(s, i)
+    if b < 0 do done else
+      if b == 92 do charlist_text(s, i + 2, [(if AlchemLexer.byte(s, i + 1) == 39 do "'" else AlchemLexer.part(s, i, i + 2) end) | done]) else
+        hole = if b == 35 and AlchemLexer.byte(s, i + 1) == 123 do elem(AlchemLexer.interpolation_end(s, i), 0) + 1 else 0 end
+        if hole > i do charlist_text(s, hole, [AlchemLexer.part(s, i, hole) | done]) else
+          charlist_text(s, i + 1, [(if b == 34 do "\\\"" else AlchemLexer.part(s, i, i + 1) end) | done])
+        end
+      end
+    end
+  end
+
+  # A piece as text, in the stretches it is made of.
+  # (fixes: what is written in the place of a charlist, by where it starts.)
+  def written(text: string, p: Piece, fixes: map[integer, tuple[integer, string]]): list[tuple[integer, integer, string]] do
+    if p.from == p.to do [{p.from, p.to, p.text}] else
+      if p.blank do [{p.from, p.to, if p.flat do "" else String.duplicate("\n", length(String.split(AlchemLexer.part(text, p.from, p.to), "\n")) - 1) end}] else
+        if map_size(fixes) > 0 do Enum.reverse(fixed(text, p.from, p.from, p.to, fixes, [])) else
+          whole = AlchemLexer.part(text, p.from, p.to)
+          [{p.from, p.to, if p.flat do one_line(whole) else whole end}]
+        end
+      end
+    end
+  end
+  # The text from from to to, each charlist in it as it is written now; what
+  # stands from from to at is not yet put down.
+  def fixed(text: string, from: integer, at: integer, to: integer, fixes: map[integer, tuple[integer, string]], done: list[tuple[integer, integer, string]]): list[tuple[integer, integer, string]] do
+    next = AlchemLexer.index_of(text, at, 39)
+    if next < 0 or next >= to do [{from, to, AlchemLexer.part(text, from, to)} | done] else
+      case Map.get(fixes, next) do
+        some({stop, anew}) -> fixed(text, stop, stop, to, fixes, [{next, stop, anew}, {from, next, AlchemLexer.part(text, from, next)} | done])
+        none -> fixed(text, from, next + 1, to, fixes, done)
+      end
+    end
+  end
+  # What stands between the parts of an expression on one line, without its
+  # comments.
+  def one_line(text: string): string do
+    if not String.contains?(text, "\n") do text else
+      Enum.join(Enum.map(String.split(text, "\n"), fn line -> hd(String.split(line, "#")) end), " ")
+    end
+  end
+
+  # A unit read, and what is written in its place: from, to and its pieces.
+  def unit_pieces(c: Source, u: Unit): list[tuple[integer, integer, list[Piece]]] do
+    first = hd(u.tokens)
+    from = AlchemLexer.line_offset(c.text, c.starts, first.line, first.column)
+    case AlchemParse.unit(u.kind, u.tokens, c.text, c.starts) do
+      error(why) -> refused(c, u, why)
+      ok(tree) ->
+        stop = to_of(c, tree)
+        held = %Source{c | from: from, to: stop, names: Enum.frequencies(Enum.map(named_within(c.text, from, stop), fn {name, _} -> name end))}
+        case u.kind do
+          "def" -> function_pieces(held, u, tree)
+          _ -> body_pieces(held, u, body(held, its(tree, "Body"), false))
+        end
+    end
+  end
+  # What is wrong with a unit, said before anything else of it is read: a
+  # word the parser takes for what it says (AlchemParse.atom).
+  def refused(c: Source, u: Unit, why: string): list[tuple[integer, integer, list[Piece]]] do
+    if u.kind == "script" do [] else
+      case opening(u.tokens, 0) do
+        none -> []
+        some(k) ->
+          at = AlchemLexer.line_offset(c.text, c.starts, k.line, k.column) + byte_size(k.text)
+          [{at, at, put(at, " @native_refused__ " <> AlchemLexer.go_quote("\u{1}" <> why) <> ";")}]
+      end
+    end
+  end
+  # The do of a def's body, or the colon of its do:.
+  def opening(tokens: list[AlchemLexer.Token], depth: integer): option[AlchemLexer.Token] do
+    case tokens do
+      [k, next | rest] ->
+        if k.kind == "identifier" and k.text == "do" and depth == 0 do some(if next.kind == ":" do next else k end) else
+          deeper = if k.kind in ["(", "[", "{", "%{", "<<"] do depth + 1 else (if AlchemLexer.closer?(k) do depth - 1 else depth end) end
+          opening([next | rest], deeper)
+        end
+      _ -> none
+    end
+  end
+  def body_pieces(c: Source, u: Unit, b: Body): list[tuple[integer, integer, list[Piece]]] do
+    if b.wrong != "" do refused(c, u, b.wrong) else
+      if not b.changed do [] else [{b.from, b.to, b.made}] end
+    end
+  end
+  def function_pieces(c: Source, u: Unit, f: AlchemJson.J): list[tuple[integer, integer, list[Piece]]] do
+    declared = tx(f, "Type")
+    # (What a def gives is taken but where it is written to give nothing,
+    # and main's is not.)
+    valued = u.named != "main" and declared != "tuple[]"
+    handled = g(f, "Rescued")
+    b = body(c, its(f, "Body"), valued)
+    if its(f, "Body") == [] do [] else
+      if null?(handled) do
+        comma = its(f, "Comma")
+        if comma == [] or not b.several or b.wrong != "" do body_pieces(c, u, b) else
+          at = AlchemLexer.line_offset(c.text, c.starts, AlchemJson.int_of(hd(comma)), AlchemJson.int_of(hd(tl(comma))))
+          [{at, b.to, instead_last(at, b.from, " do ") ++ b.made ++ put(b.to, " end")}]
+        end
+      else
+        out = try_form(c, f, AlchemJson.put_all(handled, [{"Then", g(f, "Body")}]), valued)
+        opens = place_at(c, its(f, "Do")) + 2
+        ends = place_at(c, its(f, "End"))
+        if out.wrong != "" do refused(c, u, out.wrong) else
+          # (Its parts are written where they stand; the try around them.)
+          inner = Enum.flat_map(out.made, fn p -> between(p, opens, ends) end)
+          [{opens, ends, put(opens, " try do") ++ inner ++ put(ends, "end ")}]
+        end
+      end
+    end
+  end
+  def place_at(c: Source, at: list[AlchemJson.J]): integer do
+    AlchemLexer.line_offset(c.text, c.starts, AlchemJson.int_of(Enum.at(at, 0, AlchemJson.J.null)), AlchemJson.int_of(Enum.at(at, 1, AlchemJson.J.null)))
+  end
+  # What of a piece stands between two places.
+  def between(p: Piece, from: integer, to: integer): list[Piece] do
+    if p.from == p.to do (if p.from >= from and p.from <= to do [p] else [] end) else
+      if p.to <= from or p.from >= to do [] else [%Piece{p | from: max(p.from, from), to: min(p.to, to)}] end
+    end
+  end
+
+  # A place of the text made of a text (placed), as the text written has it:
+  # its line and column, or those given where the text is as it was.
+  def moved_back(text: string, line: integer, column: integer): tuple[integer, integer] do
+    case AlchemLexer.scan(text) do
+      error(_) -> {line, column}
+      ok({tokens, comments}) ->
+        pieces = pieces_of(text, tokens, comments)
+        if pieces == [] do {line, column} else
+          made = Enum.join(Enum.map(pieces, fn {_, _, written} -> written end), "")
+          at = AlchemLexer.line_offset(made, AlchemLexer.line_starts(made), line, column)
+          if at < 0 do {line, column} else stood(text, pieces, at, 0, 0) end
+        end
+    end
+  end
+  def stood(text: string, pieces: list[tuple[integer, integer, string]], at: integer, reached: integer, last: integer): tuple[integer, integer] do
+    case pieces do
+      [] -> spot(text, last)
+      [{from, to, written} | rest] ->
+        size = byte_size(written)
+        if at >= reached + size do stood(text, rest, at, reached + size, to) else spot(text, min(from + (if to - from == size do at - reached else 0 end), byte_size(text))) end
+    end
+  end
+  def spot(text: string, at: integer): tuple[integer, integer] do
+    before = AlchemLexer.part(text, 0, at)
+    lines = String.split(before, "\n")
+    {length(lines), String.length(List.last(lines, "")) + 1}
+  end
+end
