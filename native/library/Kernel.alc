@@ -364,15 +364,13 @@
 # type its switch has, true or false for a boolean's, a number for an
 # integer's, a float's or a count's. A switch no type is given for is a
 # boolean where it had no value, and a string where it had one.
-#: _parse_typed/2 needs _switches/2 OptionParser.parse/2
+#: _parse_typed/2 needs _parsed/3
   def _parse_typed(all: list[string], o: list[tuple[atom, list[tuple[atom, atom]]]]): tuple[list[tuple[atom, Binary.Switch__tagged]], list[string], list[tuple[string, option[string]]]] do
-    r = OptionParser.parse(all, o)
-    {Kernel._switches(elem(r, 0), o), elem(r, 1), elem(r, 2)}
+    Kernel._parsed(all, o, true)
   end
-#: _parse_head_typed/2 needs _switches/2 OptionParser.parse_head/2
+#: _parse_head_typed/2 needs _parsed/3
   def _parse_head_typed(all: list[string], o: list[tuple[atom, list[tuple[atom, atom]]]]): tuple[list[tuple[atom, Binary.Switch__tagged]], list[string], list[tuple[string, option[string]]]] do
-    r = OptionParser.parse_head(all, o)
-    {Kernel._switches(elem(r, 0), o), elem(r, 1), elem(r, 2)}
+    Kernel._parsed(all, o, false)
   end
 # Elixir's parse! and parse_head!: the switches and the other arguments,
 # and a failure that says what was wrong where a switch was.
@@ -446,17 +444,6 @@
       if kind == :none do elem(e, 0) <> " : Unknown option" else elem(e, 0) <> " : Missing argument of type #{kind}" end
     end
   end
-#: _switches/2 needs _switch_of/2 Enum.map/2
-  def _switches(found: list[tuple[atom, string]], o: list[tuple[atom, list[tuple[atom, atom]]]]): list[tuple[atom, Binary.Switch__tagged]] do
-    Enum.map(found, fn e -> Kernel._switch_of(e, o) end)
-  end
-#: _switch_of/2 needs _switch/2 _switch_type/2
-  def _switch_of(e: tuple[atom, string], o: list[tuple[atom, list[tuple[atom, atom]]]]): tuple[atom, Binary.Switch__tagged] do
-    k = elem(e, 0)
-    t = Kernel._switch_type(o, k)
-    v = Kernel._switch(elem(e, 1), t)
-    {k, v}
-  end
 # The type the options give a switch, :none where they give none: of
 # strict: or switches:, not of aliases:.
 #: _switch_type/2 needs _switch_type/2 _switch_in/2
@@ -470,17 +457,6 @@
   def _switch_in(types: list[tuple[atom, atom]], name: atom): atom do
     if types == [] do :none else
       if elem(hd(types), 0) == name do elem(hd(types), 1) else Kernel._switch_in(tl(types), name) end
-    end
-  end
-#: _switch/2 needs String.contains?/2
-  def _switch(v: string, t: atom): Binary.Switch__tagged do
-    flag = v == "true"
-    if t == :boolean or (t == :none and (flag or v == "false")) do Binary.Switch__tagged.__boolean__1(flag) else
-      if t == :integer or t == :count do Binary.Switch__tagged.__integer__1(String.to_integer(v)) else
-        if t == :float do
-          Binary.Switch__tagged.__float__1(String.to_float(if String.contains?(v, ".") do v else v <> ".0" end))
-        else Binary.Switch__tagged.__string__1(v) end
-      end
     end
   end
 # A switch's value where a value of one type is used: that value, and a
@@ -588,37 +564,175 @@
   def _switches_text(found: list[tuple[atom, Binary.Switch__tagged]]): list[tuple[atom, string]] do
     Enum.map(found, fn e -> {elem(e, 0), Kernel._switch_shown(elem(e, 1))} end)
   end
-# Elixir's OptionParser.next: the first switch of the arguments, with the
-# argument after it where that is its value, and the arguments left. A
-# switch the options do not have is undefined (its value true, what is
-# written after = or, for a letter, the argument after it), one whose value is wrong or
-# missing invalid; arguments that start with no switch are an error.
-#: _next_switch/2 needs _parse_head_typed/2 _switch_type/2 _parse_aliased/2 String.replace/3 String.trim_leading/2
+# Elixir's OptionParser.next: the first switch of the arguments, its value
+# and the arguments left. A switch the options do not have is undefined, one
+# whose value is wrong or missing invalid; arguments that start with no
+# switch are an error.
+#: _next_switch/2 needs _switch_named/3 _switch_type/2 _parse_aliased/2 _switches_apart/1 _next_switch/2 _atom_known/1 String.split/3 String.starts_with?/2 String.contains?/2 String.replace/3 _digit_first?/1
   def _next_switch(all: list[string], o: list[tuple[atom, list[tuple[atom, atom]]]]): Binary.Next_switch__tagged do
     first = Enum.at(all, 0, "")
-    second = Enum.at(all, 1, "-")
-    parts = String.split(first, "=")
+    rest = Enum.drop(all, 1)
+    parts = String.split(first, "=", [parts: 2])
     w = hd(parts)
-    two = Kernel._parse_head_typed(Enum.take(all, 2), o)
-    pair = length(all) > 1 and not String.starts_with?(second, "-") and elem(two, 1) == []
-    r = if pair do two else Kernel._parse_head_typed(Enum.take(all, 1), o) end
-    rest = Enum.drop(all, if pair do 2 else 1 end)
-    written = String.to_atom(String.replace(String.trim_leading(w, "-"), "-", "_"))
-    aliased = Kernel._parse_aliased(o, written)
-    kind = Kernel._switch_type(o, if aliased == :none do written else aliased end)
-    given: option[Binary.Switch__tagged] = if length(parts) > 1 do some(Binary.Switch__tagged.__string__1(Enum.join(tl(parts), "="))) else if String.starts_with?(first, "--") do some(Binary.Switch__tagged.__boolean__1(true)) else if pair do some(Binary.Switch__tagged.__string__1(second)) else none end end end
-    if first == "--" do Binary.Next_switch__tagged.error__1(all) else
-      if all == [] or elem(r, 1) != [] do Binary.Next_switch__tagged.error__1(all) else
-        case elem(r, 0) do
-          [e | _] -> Binary.Next_switch__tagged.ok__3(elem(e, 0), elem(e, 1), rest)
-          [] ->
-            case elem(r, 2) do
-              [e | _] -> if kind == :none do Binary.Next_switch__tagged.undefined__3(w, given, rest) else Binary.Next_switch__tagged.invalid__3(elem(e, 0), elem(e, 1), rest) end
-              [] -> Binary.Next_switch__tagged.undefined__3(w, given, rest)
-            end
+    given: option[string] = Enum.at(parts, 1)
+    long = String.starts_with?(first, "--")
+    name = if byte_size(w) < 2 do "" else String.slice(w, if long do 2 else 1 end, String.length(w)) end
+    stated: option[Binary.Switch__tagged] = case given do
+      some(v) -> some(Binary.Switch__tagged.__string__1(v))
+      none -> none
+    end
+    letter = if long or String.length(name) == 0 do :none else Kernel._parse_aliased(o, String.to_atom(name)) end
+    cond do
+      all == [] or first == "--" or first == "-" or String.starts_with?(first, "- ") or not String.starts_with?(first, "-") -> Binary.Next_switch__tagged.error__1(all)
+      long and String.contains?(name, "_") -> Binary.Next_switch__tagged.undefined__3(w, stated, rest)
+      long and String.starts_with?(name, "no-") and Kernel._switch_type(o, String.to_atom(String.replace(String.slice(name, 3, String.length(name)), "-", "_"))) == :boolean -> Kernel._switch_named({w, String.to_atom(String.replace(String.slice(name, 3, String.length(name)), "-", "_")), true}, {given, rest}, o)
+      long -> Kernel._switch_named({w, if Kernel._atom_known(String.replace(name, "-", "_")) do String.to_atom(String.replace(name, "-", "_")) else :none end, false}, {given, rest}, o)
+      given == none and Kernel._digit_first?(name) -> Binary.Next_switch__tagged.error__1(all)
+      String.contains?(name, "-") or String.contains?(name, "_") -> Binary.Next_switch__tagged.undefined__3(w, stated, rest)
+      String.length(name) == 1 or letter != :none -> Kernel._switch_named({w, letter, false}, {given, rest}, o)
+      true -> Kernel._next_switch(Kernel._switches_apart({name, given}) ++ rest, o)
+    end
+  end
+#: _digit_first?/1
+  def _digit_first?(t: string): boolean do
+    byte_size(t) > 0 and Sys.byte(Sys.addr(t)) >= 48 and Sys.byte(Sys.addr(t)) <= 57
+  end
+# Switches of one letter written together, -abc: each apart, the last with
+# the digits that follow the letters (-n5 is -n=5) and the value after =.
+#: _switches_apart/1 needs String.graphemes/1 _digit_first?/1 Enum.take_while/2
+  def _switches_apart(n: tuple[string, option[string]]): list[string] do
+    letters = Enum.take_while(String.graphemes(elem(n, 0)), fn g -> not Kernel._digit_first?(g) end)
+    digits = Enum.join(Enum.drop(String.graphemes(elem(n, 0)), length(letters)), "")
+    singles = Enum.map(letters, fn g -> "-" <> g end)
+    ended = case elem(n, 1) do
+      some(v) -> "=" <> v
+      none -> ""
+    end
+    Enum.take(singles, length(singles) - 1) ++ [Enum.at(singles, length(singles) - 1, "") <> (if digits != "" do "=" <> digits else "" end) <> ended]
+  end
+# A switch as it was written, the name it stands for (:none for a name no
+# atom has, or a letter that is no alias) and whether it is a boolean's
+# --no-; what was written after its = and the arguments after it.
+#: _switch_named/3 needs _switch_type/2 _switch_tail?/1 _switch_read/2 Enum.any?/2
+  def _switch_named(w: tuple[string, atom, boolean], g: tuple[option[string], list[string]], o: list[tuple[atom, list[tuple[atom, atom]]]]): Binary.Next_switch__tagged do
+    named = elem(w, 0)
+    rest = elem(g, 1)
+    kind = if elem(w, 1) == :none do :none else Kernel._switch_type(o, elem(w, 1)) end
+    strict = Enum.any?(o, fn e -> elem(e, 0) == :strict end)
+    stated: option[Binary.Switch__tagged] = case elem(g, 0) do
+      some(v) -> some(Binary.Switch__tagged.__string__1(v))
+      none -> none
+    end
+    follows = elem(g, 0) == none and Kernel._switch_tail?(rest)
+    value: option[string] = if follows do Enum.at(rest, 0) else elem(g, 0) end
+    after = if follows do tl(rest) else rest end
+    if elem(w, 1) == :none do
+      Binary.Next_switch__tagged.undefined__3(named, case value do
+        some(v) -> some(Binary.Switch__tagged.__string__1(v))
+        none -> some(Binary.Switch__tagged.__boolean__1(true))
+      end, after)
+    else
+      if strict and kind == :none do Binary.Next_switch__tagged.undefined__3(named, stated, rest) else
+        if (kind == :boolean or kind == :count) and elem(g, 0) == none do
+          Binary.Next_switch__tagged.ok__3(elem(w, 1), if kind == :count do Binary.Switch__tagged.__integer__1(1) else Binary.Switch__tagged.__boolean__1(not elem(w, 2)) end, rest)
+        else
+          read = case value do
+            some(v) -> if kind == :count or elem(w, 2) do none else Kernel._switch_read(v, kind) end
+            none -> if kind == :none do some(Binary.Switch__tagged.__boolean__1(true)) else none end
+          end
+          case read do
+            some(v) -> Binary.Next_switch__tagged.ok__3(elem(w, 1), v, after)
+            none -> Binary.Next_switch__tagged.invalid__3(named, value, after)
+          end
         end
       end
     end
+  end
+# Whether an argument after a switch is its value: none that is a switch
+# itself (a number below zero is none).
+#: _switch_tail?/1 needs String.starts_with?/2 _digit_first?/1
+  def _switch_tail?(rest: list[string]): boolean do
+    case rest do
+      [] -> false
+      [a | _] -> not String.starts_with?(a, "-") or a == "-" or String.starts_with?(a, "- ") or Kernel._digit_first?(Sys.text(Sys.addr(a) + 1, byte_size(a) - 1))
+    end
+  end
+# A switch's value as its type, none where the text is none of it.
+#: _switch_read/2 needs _float_parse/1
+  def _switch_read(v: string, kind: atom): option[Binary.Switch__tagged] do
+    cond do
+      kind == :boolean -> if v == "true" or v == "false" do some(Binary.Switch__tagged.__boolean__1(v == "true")) else none end
+      kind == :integer ->
+        case Integer.parse(v) do
+          ok(n) -> some(Binary.Switch__tagged.__integer__1(n))
+          error(_) -> none
+        end
+      kind == :float ->
+        case Kernel._float_parse(v) do
+          Binary.Float_parsed__tagged.__tuple_float_string___1({x, after}) -> if after == "" do some(Binary.Switch__tagged.__float__1(x)) else none end
+          Binary.Float_parsed__tagged.error__0 -> none
+        end
+      true -> some(Binary.Switch__tagged.__string__1(v))
+    end
+  end
+# The switches of the arguments, in order, the other arguments and the
+# invalid switches with their values; to the first other argument where
+# whole is false.
+#: _parsed/3 needs _switch_options/1 _parsed_on/4
+  def _parsed(all: list[string], o: list[tuple[atom, list[tuple[atom, atom]]]], whole: boolean): tuple[list[tuple[atom, Binary.Switch__tagged]], list[string], list[tuple[string, option[string]]]] do
+    Kernel._switch_options(o)
+    Kernel._parsed_on(all, o, whole, {[], [], []})
+  end
+#: _parsed_on/4 needs _parsed_on/4 _next_switch/2 _switch_type/2 _switch_counted/3 Enum.any?/2
+  def _parsed_on(all: list[string], o: list[tuple[atom, list[tuple[atom, atom]]]], whole: boolean, s: tuple[list[tuple[atom, Binary.Switch__tagged]], list[string], list[tuple[string, option[string]]]]): tuple[list[tuple[atom, Binary.Switch__tagged]], list[string], list[tuple[string, option[string]]]] do
+    opts = elem(s, 0)
+    args = elem(s, 1)
+    wrong = elem(s, 2)
+    if all == [] do {Enum.reverse(opts), Enum.reverse(args), Enum.reverse(wrong)} else
+      case Kernel._next_switch(all, o) do
+        Binary.Next_switch__tagged.ok__3(name, v, rest) ->
+          kind = Kernel._switch_type(o, name)
+          more = if kind == :count do Kernel._switch_counted(opts, name, v) else [{name, v} | (if kind == :keep do opts else Enum.filter(opts, fn e -> elem(e, 0) != name end) end)] end
+          Kernel._parsed_on(rest, o, whole, {more, args, wrong})
+        Binary.Next_switch__tagged.invalid__3(name, v, rest) -> Kernel._parsed_on(rest, o, whole, {opts, args, [{name, v} | wrong]})
+        Binary.Next_switch__tagged.undefined__3(name, _, rest) ->
+          Kernel._parsed_on(rest, o, whole, {opts, args, if Enum.any?(o, fn e -> elem(e, 0) == :strict end) do [{name, none} | wrong] else wrong end})
+        Binary.Next_switch__tagged.error__1(left) ->
+          if hd(left) == "--" do {Enum.reverse(opts), Enum.reverse(args) ++ tl(left), Enum.reverse(wrong)} else
+            if whole do Kernel._parsed_on(tl(left), o, whole, {opts, [hd(left) | args], wrong}) else {Enum.reverse(opts), Enum.reverse(args) ++ left, Enum.reverse(wrong)} end
+          end
+      end
+    end
+  end
+# The switches read, last first, with one more of a switch that counts:
+# where it stands, or behind the others where it is new (Keyword.update).
+#: _switch_counted/3 needs _switch_counted/3
+  def _switch_counted(opts: list[tuple[atom, Binary.Switch__tagged]], name: atom, v: Binary.Switch__tagged): list[tuple[atom, Binary.Switch__tagged]] do
+    case opts do
+      [] -> [{name, v}]
+      [e | rest] ->
+        if elem(e, 0) != name do [e | Kernel._switch_counted(rest, name, v)] else
+          n = case elem(e, 1) do
+            Binary.Switch__tagged.__integer__1(k) -> k
+            _ -> 0
+          end
+          [{name, Binary.Switch__tagged.__integer__1(n + 1)} | rest]
+        end
+    end
+  end
+#: _switch_options/1 needs Kernel._carrying/2 Enum.any?/2
+  def _switch_options(o: list[tuple[atom, list[tuple[atom, atom]]]]): integer do
+    if Enum.any?(o, fn e -> elem(e, 0) == :strict end) and Enum.any?(o, fn e -> elem(e, 0) == :switches end) do raise(Kernel._carrying("ArgumentError", ":switches and :strict cannot be given together")) end
+    Enum.each(o, fn e ->
+      if elem(e, 0) != :aliases do
+        Enum.each(elem(e, 1), fn q -> if not (elem(q, 1) in [:boolean, :string, :integer, :float, :count, :keep]) do raise(Kernel._carrying("ArgumentError", "invalid switch types/modifiers: " <> inspect(elem(q, 1)))) end end)
+      end
+    end)
+    0
+  end
+#: _spaces_end/2 needs _spaces_end/2
+  def _spaces_end(t: string, i: integer): integer do
+    if i < byte_size(t) and Sys.byte(Sys.addr(t) + i) == 32 do Kernel._spaces_end(t, i + 1) else i end
   end
 # Elixir's to_argv of switches of any of those types: a boolean is --name
 # or --no-name, any other value follows its switch; with switches: a
@@ -3509,10 +3623,30 @@
   end
 # String.to_atom of more than 255 characters is Elixir's SystemLimitError:
 # its virtual machine makes no longer atom.
-#: _to_atom/1 needs _carrying/2
+#: _to_atom/1 needs _carrying/2 _atom_made/1
   def _to_atom(text: string): atom do
     if byte_size(text) > 255 and String.length(text) > 255 do raise(Kernel._carrying("SystemLimitError", "a system limit has been reached")) end
+    if byte_size(Sys.atoms()) > 0 do Kernel._atom_made(text) end
     String.to_atom(text)
+  end
+# An atom is its text, so nothing says of a text that no atom has it but
+# the names a program holds: Sys.atoms, a text of them that alchem writes
+# behind a program that asks (AlchemAtoms), each between two bytes 31, and
+# the texts the program made atoms of, a map in the state block's word 184.
+# A program compiled without the list has every atom.
+#: _atom_known/1 needs _atoms_made/1 String.contains?/2 String.replace/3 Sys.state/0
+  def _atom_known(text: string): boolean do
+    names = Sys.atoms()
+    byte_size(names) == 0 or String.contains?(names, "\x1F" <> String.replace(text, "\n", "\x02") <> "\x1F") or Map.has_key?(Kernel._atoms_made(Sys.peek(Sys.state() + 184)), text)
+  end
+#: _atom_made/1 needs _atom_known/1 _atoms_made/1 Sys.state/0
+  def _atom_made(text: string): integer do
+    if not Kernel._atom_known(text) do Sys.poke(Sys.state() + 184, Process.__word(Map.put(Kernel._atoms_made(Sys.peek(Sys.state() + 184)), text, true))) end
+    0
+  end
+#: _atoms_made/1
+  def _atoms_made(w: integer): map[string, boolean] do
+    if w == 0 do %{} else Process.__any(w) end
   end
 #: _digit_value/1 needs _digit_from/2
   def _digit_value(c: string): integer do
@@ -3541,7 +3675,7 @@
       written = if fraction == whole do binary_part(number, 0, whole - signed) <> ".0" <> binary_part(number, whole - signed, stop - whole) else number end
       # A number beyond a float's range is :error, as in Elixir.
       case Float.parse(written) do
-        ok(value) -> Binary.Float_parsed__tagged.__tuple_float_string___1({if first == "-" do 0.0 - value else value end, binary_part(text, stop, size - stop)})
+        ok(value) -> Binary.Float_parsed__tagged.__tuple_float_string___1({if first == "-" do -value else value end, binary_part(text, stop, size - stop)})
         error(_) -> Binary.Float_parsed__tagged.error__0
       end
     end
@@ -5269,7 +5403,8 @@
   end
 #: _switch_sorted/2 needs _switch_le?/2 Enum.sort/2
   def _switch_sorted(l: list[Binary.Switch__tagged], order: atom): list[Binary.Switch__tagged] do
-    if order == :desc do Enum.sort(l, fn a, b -> Kernel._switch_le?(b, a) end) else Enum.sort(l, fn a, b -> Kernel._switch_le?(a, b) end) end
+    # (Numbers that are equal, 1 and 1.0, the last first, as Elixir's.)
+    if order == :desc do Enum.reverse(Enum.sort(l, fn a, b -> Kernel._switch_le?(a, b) end)) else Enum.sort(l, fn a, b -> Kernel._switch_le?(a, b) end) end
   end
 #: _switch_min/1 needs _switch_le?/2 Enum.reduce/2
   def _switch_min(l: list[Binary.Switch__tagged]): Binary.Switch__tagged do

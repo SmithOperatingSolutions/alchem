@@ -255,7 +255,8 @@
 # slots w asks for (the first times 16777216 plus the second), 0 for one
 # that was not set. Slot 1 is where the match stops.
 # mk and mo are the marks (instruction 18) passed since a character was
-# last taken: one below 62 is a bit of mk, the others are listed in mo.
+# last taken: one below 62 is a bit of mk, the others are listed in mo. A
+# -1 there from the start asks for a match that takes a character.
 #: rx_all/2
   defp g3(d: bytes, i: integer): integer do
     Sys.peek(Sys.addr(rx_as(d)) + i) &&& 16777215
@@ -446,7 +447,7 @@
         else
           if op <= 6 do
             if op == 0 do
-              (if w / 16777216 == 1 do (pos + 1) * 4294967296 else 0 end) + (if rem(w, 16777216) == 1 do pos + 1 else 0 end)
+              if length(mo) > 0 and Enum.at(mo, 0, 0) == -1 do -1 else (if w / 16777216 == 1 do (pos + 1) * 4294967296 else 0 end) + (if rem(w, 16777216) == 1 do pos + 1 else 0 end) end
             else
               n = one(p, t, pc, pos)
               if n < 0 do -1 else rx_run(p, t, pc + il(p, pc), n, 0, cl(mo), w) end
@@ -614,55 +615,39 @@
       if from > 0 do -1 else ff(o, t, 0, 0, 0, z) end
     else ff(o, t, from, Enum.count(t), from, z) end
   end
-# Every match of a pattern in a text as Go's allMatches finds them (mode
-# 0) or as its replaceAll does (mode 1). A match is its start times
-# 8589934592, plus four times its end, plus 2 when it is empty and stands
-# where the search for it began, plus 1 when it counts: allMatches leaves
-# out an empty match at the end of the match before, replaceAll one that
-# ends where the match before did. The search goes on at a match's end, or
-# for one marked 2 a character past it. step is the next match from a
-# position, given the end of the match before (-1 for none).
-  defp step(o: bytes, t: bytes, mode: integer, pos: integer, prev: integer, z: list[integer]): integer do
-    f = if pos > Enum.count(t) do -1 else first(o, t, pos, z) end
-    if f < 0 do -1 else
-      a = f / 4294967296
-      e = rem(f, 4294967296) - 1
-      counts = if mode == 0 do not (e == pos and a == prev) else e > (if prev < 0 do 0 else prev end) or a == 0 end
-      a * 8589934592 + e * 4 + (if e == pos do 2 else 0 end) + (if counts do 1 else 0 end)
+# Every match of a pattern in a text, as Erlang's re gives them (its option
+# global): the search goes on where a match ends, where an empty match may
+# stand; after an empty match, with one that takes a character there, and
+# where there is none from the next character. A match is its start times
+# 4294967296, plus twice its end plus one. step is the next match after
+# match m (-1 at the start).
+  defp step(o: bytes, t: bytes, m: integer, z: list[integer]): integer do
+    e = if m < 0 do 0 else rem(m, 4294967296) / 2 end
+    void = m >= 0 and m / 4294967296 == e
+    r = if void and e < Enum.count(t) do rx_run(o, t, g3(o, 3), e, 0, [-1], 1) else -1 end
+    if r >= 0 do e * 4294967296 + (r - 1) * 2 + 1 else
+      from = if not void do e else (if e >= Enum.count(t) or uw(t, e) == 0 do e + 1 else e + uw(t, e) end) end
+      f = if from > Enum.count(t) do -1 else first(o, t, from, z) end
+      if f < 0 do -1 else f / 4294967296 * 4294967296 + (rem(f, 4294967296) - 1) * 2 + 1 end
     end
   end
-# Where the search goes on after match m.
-  defp nx(t: bytes, m: integer): integer do
-    e = rem(m, 8589934592) / 4
-    if rem(m, 4) < 2 do e else
-      if e >= Enum.count(t) do e + 1 else (if uw(t, e) == 0 do e + 1 else e + uw(t, e) end) end
-    end
-  end
-# Up to k matches from a position; fewer when there are no more.
-  defp upto(o: bytes, t: bytes, mode: integer, pos: integer, prev: integer, k: integer): list[integer] do
+# Up to k matches after match m; fewer when there are no more.
+  defp upto(o: bytes, t: bytes, m: integer, k: integer): list[integer] do
     z: list[integer] = []
     if k <= 1 do
-      m = step(o, t, mode, pos, prev, z)
-      if m < 0 do z else [m] end
+      next = step(o, t, m, z)
+      if next < 0 do z else [next] end
     else
-      x = upto(o, t, mode, pos, prev, k / 2)
-      if length(x) < k / 2 do x else
-        m = Enum.at(x, length(x) - 1, 0)
-        x ++ upto(o, t, mode, nx(t, m), rem(m, 8589934592) / 4, k - k / 2)
-      end
+      x = upto(o, t, m, k / 2)
+      if length(x) < k / 2 do x else x ++ upto(o, t, Enum.at(x, length(x) - 1, 0), k - k / 2) end
     end
   end
-  defp every(o: bytes, t: bytes, mode: integer, x: list[integer], k: integer): list[integer] do
-    if length(x) < k do x else
-      m = Enum.at(x, length(x) - 1, 0)
-      every(o, t, mode, x ++ upto(o, t, mode, nx(t, m), rem(m, 8589934592) / 4, k), k * 2)
-    end
+  defp every(o: bytes, t: bytes, x: list[integer], k: integer): list[integer] do
+    if length(x) < k do x else every(o, t, x ++ upto(o, t, Enum.at(x, length(x) - 1, 0), k), k * 2) end
   end
-# The matches that count, each as its start times 4294967296 plus twice
-# its end plus one.
+# The matches of a text, or the first so many of them (0: all).
   def rx_all(o: bytes, t: tuple[bytes, integer]): list[integer] do
-    found = every(o, elem(t, 0), elem(t, 1), upto(o, elem(t, 0), elem(t, 1), 0, -1, 1), 1)
-    for m <- found, rem(m, 2) == 1 do m / 8589934592 * 4294967296 + rem(m, 8589934592) / 4 * 2 + 1 end
+    if elem(t, 1) > 0 do upto(o, elem(t, 0), -1, elem(t, 1)) else every(o, elem(t, 0), upto(o, elem(t, 0), -1, 1), 1) end
   end
 # The groups of the match that starts at a position of a text (with it,
 # times 4294967296, where the match stops plus one, when that is known,
@@ -673,8 +658,10 @@
   def rx_sp(o: bytes, t: tuple[bytes, integer]): list[integer] do
     s = rem(elem(t, 1), 4294967296)
     e = elem(t, 1) / 4294967296
+    # (One that takes a character may stand where an empty one does.)
+    from: list[integer] = if e > s + 1 do [-1] else [] end
     for i <- 0..(g3(o, 0) - 1) do
-      r = if i == 0 and e > 0 do e else rx_run(o, elem(t, 0), g3(o, 3), s, 0, [], i * 2 * 16777216 + i * 2 + 1) end
+      r = if i == 0 and e > 0 do e else rx_run(o, elem(t, 0), g3(o, 3), s, 0, from, i * 2 * 16777216 + i * 2 + 1) end
       if i == 0 do (s + 1) * 4294967296 + rem(r, 4294967296) else (if r / 4294967296 == 0 do 0 else r end) end
     end
   end
@@ -683,53 +670,90 @@
   def rx_gs(o: bytes, t: tuple[bytes, integer]): list[string] do
     Enum.map(rx_sp(o, t), fn r -> if r == 0 do "" else rx_as(Enum.slice(elem(t, 0), r / 4294967296 - 1, rem(r, 4294967296) - r / 4294967296)) end end)
   end
+# The same without the last groups that took no part, as Elixir gives them.
+#: rx_gt/2 needs rx_sp/2
+  def rx_gt(o: bytes, t: tuple[bytes, integer]): list[string] do
+    s = rx_sp(o, t)
+    Enum.map(Enum.take(s, taking(s, length(s))), fn r -> if r == 0 do "" else rx_as(Enum.slice(elem(t, 0), r / 4294967296 - 1, rem(r, 4294967296) - r / 4294967296)) end end)
+  end
+  defp taking(s: list[integer], n: integer): integer do
+    if n > 1 and Enum.at(s, n - 1, 0) == 0 do taking(s, n - 1) else n end
+  end
 #: match?/2 needs rx_all/2
   def match?(pattern: regex, text: string): boolean do
     first(rx_ab(pattern), rx_ab(text), 0, []) >= 0
   end
-#: run/2 needs rx_gs/2
+#: run/2 needs rx_gt/2
   def run(pattern: regex, text: string): option[list[string]] do
     o = rx_ab(pattern)
     t = rx_ab(text)
     f = first(o, t, 0, [])
-    if f < 0 do none else some(rx_gs(o, {t, f / 4294967296 + rem(f, 4294967296) * 4294967296})) end
+    if f < 0 do none else some(rx_gt(o, {t, f / 4294967296 + rem(f, 4294967296) * 4294967296})) end
   end
-#: scan/2 needs rx_gs/2
+#: scan/2 needs rx_all/2 rx_gt/2
   def scan(pattern: regex, text: string): list[list[string]] do
     o = rx_ab(pattern)
     t = rx_ab(text)
-    Enum.map(rx_all(o, {t, 0}), fn m -> rx_gs(o, {t, m / 4294967296 + (rem(m, 4294967296) / 2 + 1) * 4294967296}) end)
+    Enum.map(rx_all(o, {t, 0}), fn m -> rx_gt(o, {t, m / 4294967296 + (rem(m, 4294967296) / 2 + 1) * 4294967296}) end)
   end
 # The bytes from a position of a text up to another, as a string.
 #: rx_sl/2
   def rx_sl(t: bytes, m: integer): string do
     rx_as(Enum.slice(t, m / 4294967296, rem(m, 4294967296) - m / 4294967296))
   end
-# Go's Split: the text between the matches; with a limit above 0, at most
-# that many pieces.
+# The text between the matches, as Elixir's Regex.split gives it: at most
+# so many pieces (0: any number), and with 1 added to how, without the empty
+# ones, with 2, each match between the pieces it parts.
 #: rx_split/2 needs rx_all/2 rx_sl/2
-  def rx_split(o: bytes, tl: tuple[bytes, integer]): list[string] do
-    t = elem(tl, 0)
-    limit = elem(tl, 1)
+  def rx_split(o: bytes, t: tuple[bytes, integer, integer]): list[string] do
+    z: list[string] = []
+    trim = rem(elem(t, 2), 2) == 1
+    if Enum.count(elem(t, 0)) == 0 do (if trim do z else [""] end) else
+      turned(pieces(elem(t, 0), Regex.rx_all(o, {elem(t, 0), if elem(t, 2) == 0 do elem(t, 1) else 0 end}), 0, elem(t, 1), trim, elem(t, 2) >= 2, z), z)
+    end
+  end
+  defp turned(l: list[string], done: list[string]): list[string] do
+    case l do
+      [] -> done
+      [x | rest] -> turned(rest, [x | done])
+    end
+  end
+  defp pieces(t: bytes, ms: list[integer], at: integer, left: integer, trim: boolean, kept: boolean, done: list[string]): list[string] do
     n = Enum.count(t)
-    if n == 0 and g3(o, 3) > g3(o, 6) do [""] else
-      ms = rx_all(o, {t, 0})
-      d = if length(ms) > 0 and rem(Enum.at(ms, 0, 0), 4294967296) / 2 == 0 do 1 else 0 end
-      k = if limit < 0 or length(ms) < limit - 1 + d do length(ms) else limit - 1 + d end
-      beg = if k == 0 do 0 else rem(Enum.at(ms, k - 1, 0), 4294967296) / 2 end
-      stop = if k == 0 do 0 else Enum.at(ms, k - 1, 0) / 4294967296 end
-      none: list[string] = []
-      pieces = if k <= d do none else
-        for i <- d..(k - 1) do
-          Regex.rx_sl(t, (if i == 0 do 0 else rem(Enum.at(ms, i - 1, 0), 4294967296) / 2 end) * 4294967296 + Enum.at(ms, i, 0) / 4294967296)
+    if trim and n <= at do done else
+      if left == 1 or length(ms) == 0 do [Regex.rx_sl(t, at * 4294967296 + n) | done] else
+        a = hd(ms) / 4294967296
+        e = rem(hd(ms), 4294967296) / 2
+        between = Regex.rx_sl(t, at * 4294967296 + a)
+        void = a == at and at != 0 and e == a
+        if not kept do
+          if void or (trim and a == at) do pieces(t, tl(ms), e, left, trim, kept, done) else pieces(t, tl(ms), e, left - 1, trim, kept, [between | done]) end
+        else
+          match = Regex.rx_sl(t, a * 4294967296 + e)
+          pieces(t, tl(ms), e, left - 1, trim, kept, if void do done else if trim and a == at do [match | done] else [match, between | done] end end)
         end
       end
-      if stop != n do pieces ++ [Regex.rx_sl(t, beg * 4294967296 + n)] else pieces end
     end
   end
 #: split/2 needs rx_split/2
   def split(pattern: regex, text: string): list[string] do
-    rx_split(rx_ab(pattern), {rx_ab(text), -1})
+    rx_split(rx_ab(pattern), {rx_ab(text), 0, 0})
+  end
+# The options trim:, parts: and include_captures:, read as Keyword.get
+# reads them: a list of numbers, of booleans, or of both.
+#: split/3 needs rx_split/2 String.split_parts/2
+  def split(pattern: regex, text: string, o: list[tuple[atom, integer]]): list[string] do
+    n = String.split_parts(o, "Regex")
+    Regex.rx_split(rx_ab(pattern), {rx_ab(text), if n < 0 do 0 else n end, 0})
+  end
+#: split/3 form 2 needs rx_split/2 String.split_flag/2
+  def split(pattern: regex, text: string, o: list[tuple[atom, boolean]]): list[string] do
+    Regex.rx_split(rx_ab(pattern), {rx_ab(text), 0, (if String.split_flag(o, :trim) do 1 else 0 end) + (if String.split_flag(o, :include_captures) do 2 else 0 end)})
+  end
+#: split/3 form 3 needs rx_split/2 String.mixed_parts/2 String.mixed_flag/2
+  def split(pattern: regex, text: string, o: list[tuple[atom, Binary.Switch__tagged]]): list[string] do
+    n = String.mixed_parts(o, "Regex")
+    Regex.rx_split(rx_ab(pattern), {rx_ab(text), if n < 0 do 0 else n end, (if String.mixed_flag(o, :trim) do 1 else 0 end) + (if String.mixed_flag(o, :include_captures) do 2 else 0 end)})
   end
 #: named_captures/2 needs rx_gs/2
   def named_captures(pattern: regex, text: string): option[map[string, string]] do
@@ -801,11 +825,11 @@
     t = rx_ab(text)
     none: list[string] = []
     r = rx_ab(Enum.join(refs(rx_ab(replacement), 0, 0, none)))
-    ms = Regex.rx_all(o, {t, 1})
+    ms = Regex.rx_all(o, {t, 0})
     parts = parse(r, 0, [])
-    Regex.rx_join(t, {ms, Enum.map(ms, fn m -> if rem(m, 2) == 0 do "" else
+    Regex.rx_join(t, {ms, Enum.map(ms, fn m ->
       if length(parts) == 3 and Enum.at(parts, 0, 0) == 0 do rx_as(r) else Enum.join(expand(o, t, r, parts, 0, Regex.rx_sp(o, {t, m / 4294967296 + (rem(m, 4294967296) / 2 + 1) * 4294967296}), none)) end
-    end end)})
+    end)})
   end
   defp digit(r: bytes, i: integer): boolean do
     Enum.at(r, i, 0) >= 48 and Enum.at(r, i, 0) <= 57
@@ -898,8 +922,8 @@
   def replace(pattern: regex, text: string, f: fn[string, string]): string do
     o = rx_ab(pattern)
     t = rx_ab(text)
-    ms = Regex.rx_all(o, {t, 1})
-    Regex.rx_join(t, {ms, Enum.map(ms, fn m -> if rem(m, 2) == 0 do "" else f(Regex.rx_sl(t, m / 4294967296 * 4294967296 + rem(m, 4294967296) / 2)) end end)})
+    ms = Regex.rx_all(o, {t, 0})
+    Regex.rx_join(t, {ms, Enum.map(ms, fn m -> f(Regex.rx_sl(t, m / 4294967296 * 4294967296 + rem(m, 4294967296) / 2)) end)})
   end
 #: replace/3 form 3 needs rx_all/2 rx_gs/2 rx_join/2
   def replace(pattern: regex, text: string, f: fn[list[string], string]): string do

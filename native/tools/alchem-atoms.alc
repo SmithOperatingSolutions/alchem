@@ -1,0 +1,87 @@
+defmodule AlchemAtoms do
+  import "alchem-lexer.alc"
+  import "alchem-parse.alc"
+  import "alchem-check-data.alc"
+  # The atoms a program has, for String.to_existing_atom and OptionParser,
+  # which ask whether a text is one of them. An atom is its text here, and
+  # nothing in a running program says which there are: they are written
+  # behind the program, on a line of their own the compiler gives the
+  # library as Sys.atoms().
+  #
+  # They are the names the program's text writes: its atoms, keys, modules,
+  # functions and variables; the library's modules and functions; and the
+  # words of one part that are atoms of Elixir's own modules once a script
+  # starts (spec/elixir-atoms.txt).
+
+  # The bundle, with the names of source, what it was made of, behind it
+  # where the program asks for them.
+  def held(bundle: string, source: string): string do
+    asks = String.contains?(bundle, "to_existing_atom") or String.contains?(bundle, "Kernel._parse_") or String.contains?(bundle, "Kernel._next_switch") or String.contains?(bundle, "OptionParser.")
+    if not asks do bundle else
+      own = Enum.flat_map(texts(source), fn text -> names(text) end)
+      all = Enum.uniq(Enum.sort([""] ++ own ++ String.split(AlchemCheckData.atoms(), " ")))
+      bundle <> (if String.ends_with?(bundle, "\n") do "" else "\n" end) <> "#alchem-atoms " <> String.replace("\x1F" <> Enum.join(all, "\x1F") <> "\x1F", "\n", "\x02") <> "\n"
+    end
+  end
+  # The text of each module of a bundle: a file of several does not scan as
+  # one where a name of the bundle's head stands before it.
+  def texts(bundle: string): list[string] do
+    [first | _] = String.split(bundle, "\n", [parts: 2])
+    count = case Integer.parse(String.trim(String.replace_prefix(first, "#alchem-bundle ", ""))) do
+      ok(n) -> n
+      error(_) -> 0
+    end
+    parts = String.split(bundle, "\n", [parts: count + 2])
+    if not String.starts_with?(bundle, "#alchem-bundle ") or length(parts) != count + 2 do [bundle] else
+      {_, found} = Enum.reduce(Enum.take(tl(parts), count), {0, []}, fn line, {at, sofar} ->
+        size = case String.split(line, " ", [parts: 3]) do
+          ["#", n, _] -> String.to_integer(n)
+          _ -> 0
+        end
+        {at + size, [AlchemLexer.part(List.last(parts, ""), at, at + size) | sofar]}
+      end)
+      found
+    end
+  end
+  def names(text: string): list[string] do
+    case AlchemLexer.scan(text) do
+      error(_) -> []
+      ok({tokens, _}) -> named(tokens, [])
+    end
+  end
+  def named(tokens: list[AlchemLexer.Token], sofar: list[string]): list[string] do
+    case tokens do
+      [] -> sofar
+      [t | rest] ->
+        more = case t.kind do
+          "atom" -> [t.text | sofar]
+          "identifier" -> written(t.text) ++ sofar
+          "%Name" -> written(t.text) ++ sofar
+          # ("a b": 1, a key.)
+          "string" -> if keyed?(t, rest) do [AlchemParse.unquote(t.text) | sofar] else sofar end
+          "sigil" -> words(t.text) ++ sofar
+          _ -> sofar
+        end
+        named(rest, more)
+    end
+  end
+  def keyed?(t: AlchemLexer.Token, rest: list[AlchemLexer.Token]): boolean do
+    case rest do
+      [n | _] -> n.text == ":" and n.line == t.line and n.column == t.column + String.length(t.text)
+      [] -> false
+    end
+  end
+  # A name as it is written, and the module and the function it names.
+  def written(name: string): list[string] do
+    parts = String.split(name, ".")
+    capital = Enum.take_while(parts, fn p -> p != "" and String.slice(p, 0, 1) >= "A" and String.slice(p, 0, 1) <= "Z" end)
+    (if capital == [] do [] else ["Elixir." <> Enum.join(capital, ".")] end) ++ parts
+  end
+  # The words of ~w(a b)a.
+  def words(token: string): list[string] do
+    case String.split(token, "\u{0}") do
+      [letter, content, mods] -> if (letter == "w" or letter == "W") and String.contains?(mods, "a") do String.split(content) else [] end
+      _ -> []
+    end
+  end
+end

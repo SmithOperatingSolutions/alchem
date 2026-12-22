@@ -210,9 +210,11 @@ def assemble(found):
 
 
 # What compiles a regular expression as a program runs: wanted only where a
-# program does (by its needs), not wherever it holds one.
+# program does (by its needs), not wherever it holds one. The same of the
+# functions that call another module's (ASKED, by name and arity).
 COMPILING={'rx_compile','compile','compile!','rx_sigil','rx_with','rx_refused','rx_known','rx_flags','rx_has','rx_body','rx_x',
            'rx_flagged','rx_kept','rx_tail','rx_rev','rx_letters','rx_bad','rx_gn','rx_ge'}
+ASKED={('split',3)}
 
 
 def triggers(e):
@@ -365,7 +367,9 @@ def generate():
         # program; the component that compiles one only to a program that
         # compiles one as it runs (compile, compile!, a ~r with values:
         # rx_sigil, and rx_with and its helpers, which they share).
-        if e['module']=='Regex' and e['name'] not in COMPILING:e['extras']={flag('Regex')};e['homes']=e['homes']|{flag('Regex')}
+        if e['module']=='Regex' and e['name'] not in COMPILING:
+            e['homes']=e['homes']|{flag('Regex')}
+            if (e['name'],e['arity']) not in ASKED:e['extras']={flag('Regex')}
         if e['module']!='Regex' and any(module=='Regex' for module,_,_ in e['needs']):e['homes']=e['homes']|{flag('Regex')}
     # A module is of use when a module that needs one of its functions is mentioned.
     guards=[]

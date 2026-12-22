@@ -5,7 +5,7 @@
 # invalid, whether to stop at the first argument that is not a switch) and s
 # (the switches read so far in order, the other arguments, and the invalid
 # switches with their values).
-#: scan/4 needs String.trim_leading/2 String.graphemes/1 Enum.any?/2
+#: scan/4 needs String.trim_leading/2
   def scan(all: list[string], i: integer, c: tuple[map[string, string], map[string, string], boolean, boolean], s: tuple[list[tuple[string, string]], list[string], list[tuple[string, option[string]]]]): tuple[list[tuple[string, string]], list[string], list[tuple[string, option[string]]]] do
     a = Enum.at(all, i, "")
     k = String.split(a, "=")
@@ -24,18 +24,13 @@
     x = if has do v else Enum.at(all, i + 1, "") end
     next = if has do i + 1 else i + 2 end
     p = elem(s, 0)
-    elixir = Map.has_key?(elem(c, 1), "-")
     cond do
       i >= length(all) -> {p, Enum.reverse(elem(s, 1)), Enum.reverse(elem(s, 2))}
       a == "--" -> {p, Enum.reverse(elem(s, 1)) ++ Enum.drop(all, i + 1), Enum.reverse(elem(s, 2))}
-      a == "-" or not String.starts_with?(a, "-") or (elixir and not has and String.contains?("0123456789", String.slice(a, 1, 1)) and float?(a)) or (elixir and not long and String.length(u) > 1 and letters_end(u, 0) == 0) -> if elem(c, 3) do {p, Enum.reverse(elem(s, 1)) ++ Enum.drop(all, i), Enum.reverse(elem(s, 2))} else OptionParser.scan(all, i + 1, c, {p, [a | elem(s, 1)], elem(s, 2)}) end
-      elixir and not long and String.length(u) > 1 and not String.contains?(u, "_") and not Map.has_key?(elem(c, 1), u) and letters_end(u, 0) > 0 -> OptionParser.scan(Enum.take(all, i) ++ unbundled(u, has, v) ++ Enum.drop(all, i + 1), i, c, s)
+      a == "-" or not String.starts_with?(a, "-") -> if elem(c, 3) do {p, Enum.reverse(elem(s, 1)) ++ Enum.drop(all, i), Enum.reverse(elem(s, 2))} else OptionParser.scan(all, i + 1, c, {p, [a | elem(s, 1)], elem(s, 2)}) end
       true ->
-# 1 with a value to set, 2 with an invalid value, 3 for a switch without one,
-# 4 for one of Elixir's that is passed over: a letter that is no alias, with
-# the argument after it, is invalid where the switches are strict, else nothing.
+# 1 with a value to set, 2 with an invalid value, 3 for a switch without one.
         o = cond do
-          elixir and not long and not Map.has_key?(elem(c, 1), u) -> {if elem(c, 2) do 3 else 4 end, "", if not has and i + 1 < length(all) and not String.starts_with?(Enum.at(all, i + 1, ""), "-") do i + 2 else i + 1 end}
           (not long and not Map.has_key?(elem(c, 1), u)) or (not known and elem(c, 2)) -> {if has do 2 else 3 end, v, i + 1}
           kind == "boolean" -> if has and v != "true" and v != "false" do {2, v, i + 1} else {1, if has do v else if neg do "false" else "true" end end, i + 1} end
           kind == "count" -> {1, Integer.to_string(Enum.reduce(p, 0, fn e, z -> if elem(e, 0) == name do counted(elem(e, 1)) else z end end) + 1), i + 1}
@@ -44,33 +39,7 @@
           true -> {1, x, next}
         end
         val: option[string] = if elem(o, 0) == 2 do some(elem(o, 1)) else none end
-        OptionParser.scan(all, elem(o, 2), c, if elem(o, 0) == 4 do s else if elem(o, 0) == 1 do {if elixir and kind == "count" do tallied(p, name, elem(o, 1)) else Enum.filter(p, fn e -> kind == "keep" or elem(e, 0) != name end) ++ [{name, elem(o, 1)}] end, elem(s, 1), elem(s, 2)} else {p, elem(s, 1), [{w, val} | elem(s, 2)]} end end)
-    end
-  end
-# Elixir's switches of one letter written together, -abc, each apart: -a
-# -b -c, the last with the digits that follow them (-n5 is -n=5) and the
-# value written after =. Elixir's parse marks its aliases with the name -
-# (run): the pinned runtime's takes no such switch. A negative number is
-# an argument there, not a switch.
-  defp letters_end(u: string, i: integer): integer do
-    if String.contains?("0123456789", String.slice(u, i, 1)) do i else letters_end(u, i + 1) end
-  end
-  defp unbundled(u: string, has: boolean, v: string): list[string] do
-    n = letters_end(u, 0)
-    digits = String.slice(u, n, String.length(u) - n)
-    singles = Enum.map(String.graphemes(String.slice(u, 0, n)), fn g -> "-" <> g end)
-    tail = (if digits != "" do "=" <> digits else "" end) <> (if has do "=" <> v else "" end)
-    Enum.take(singles, length(singles) - 1) ++ [Enum.at(singles, length(singles) - 1, "") <> tail]
-  end
-# Elixir's count of a switch: where the switch is, or before the others
-# where it is new (Keyword.update of the switches read, last first).
-  defp tallied(p: list[tuple[string, string]], name: string, n: string): list[tuple[string, string]] do
-    if Enum.any?(p, fn e -> elem(e, 0) == name end) do retallied(p, name, n) else [{name, n} | p] end
-  end
-  defp retallied(p: list[tuple[string, string]], name: string, n: string): list[tuple[string, string]] do
-    case p do
-      [] -> p
-      [e | rest] -> if elem(e, 0) == name do [{name, n} | rest] else [e | retallied(rest, name, n)] end
+        OptionParser.scan(all, elem(o, 2), c, if elem(o, 0) == 1 do {Enum.filter(p, fn e -> elem(e, 0) != name end) ++ [{name, elem(o, 1)}], elem(s, 1), elem(s, 2)} else {p, elem(s, 1), [{w, val} | elem(s, 2)]} end)
     end
   end
 # The integer of a text, 0 when it is not one.
@@ -130,30 +99,17 @@
   def parse(all: list[string], t: map[string, string]): tuple[map[string, string], list[string], list[tuple[string, string]]] do
     OptionParser.parse(all, t, %{})
   end
-#: run/2 needs scan/4
-# OptionParser.parse with strict: or switches: and aliases:.
-  defp run(all: list[string], o: list[tuple[atom, list[tuple[atom, atom]]]], head: boolean): tuple[list[tuple[atom, string]], list[string], list[tuple[string, option[string]]]] do
-    start: map[string, string] = %{}
-    c = Enum.reduce(o, {start, start, false, false}, fn e, z ->
-      k = elem(e, 0)
-      if k != :strict and k != :switches and k != :aliases do raise("OptionParser.parse takes strict:, switches: and aliases:") end
-      if k != :aliases and elem(z, 3) do raise("OptionParser.parse takes strict: or switches:, not both") end
-      m = Enum.reduce(elem(e, 1), if k == :aliases do elem(z, 1) else elem(z, 0) end, fn q, m ->
-        if k != :aliases and not (elem(q, 1) in [:boolean, :string, :integer, :float, :count, :keep]) do raise("the type of :#{elem(q, 0)} is :boolean, :string, :integer, :float, :count or :keep") end
-        Map.put(m, "#{elem(q, 0)}", "#{elem(q, 1)}")
-      end)
-      if k == :aliases do {elem(z, 0), m, elem(z, 2), elem(z, 3)} else {m, elem(z, 1), k == :strict, true} end
-    end)
-    r = OptionParser.scan(all, 0, {elem(c, 0), Map.put(elem(c, 1), "-", ""), elem(c, 2), head}, {[], [], []})
-    {Enum.map(elem(r, 0), fn e -> {String.to_atom(elem(e, 0)), elem(e, 1)} end), elem(r, 1), elem(r, 2)}
-  end
-#: parse/2 needs run/2
+# OptionParser.parse and parse_head with strict: or switches: and aliases:,
+# each value as text (Kernel._parsed gives them their types).
+#: parse/2 needs Kernel._parsed/3 Kernel._switch_shown/1
   def parse(all: list[string], o: list[tuple[atom, list[tuple[atom, atom]]]]): tuple[list[tuple[atom, string]], list[string], list[tuple[string, option[string]]]] do
-    run(all, o, false)
+    r = Kernel._parsed(all, o, true)
+    {Enum.map(elem(r, 0), fn e -> {elem(e, 0), Kernel._switch_shown(elem(e, 1))} end), elem(r, 1), elem(r, 2)}
   end
-#: parse_head/2 needs run/2
+#: parse_head/2 needs Kernel._parsed/3 Kernel._switch_shown/1
   def parse_head(all: list[string], o: list[tuple[atom, list[tuple[atom, atom]]]]): tuple[list[tuple[atom, string]], list[string], list[tuple[string, option[string]]]] do
-    run(all, o, true)
+    r = Kernel._parsed(all, o, false)
+    {Enum.map(elem(r, 0), fn e -> {elem(e, 0), Kernel._switch_shown(elem(e, 1))} end), elem(r, 1), elem(r, 2)}
   end
 # parse! and parse_head! with every value text, as parse gives them: the
 # switches and the other arguments, and a failure where a switch was wrong.
@@ -176,26 +132,31 @@
       ["--" <> n, elem(e, 1)]
     end)
   end
-# A character that starts with a quote, a backslash or white space and goes
-# on (with combining marks, or a carriage return with its line feed) is taken
-# apart: the pinned runtime reads bytes.
-#: split/1 needs String.graphemes/1 Enum.flat_map/2
+# The arguments of a line, as Elixir's split: apart where spaces stand, text
+# in quotes whole. A backslash is one, but before a space or a quote, and in
+# quotes before the one that closes them.
+#: split/1 needs split_at_space/5 Kernel._spaces_end/2
   def split(line: string): list[string] do
     start: list[string] = []
-    units = Enum.flat_map(String.graphemes(line), fn g ->
-      f = Enum.filter(["\\", "\"", "'", " ", "\t", "\n", "\r"], fn x -> g != x and String.starts_with?(g, x) end)
-      if f == [] do [g] else [hd(f), Enum.join(tl(String.split(g, hd(f))), hd(f))] end
-    end)
-    r = Enum.reduce(units, {start, "", "", false, false}, fn ch, z ->
-      q = elem(z, 2)
-      cond do
-        elem(z, 4) -> {elem(z, 0), elem(z, 1) <> ch, q, true, false}
-        ch == "\\" and q != "'" -> {elem(z, 0), elem(z, 1), q, elem(z, 3), true}
-        q != "" and ch == q -> {elem(z, 0), elem(z, 1), "", elem(z, 3), false}
-        q == "" and (ch == "\"" or ch == "'") -> {elem(z, 0), elem(z, 1), ch, true, false}
-        q == "" and (ch == " " or ch == "\t" or ch == "\n") -> if elem(z, 3) do {[elem(z, 1) | elem(z, 0)], "", "", false, false} else z end
-        true -> {elem(z, 0), elem(z, 1) <> ch, q, true, false}
+    OptionParser.split_at_space(line, Kernel._spaces_end(line, 0), "", start, 0)
+  end
+# From the byte i on, q being the quote that is open, or 0.
+#: split_at_space/5 needs split_at_space/5 Kernel._spaces_end/2
+  def split_at_space(line: string, i: integer, buffer: string, done: list[string], q: integer): list[string] do
+    a = Sys.addr(line) + i
+    left = byte_size(line) - i
+    c = if left > 0 do Sys.byte(a) else 0 end
+    d = if left > 1 do Sys.byte(a + 1) else 0 end
+    if left <= 0 do
+      if q != 0 do raise("argv string did not terminate properly, a " <> (if q == 34 do "\"" else "'" end) <> " was opened but never closed") end
+      Enum.reverse(if buffer == "" do done else [buffer | done] end)
+    else
+      if c == 92 and left > 1 and ((q != 0 and d == q) or (q == 0 and (d == 32 or d == 34 or d == 39))) do OptionParser.split_at_space(line, i + 2, buffer <> Sys.text(a + 1, 1), done, q) else
+        if q == 0 and (c == 34 or c == 39) do OptionParser.split_at_space(line, i + 1, buffer, done, c) else
+          if q != 0 and c == q do OptionParser.split_at_space(line, i + 1, buffer, done, 0) else
+            if q == 0 and c == 32 do OptionParser.split_at_space(line, Kernel._spaces_end(line, i), "", [buffer | done], 0) else OptionParser.split_at_space(line, i + 1, buffer <> Sys.text(a, 1), done, q) end
+          end
+        end
       end
-    end)
-    Enum.reverse(if elem(r, 3) or elem(r, 4) do [elem(r, 1) <> (if elem(r, 4) do "\\" else "" end) | elem(r, 0)] else elem(r, 0) end)
+    end
   end
