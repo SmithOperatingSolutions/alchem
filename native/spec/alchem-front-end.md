@@ -31,6 +31,36 @@ settings of arms, captures and `try`) is given to each function and given
 back with what it read, and a look ahead (`assignment_start?`,
 `arm_start?`) is a state thrown away.
 
+## Forms written where an expression stands: `tools/alchem-placed.alc`
+
+Elixir takes an assignment, statements in brackets and `->` arms wherever an
+expression may stand. The checker and the compiler know them as statements,
+so `AlchemPlaced.placed(text)` writes them as those before a file is parsed
+(`AlchemModules.read_kept`, after `dbg`):
+
+    if user = find(id), do: user.name    user = find(id); if user, do: user.name
+    total = 1 + (a = n; a * 2)           a = n; total = 1 + (a * 2)
+    f(x, x = 2)                          was_x_at_1_3__ = x; x = 2; f(was_x_at_1_3__, x)
+    list |> case do ... end              case list do ... end
+    case(n, do: (1 -> :a; _ -> :b))      case n do 1 -> :a; _ -> :b end
+
+- What is evaluated before an assignment is taken out before it, so that the
+  order stays the one written; what is evaluated only sometimes (the right
+  side of `&&`, a branch) keeps its statements to itself, in a `case 0 do _ ->
+  ... end` where no other place takes them.
+- What stands beside an assignment reads the name as it was, which is kept
+  under a name of its own (`was_x_at_1_3__`); a name bound for a branch or a
+  clause alone is given one too where the function has it elsewhere.
+- Every line stays where it was. Columns move: `moved_back` gives the place a
+  message is about in the text as it was written.
+- A walk over the tokens (`units`) finds the functions, tests and statements
+  of a script that hold such a form; only those are parsed
+  (`AlchemParse.unit`, whose nodes carry their `Span`) and written anew. A
+  file without one is given back as it is.
+
+`alchem fmt` does not use it: the parser it uses (`parse_format`) reads each
+form as written, and the formatter writes it as `mix format` does.
+
 ## The formatter: `tools/alchem-format.alc`
 
 `AlchemFormat.format(text)` gives the text the pinned compiler's

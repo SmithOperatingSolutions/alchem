@@ -186,6 +186,7 @@ Each documented function becomes one test, `test doctest Calc.double/1`, in whic
 | Assertion | Passes when |
 | --- | --- |
 | `assert(condition)` | the condition is true |
+| `assert pattern = value` | the pattern takes the value; its names are bound for the rest of the test, and `assert name = value` passes for a value that is neither `nil` nor `false` |
 | `refute(condition)` | the condition is false |
 | `assert_raise(text, fn -> ... end)` | the function fails with a reason containing `text`; `assert_raise(ArithmeticError, fn -> ... end)` names the exception instead, as ExUnit's |
 | `assert_in_delta(a, b, delta)` | two floats differ by at most `delta` |
