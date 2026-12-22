@@ -1809,9 +1809,9 @@ def verify(compiler, part=None):
 
         # alchem fmt over the repository's own programs
         # (harness/formatted.py): each formatted in one pass that --check
-        # accepts, and those of tests/elixir run formatted, one in
-        # formatted.STEP of them here and every one in the nightly and
-        # requested runs.
+        # accepts, and those of tests/elixir run formatted. A sample of
+        # both here, which the job "Formatter round trips" checks whole on
+        # a pull request, and all in the nightly and requested runs.
         def formats(job):
             failed = job()
             assert not failed, failed

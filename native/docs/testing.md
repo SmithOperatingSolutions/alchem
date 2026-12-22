@@ -312,8 +312,7 @@ A change to parsing or formatting must keep programs valid, preserve their
 meaning and settle in one pass. Start with a real failing program. Run it
 before and after formatting, with matching output and exit status. Check
 both flat and wrapped expressions, including operands beside operators,
-calls, captures and ranges. Keep regression programs in the corpus. Put
-especially sensitive examples in `ALWAYS` in `harness/formatted.py`.
+calls, captures and ranges. Keep regression programs in the corpus.
 
 From `native` after building the compiler and command, with Elixir available:
 
@@ -324,15 +323,17 @@ python3 harness/check_format.py build/dev/alchem --compiler build/dev/A2
 - The `front_end` gate checks all 3,004 recorded inputs. For inputs that
   format to identical bytes it runs one independent second pass on those
   bytes. Every original tree is compared with the resulting tree.
-- The `fixtures` gate formats the repository programs and requires
-  `alchem fmt --check` to accept the first pass. It runs the mandatory
-  examples plus one in 54 paired programs on ordinary pull requests and
-  all of them on nightly and manual runs. The historical exception list
+- The `fixtures` gate formats a sample of the repository programs on pull
+  requests, one in eight, and requires `alchem fmt --check` to accept the
+  first pass; it runs one in 54 of the paired programs formatted. On
+  nightly and manual runs it does so with all of them. The historical
+  exception list
   in `harness/formatted-known.tsv` may only shrink.
 - The **Formatter round trips** job runs for changes to the front end,
-  paired programs, formatter checks or native workflow, and on nightly
-  and manual runs. It compares Alchem trees before and after formatting
-  the corpus and uses Elixir's parser independently on every paired script.
+  the programs of the corpus, formatter checks or native workflow, and on
+  nightly and manual runs. It formats the whole corpus, requires
+  `alchem fmt --check` to accept the first pass, compares Alchem trees
+  before and after, and uses Elixir's parser independently on every paired script.
   Position and spelling metadata and equivalent parser expansions are
   normalized. Keep operator spellings that change behaviour distinct.
 - On these pull requests the job also runs the full set of formatted
