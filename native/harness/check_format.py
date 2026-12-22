@@ -219,7 +219,7 @@ def elixir_scripts(alchem, base):
 
 # How many of the forms within forms alchem fmt writes as mix format does,
 # to the byte: only ever grows. Of the others the layout alone differs.
-NESTED_AS_MIX = 3964
+NESTED_AS_MIX = 3988
 # How many of the programs of random_forms.py stand beside them.
 RANDOM_FORMS = 600
 
@@ -302,6 +302,24 @@ def nested(alchem, compiler, base):
         done = subprocess.run([str(alchem), 'fmt', path.name], cwd=base, capture_output=True, text=True, timeout=60)
         assert done.returncode == 1 and 'expected a new line or ; before' in done.stdout + done.stderr, (statement, done)
         assert path.read_text() == nested_forms.alone(statement), statement
+    ordered = base / 'ordered'
+    for number, text in enumerate(nested_forms.ORDERED):
+        for name in ('given', 'made'):
+            (ordered / name).mkdir(parents=True, exist_ok=True)
+            (ordered / name / f'{number}.exs').write_text(text)
+        done = subprocess.run([str(alchem), 'fmt', str(ordered / 'made' / f'{number}.exs')], capture_output=True, text=True, timeout=60)
+        made = (ordered / 'made' / f'{number}.exs').read_text()
+        assert done.returncode == 0 or (made == text and ': expected ' not in done.stdout + done.stderr), (text, done)
+        assert re.findall('# .*', made) == re.findall('# .*', text), (text, made)
+        # A .alc file has its declarations in groups, and loses none.
+        path = ordered / f'{number}.alc'
+        path.write_text(text)
+        done = subprocess.run([str(alchem), 'fmt', str(path)], capture_output=True, text=True, timeout=60)
+        assert done.returncode == 0 or path.read_text() == text, (text, done)
+        names = [sorted(re.findall(r'[@:"]?\b(?!do\b|end\b)\w+', one)) for one in (text, path.read_text())]
+        assert names[0] == names[1], (text, path.read_text())
+    said = subprocess.run(['elixir', ROOT / 'scripts/nested-forms.exs', ordered / 'given', ordered / 'made'], check=True, capture_output=True, text=True, timeout=600).stdout
+    assert 'apart' not in said and 'refused' not in said, said
     # The guard of alchem fmt (tools/alchem-same.alc), asked of each case
     # with the brackets of its inner form taken away.
     builder = runpy.run_path(str(ROOT / 'scripts/build-alchem.py'))

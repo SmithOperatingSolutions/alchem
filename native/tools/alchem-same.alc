@@ -1,5 +1,6 @@
 defmodule AlchemSame do
   import "alchem-json.alc"
+  import "alchem-lexer.alc"
   import "alchem-parse.alc"
   # Whether two trees of AlchemParse.parse_format are of one program: what
   # alchem fmt asks of what it wrote before it writes it. Where they part is
@@ -168,6 +169,51 @@ defmodule AlchemSame do
         true -> {0, 0}
       end
     end
+  end
+
+  # --- what no tree holds --------------------------------------------------------
+
+  # Where the first comment of a text stands that another does not have, and
+  # the first name that does not stand there: of a script, whose names keep
+  # their order, a use after what it stood before too, which the parser gives
+  # alike. {0, 0} for none. (Alchem's own declarations are put in groups.)
+  def missing(before: string, after: string, script: boolean): tuple[integer, integer] do
+    case AlchemLexer.scan(before) do
+      ok({given, remarks}) ->
+        case AlchemLexer.scan(after) do
+          ok({made, kept}) ->
+            said = fn(all: list[AlchemLexer.Comment]): list[tuple[string, integer, integer]] do Enum.map(all, fn c -> {String.trim(String.trim_leading(c.text, "#")), c.line, c.column} end) end
+            comment = unlike(ordered(said.(remarks), script), ordered(said.(kept), script))
+            if comment != {0, 0} do comment else unlike(ordered(words(given), script), ordered(words(made), script)) end
+          error(_) -> {0, 0}
+        end
+      error(_) -> {0, 0}
+    end
+  end
+  def ordered(all: list[tuple[string, integer, integer]], script: boolean): list[tuple[string, integer, integer]] do
+    if script do all else Enum.sort(all) end
+  end
+  def unlike(a: list[tuple[string, integer, integer]], b: list[tuple[string, integer, integer]]): tuple[integer, integer] do
+    case a do
+      [] -> {0, 0}
+      [{text, line, column} | rest] ->
+        case b do
+          [{other, _, _} | more] -> if text == other do unlike(rest, more) else {line, column} end
+          [] -> {line, column}
+        end
+    end
+  end
+  # The names of a text in their order, a.b as the two it holds (it may be
+  # (a).b), but for those fmt writes otherwise: do and end and the parts
+  # between them, a not in, and a key, whose quotes may go, as those of m."a" do.
+  def words(tokens: list[AlchemLexer.Token]): list[tuple[string, integer, integer]] do
+    gone = %AlchemLexer.Token{kind: "EOF", text: "", line: 0, column: 0}
+    Enum.flat_map(Enum.zip(Enum.zip([gone | tokens], tokens), tl(tokens) ++ [gone]), fn {{prev, t}, next} ->
+      plain = t.kind in ["identifier", "%Name"] and not (t.text in ["do", "end", "else", "rescue", "catch", "after", "not", "in", "true", "false", "nil"]) and next.kind != ":"
+      quoted = t.kind == "string" and (prev.kind == "." or (prev.kind == "identifier" and String.ends_with?(prev.text, ".")))
+      named = if plain do t.text else (if quoted do AlchemParse.unquote(t.text) else "" end) end
+      Enum.map(Enum.filter(String.split(named, "."), fn part -> part != "" end), fn part -> {part, t.line, t.column} end)
+    end)
   end
 
   # --- one program ---------------------------------------------------------------

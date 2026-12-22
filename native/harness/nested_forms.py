@@ -172,11 +172,37 @@ ALONE = [
     '-case n do 1 -> 1; _ -> 2 end + 5', '-(case n do 1 -> 1; _ -> 2 end) + 5', 'not if n do c else l end and c',
     '-try do n rescue _ -> 0 end * 2', '-(try do n rescue _ -> 0 end) * 2', '!for x <- l do x end == l', '2 * -case n do 1 -> 1 end + 1',
     '"a#{(l\n-n)}b"', '"a#{fn -> l\n[n] end}b"', '"a#{if n do\nl\n-n end}b"', '"a#{n\n|> f()}b"',
+    # (What mix format knows to take no brackets, short and too long.)
+    'assert_receive {:DOWN, ^n, :process, _, :killed}', 'refute_received ^n', 'g ^n', r'x = "\d \e \u00e9 \x41"',
+    'assert_receive n', 'assert_receive {:ok, _}, 100', 'assert_received n', 'refute_receive :x', 'refute_received n, "m"',
+    'assert_raise A, fn -> n end', 'x = assert_raise A, "m", fn -> n end', 'f(assert_raise A, fn -> n end)', 'assert_raise A, fn ->\nn\nc\nend',
+    'assert_in_delta 1, 2, 3', 'reraise n, c, l', 'alias M.N', 'alias M, as: N', 'import M, only: [f: 1]', 'require M', 'use M, a: 1',
+    'assert_raise ArgumentError, "a message that is quite long for the line it stands on, too long", fn -> n end',
+    'raise ArgumentError, message: "a message that is quite long for the line it stands on, too long for it all, really"',
+    'raise "a message that is quite long for the line it stands on, too long for it all, really" <> n <> "and more of it"',
+    'import M, only: [aaaaaaaaaaaaaaaaaaaaaaaaaa: 1, bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: 2, ccccccccccccccccccc: 3]',
     'fn\n 1 -> cond do\n l[n] -> n\n true -> c\n end\nend', 'g(1, %{\na: 1\n}, k: n)',
 ]
 # And those alchem fmt does not take, whose name alone would be a statement
 # and the rest another.
 UNTAKEN = ['@x [1]', '@doc false', 'n.g c', 'n when c', 'M."f"(1)', 'alias M.{N, O}']
+
+
+# Modules whose declarations and comments stand in an order of their own:
+# each keeps its Elixir tree and its comments, or is left as it is.
+ORDERED = [
+    'defmodule M do\n  @moduledoc false\n\n  use Mix.Task\n\n  def f(x), do: x\nend\n',
+    'defmodule M do\n  use Mix.Task\n\n  @shortdoc "a"\n  @recursive true\n\n  @moduledoc """\n  text\n  """\n\n  def f(x), do: x\nend\n',
+    'defmodule A do\n  @moduledoc false\n  @limit 3\n\n  @doc false\n  def limit(), do: @limit\n\n  def main(), do: IO.inspect(limit())\nend\n',
+    'defmodule T do\n  use ExUnit.Case\n  @moduletag :a\n\n  @tag :slow\n  @tag timeout: 50, kind: :b\n  test "a" do\n    assert 1 == 1\n  end\nend\n',
+    'defmodule T do\n  use ExUnit.Case\n\n  describe "d" do\n    @describetag :x\n    @tag "y"\n    test "a" do\n      assert 1 == 1\n    end\n  end\nend\n',
+    'defmodule M do\n  @moduledoc "a \\d \\e"\n\n  @doc "b \\d+ and \\\\d"\n  def f(x), do: x\nend\n',
+    'defmodule M do\n  @doc false\n  @deprecated "no"\n  def f(x), do: x\nend\n',
+    'defmodule M do\n  @doc "a"\n  @doc since: "1.0"\n  @spec f(any) :: any\n  def f(x), do: x\nend\n',
+    'defmodule M do\n  def f(x) do\n    [\n      1,\n      # two\n      2\n    ]\n    |> g(x)\n  end\nend\n',
+    'defmodule M do\n  def f(x) do\n    if x == 1 or\n         # two\n         x == 2 do\n      3\n    end\n  end\nend\n',
+    '# one\ndefmodule M do\n  # two\n  @a 1\n  # three\n  def f(x), do: x + @a # four\n  # five\nend\n# six\n',
+]
 
 
 def alone(statement):

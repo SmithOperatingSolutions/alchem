@@ -103,7 +103,7 @@ defmodule AlchemFormat do
   # string, stays a string.
   def docstring(attribute: string, text: string, written: string, depth: integer): string do
     if text != "" and written != "" do indent(depth) <> "@" <> attribute <> " " <> heredoc(written, depth) <> "\n" else
-    if text == "" do "" else
+    if text == "" do (if written == "false" do indent(depth) <> "@" <> attribute <> " false\n" else "" end) else
       if String.contains?(text, "\"\"\"") or not String.ends_with?(text, "\n") do indent(depth) <> "@" <> attribute <> " " <> String.replace(quote_text(text), "\#{", "\\\#{") <> "\n" else
         opener = if String.contains?(text, "\\") or String.contains?(text, "\#{") do "~S\"\"\"" else "\"\"\"" end
         # Each line as the text has it, trailing spaces kept (they are the
@@ -126,6 +126,9 @@ defmodule AlchemFormat do
   end
 
   def format_tag(tag: string): string do
+    if String.starts_with?(tag, "\u{1F}") do String.slice(tag, 1, String.length(tag) - 1) else tag_text(tag) end
+  end
+  def tag_text(tag: string): string do
     case String.split(tag, ":", [parts: 2]) do
       [name, value] ->
         if integer_text?(value) or value == "true" or value == "false" do name <> ": " <> value else name <> ": " <> quote_text(value) end
@@ -637,10 +640,31 @@ defmodule AlchemFormat do
     end
   end
 
-  # raise, reraise and refute written without brackets stay so, as mix
-  # format keeps the locals it knows take none; any other call gets them.
+  # raise, assert_receive, import and the like written without brackets stay
+  # so, as mix format keeps the locals it knows take none (Code.Formatter's
+  # locals_without_parens); any other call gets them.
   def kept_bare?(e: AlchemJson.J): boolean do
-    tx(e, "Op") == "bare" and tx(e, "Name") in ["raise", "reraise", "refute"] and its(e, "Args") != []
+    names = ["raise", "reraise", "refute", "assert_raise", "assert_receive", "assert_received", "assert_in_delta", "refute_receive", "refute_received", "refute_in_delta", "destructure", "alias", "import", "require", "use"]
+    tx(e, "Op") == "bare" and tx(e, "Name") in names and its(e, "Args") != []
+  end
+  # One of those too long for its line: its last argument broken where that is
+  # an fn, a list or a map, else each argument below the first.
+  def fit_bare(e: AlchemJson.J, n: integer, used: integer): string do
+    args = its(e, "Args")
+    last = List.last(args, AlchemJson.J.null)
+    head = tx(e, "Name") <> " "
+    others = Enum.map(Enum.take(args, length(args) - 1), fn a -> expr(a, n) end)
+    ended = if last_breaks?(last) do head <> Enum.join(Enum.map(others, fn o -> o <> ", " end), "") <> last_broken(last, n) else "" end
+    if ended != "" and not Enum.any?(others, fn o -> many_lines?(o) end) and fits?(ended, used) do ended else
+      column = 2 * n + String.length(head)
+      # (Its options a level in, as those of any call.)
+      if trailing_keywords?(last) and others != [] and not Enum.any?(others, fn o -> many_lines?(o) end) do
+        head <> join(others, ", ") <> ",\n" <> join(Enum.map(its(last, "Args"), fn i -> indent(n + 1) <> keyword_fit(i, n + 1) end), ",\n")
+      else
+        items = if trailing_keywords?(last) do Enum.take(args, length(args) - 1) ++ its(last, "Args") else args end
+        head <> join(Enum.map(items, fn a -> from_column(column, fn(m: integer): string do if keyword?(a) do keyword_fit(a, m) else fit(a, m, column) end end) end), ",\n" <> String.duplicate(" ", column))
+      end
+    end
   end
 
   def call_expr(e: AlchemJson.J, n: integer): string do
@@ -944,7 +968,9 @@ defmodule AlchemFormat do
     held = Enum.at(its(item, "Args"), 1, AlchemJson.J.null)
     name = atom_written(tx(g(first(its(item, "Args")), "Value"), "Text"))
     one = if block_below?(held) do "" else keyword_fitted(item, m) end
-    if one == "" or (piped?(held) and many_lines?(one)) do keyed_block(name, held, 2 * m) else one end
+    # (And a text too long beside its name.)
+    long = one != "" and tx(held, "Kind") == "literal" and tx(held, "Heredoc") == "" and not fits?(one, 2 * m)
+    if one == "" or (piped?(held) and many_lines?(one)) or long do keyed_block(name, held, 2 * m) else one end
   end
   def keyword_fitted(item: AlchemJson.J, m: integer): string do
     key = atom_written(tx(g(first(its(item, "Args")), "Value"), "Text")) <> ": "
@@ -1064,6 +1090,9 @@ defmodule AlchemFormat do
     else spread(name <> "(", items, ")", n) end
   end
   def fit_call(e: AlchemJson.J, n: integer, used: integer): string do
+    if kept_bare?(e) and not Enum.any?(its(e, "Args"), fn a -> truth(a, "Tall") end) do fit_bare(e, n, used) else bracketed_call(e, n, used) end
+  end
+  def bracketed_call(e: AlchemJson.J, n: integer, used: integer): string do
     name = callee(e)
     broken = broken_call(e, n)
     if truth(e, "Broken") do keywords_below(e, n, used, broken) else
@@ -1637,9 +1666,11 @@ defmodule AlchemFormat do
       ok(made) ->
         {line, column} = AlchemSame.parted(tree, made)
         {loose_line, _} = if line == 0 do AlchemSame.loose(made) else {0, 0} end
+        {lost_line, lost_column} = if line == 0 and loose_line == 0 do AlchemSame.missing(source, written, script) else {0, 0} end
         cond do
           line > 0 -> error(Integer.to_string(line) <> ":" <> Integer.to_string(column) <> ": left as it is: written anew this would mean something else, a fault of alchem fmt")
           loose_line > 0 -> error(function_above(source, written, loose_line) <> ":1: left as it is: written anew something in this would mean something else to Elixir, a fault of alchem fmt")
+          lost_line > 0 -> error(Integer.to_string(lost_line) <> ":" <> Integer.to_string(lost_column) <> ": left as it is: written anew this would be gone or stand elsewhere, a fault of alchem fmt")
           true -> ok(written)
         end
       error(why) ->
@@ -2179,11 +2210,13 @@ defmodule AlchemFormat do
     end
   end
   # What the parser makes of a form for the checker, as it was written:
-  # match?(p, x), of which it makes a case, and ~w(a b) as a pattern, of
-  # which it makes the list.
+  # match?(p, x), of which it makes a case, ~w(a b) as a pattern, of which
+  # it makes the list, and a string, "\d" and not "\x7f".
   def as_written(j: AlchemJson.J, lines: list[string]): AlchemJson.J do
     if tx(j, "PatternSigil") != "" do script_sigil(j, lines) else
-      if tx(j, "Kind") == "value" and tx(j, "Name") == "match?" do AlchemJson.put(j, "Kind", AlchemJson.str("matched")) else j end
+      if tx(j, "Kind") == "value" and tx(j, "Name") == "match?" do AlchemJson.put(j, "Kind", AlchemJson.str("matched")) else
+        if tx(j, "Kind") == "literal" and tx(g(j, "Value"), "Kind") == "string" and tx(j, "Heredoc") == "" and String.contains?(literal(g(j, "Value")), "\\") do script_literal(j, lines) else j end
+      end
     end
   end
   # a <> b of a <> b <> c, held from the left: its b is no end of the chain.
@@ -2216,7 +2249,7 @@ defmodule AlchemFormat do
         one = tx(f, "Test") == "" and (one_line_def?(lines, line) or split or (wrapped and truth(f, "KeywordBody")) or (script and Regex.match?(~r/^defmodule\s+\S+\s+do\s+defp?\s.*?,\s*do:/, source)))
         # (Not one with a doc or a comment above it: the blank line, where
         # there is one, is above them.)
-        plain = tx(f, "Doc") == "" and lines_of(f, "Comments") == []
+        plain = tx(f, "Doc") == "" and tx(f, "DocWritten") == "" and lines_of(f, "Comments") == []
         # (The first function: none above it where none stands above its
         # attributes in the source, as after @moduledoc or use.)
         continued_spec = script and line > 2 and String.starts_with?(String.trim(Enum.at(lines, line - 3, "")), "@spec ") and String.ends_with?(String.trim(Enum.at(lines, line - 3, "")), "::")
@@ -2341,7 +2374,7 @@ defmodule AlchemFormat do
   def count(p: AlchemJson.J, names: list[string]): integer do
     Enum.reduce(names, 0, fn name, sofar ->
       case name do
-        "ModuleDoc" -> sofar + byte_size(tx(p, "ModuleDoc"))
+        "ModuleDoc" -> sofar + byte_size(tx(p, "ModuleDoc")) + byte_size(tx(p, "ModuleDocWritten"))
         "Tags" -> sofar + length(tags_of(p, ""))
         _ -> sofar + length(its(p, name))
       end
@@ -2376,7 +2409,7 @@ defmodule AlchemFormat do
     declared = its(p, "Types")
     # Types declared with @type one after another stay together.
     types = Enum.map(Enum.with_index(declared), fn {decl, i} ->
-      together = i > 0 and attribute_type?(decl) and attribute_type?(Enum.at(declared, i - 1, decl)) and tx(decl, "Doc") == ""
+      together = i > 0 and attribute_type?(decl) and attribute_type?(Enum.at(declared, i - 1, decl)) and tx(decl, "Doc") == "" and tx(decl, "DocWritten") == ""
       (if not together and not truth(decl, "NearType") and (i > 0 or types_before) do "\n" else "" end) <> type_text(p, decl)
     end)
     protocols_before = count(p, ["Imports", "Directives", "Requires", "Types", "Doctests", "Tags", "Constants", "ModuleDoc"]) > 0

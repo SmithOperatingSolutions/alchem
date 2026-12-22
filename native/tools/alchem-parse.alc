@@ -216,7 +216,7 @@ defmodule AlchemParse do
     # (Enum.map l, f: a module's function, whose name may be a type's too.)
     named = List.last(String.split(t.text, "."), t.text)
     remote = named != t.text and upper_first?(t.text) and not upper_first?(named)
-    worded = (next.kind == "identifier" and (next.text in ["fn", "true", "false", "nil"] or (next.text == "not" and after.text != "in")) and after.kind != ":") or next.kind in ["&", "@", "charlist"] or ((p.formatting or remote) and next.kind == "[")
+    worded = (next.kind == "identifier" and (next.text in ["fn", "true", "false", "nil"] or (next.text == "not" and after.text != "in")) and after.kind != ":") or next.kind in ["&", "@", "charlist"] or (p.formatting and next.kind == "^") or ((p.formatting or remote) and next.kind == "[")
     starts = asserted or signed or bracketed or worded or next.kind in ["string", "template", "integer", "float", "atom", "%Name", "%{", "sigil", "{"] or (next.kind == "operator" and next.text == "<<") or (next.kind == "identifier" and not (next.text in words))
     # f [1] is a call and f[1] an access: a space follows the name.
     spaced = next.column > t.column + String.length(t.text)
@@ -1766,6 +1766,9 @@ end
     case t.kind do
       "%Name" -> struct_literal(adv(p), t, set(e, [{"Kind", s("struct")}, {"Name", s(t.text)}]))
       "&" -> capture(adv(p), t, e)
+      # (assert_receive {:done, ^ref}, whose argument is a pattern: what
+      # formats a program writes it back.)
+      "^" when p.formatting and peek(adv(p)).kind == "identifier" -> ok({set(e, [{"Kind", s("name")}, {"Name", s("^" <> peek(adv(p)).text)}]), adv_n(p, 2)})
       "%{" ->
         p1 = adv(p)
         # %{map | key => value, key: value}: the map with those keys'
@@ -2557,7 +2560,7 @@ end
   def doc_written(p: P, t: AlchemLexer.Token): string do
     if not p.keep do "" else
       heredoc = heredoc_of(p, t)
-      written = if heredoc != "" or t.kind != "sigil" do heredoc else
+      written = if t.kind == "string" and heredoc == "" do escaped_text(p, t) else if heredoc != "" or t.kind != "sigil" do heredoc else
         pieces = String.split(t.text, "\u{0}")
         open = sigil_delimiter(p, t)
         close = case open do
@@ -2569,12 +2572,24 @@ end
         end
         "~" <> Enum.at(pieces, 0, "") <> open <> Enum.at(pieces, 1, "") <> close
       end
+      end
       # (Nothing where alchem fmt writes the text so as it is: ~S for one
       # with a backslash or an interpolation's mark, and else no sigil.)
       text = some_text(doc_text(t))
       marked = String.contains?(text, "\\") or String.contains?(text, "\#{")
       same = (if marked do "~S\"\"\"\n" else "\"\"\"\n" end) <> text <> "\"\"\""
       if written == "" or written == same do "" else "\u{1F}written\u{1F}" <> written end
+    end
+  end
+  # A string of one line as it was written where it has an escape, \d and
+  # not \x7f; else "".
+  def escaped_text(p: P, t: AlchemLexer.Token): string do
+    case offset(p, t) do
+      none -> ""
+      some(at) ->
+        {stop, _, wrong} = AlchemLexer.string_end(p.source, at)
+        raw = if wrong == "" do AlchemLexer.part(p.source, at, stop) else "" end
+        if String.contains?(raw, "\\") and not String.contains?(raw, "\n") do raw else "" end
     end
   end
   # A doc's fields: its text, and how it was written where that is known.
@@ -4328,11 +4343,29 @@ end
 end
         _ -> tag_pairs(p1, at, [])
       end
-      with ok({tags, p2}) <- found do
+      with ok({read, p2}) <- found do
+        # (What formats a program writes them as they stand, :slow no "slow"
+        # and those of one line on one.)
+        tags = if p.formatting do ["\u{1F}" <> tags_written(p1, p2, "")] else read end
         if kind.text != "moduletag" do ok({m, %P{p2 | tags: p2.tags ++ tags}}) else ok({put_group_tags(m, "", tags, true), p2}) end
       else
         error(why) -> error(why)
       end
+    end
+  end
+  # The tags from p up to what stops: "name", :name or name: value, ....
+  def tags_written(p: P, stops: P, done: string): string do
+    t = peek(p)
+    if length(p.rest) <= length(stops.rest) do done else
+      name = atom_text(t.text)
+      plain = Regex.match?(~r/^[a-zA-Z_][a-zA-Z0-9_]*[?!]?$/, name)
+      text = case t.kind do
+        "atom" -> ":" <> (if plain do name else AlchemLexer.go_quote(name) end)
+        "," -> ", "
+        ":" -> ": "
+        _ -> t.text
+      end
+      tags_written(adv(p), stops, done <> text)
     end
   end
   def tag_pairs(p: P, at: AlchemLexer.Token, done: list[string]): result[tuple[list[string], P], string] do
@@ -4937,7 +4970,8 @@ end
     if kind.text in ["moduledoc", "doc", "typedoc"] do
       p1 = adv_n(p, 2)
       given = peek(p1)
-      read = if given.text == "false" and given.kind == "identifier" do ok({"", adv(p1)}) else
+      # (Which alchem fmt writes as it is, and the compiler has no text for.)
+      read = if given.text == "false" and given.kind == "identifier" do ok({if p.keep do "\u{1F}written\u{1F}false" else "" end, adv(p1)}) else
         text = doc_text(given)
         if text == none do error(problem(kind.line, kind.column, "@" <> kind.text <> " takes a string, usually a heredoc")) else ok({some_text(text) <> doc_written(p1, given), adv(p1)}) end
       end
@@ -5460,7 +5494,7 @@ end
         type_first = types < type_count and (functions >= function_count or Map.get(type_lines, types, 0) < Map.get(function_lines, functions, 0))
         if type_first do {Map.put(ts, types, text_value), fs, ""} else
           if functions < function_count do {ts, Map.put(fs, functions, text_value), ""} else
-            if text_value != "" do {ts, fs, problem(String.to_integer(Enum.at(entry, 2, "0")), String.to_integer(Enum.at(entry, 3, "0")), "@" <> Enum.at(entry, 1, "") <> " is not followed by anything to document")} else {ts, fs, ""} end
+            if text_value != "" and not String.ends_with?(text_value, "written\u{1F}false") do {ts, fs, problem(String.to_integer(Enum.at(entry, 2, "0")), String.to_integer(Enum.at(entry, 3, "0")), "@" <> Enum.at(entry, 1, "") <> " is not followed by anything to document")} else {ts, fs, ""} end
           end
         end
       end

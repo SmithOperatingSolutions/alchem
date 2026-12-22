@@ -82,8 +82,11 @@ What was written is then read again (`AlchemFormat.kept_program`).
 `AlchemSame.parted` (`tools/alchem-same.alc`) gives the first place where the
 two trees are not of one program, all that is only layout or spelling aside,
 and `AlchemSame.loose` where the text holds a form whose end Elixir finds
-elsewhere, though the parser here reads it as it was meant. Either is said
-with its place, and nothing is written.
+elsewhere, though the parser here reads it as it was meant.
+`AlchemSame.missing` then compares what no tree holds: the comments and the
+names, those of a script in their order, for the tree of a module has not the
+order of a `use` and the attributes beside it.
+Each is said with its place, and nothing is written.
 
 The parser makes one form of another for the checker, which this comparison
 would not see where both texts are read alike. So what formats a program is
