@@ -111,9 +111,10 @@ run time (`native-described.alc`):
   node may stand at any byte, and the collector reads a value word by
   word.
 - The walkers follow node 35 and count a node 20 inside it from where it
-  points: `ins` in `spec/integer-parse-x86_64.s` (which also takes a list
-  of `{atom, value}` tuples behind a node 35 as a keyword list, and node 34
-  as an option), `enc` and `fit` in `library/JSON.alc` (`encv`, `fitv`).
+  points: `ins` in `spec/integer-parse-x86_64.s` (which takes node 34 as an
+  option, and whose `ins_see` finds what a value is behind any of them, to
+  tell a keyword list and a charlist from the values), `enc` and `fit` in
+  `library/JSON.alc` (`encv`, `fitv`).
 - A struct field whose declared type is a type variable may not be missing
   from the object even when the variable stands for an option: such a
   field is node 35 inside a generic function and node 34 in a description
