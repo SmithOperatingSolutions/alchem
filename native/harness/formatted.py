@@ -44,7 +44,7 @@ STEP = 54
 # before an operator, a sign after a call written without brackets).
 ALWAYS = ('operator_groups', 'unary_chain', 'bigint_bitwise', 'bitwise_operators', 'capture_bodies',
           'bare_operators', 'negative_floats', 'tilde_text', 'one_line_module', 'word_and_operator_atoms', 'mixed_keys_more',
-          'module_names', 'dbg_calls', 'higher_fns', 'sweep_math', 'atoms', 'supervisor_restarts')
+          'module_names', 'forms_within_forms', 'dbg_calls', 'higher_fns', 'sweep_math', 'atoms', 'supervisor_restarts')
 
 
 def corpus():
