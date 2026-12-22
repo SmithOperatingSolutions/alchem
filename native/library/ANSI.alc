@@ -238,27 +238,107 @@
     if line < 0 or column < 0 do raise(Kernel._carrying("FunctionClauseError", "no function clause matching in IO.ANSI.cursor/2")) end
     "\e[" <> Integer.to_string(line) <> ";" <> Integer.to_string(column) <> "H"
   end
-#: format/2 needs Kernel._carrying/2
+# The names of sequences and the text of Elixir's list, as the text they
+# stand for. A reset ends it where a name was written, as Elixir's.
+#: format/2 needs sequence_of/1 sequence_none/1 Atom.to_string/1
   def format(parts: list[tuple[atom, string]], on: boolean): string do
-    out = Enum.reduce(parts, "", fn p, acc ->
-      if elem(p, 0) == :text do acc <> elem(p, 1) else
+    {out, any} = Enum.reduce(parts, {"", false}, fn p, acc ->
+      if elem(p, 0) == :text do {elem(acc, 0) <> elem(p, 1), elem(acc, 1)} else
         # A name of Elixir's list, [:red, "hi"] (written {:__ansi__, "red"}),
         # with no sequence is a bad argument, told or not, as Elixir's; a
         # pair of Alchem's own, [red: ""], has its name first.
         named = elem(p, 0) == :__ansi__
-        sequence = if named do named_code(elem(p, 1)) else code(elem(p, 0)) end
-        if named and sequence == "" do raise(Kernel._carrying("ArgumentError", "invalid ANSI sequence specification: :" <> elem(p, 1))) end
-        if on do acc <> sequence else acc end
+        sequence = IO.ANSI.sequence_of(if named do elem(p, 1) else Atom.to_string(elem(p, 0)) end)
+        if named and sequence == "" do IO.ANSI.sequence_none(elem(p, 1)) end
+        {if on do elem(acc, 0) <> sequence else elem(acc, 0) end, true}
       end
     end)
-    if on do out <> "\e[0m" else out end
+    if on and any do out <> "\e[0m" else out end
   end
-  defp named_code(name: string): string do
-    code(String.to_atom(name))
+#: sequence_none/1 needs Kernel._carrying/2
+  def sequence_none(name: string): boolean do
+    raise(Kernel._carrying("ArgumentError", "invalid ANSI sequence specification: " <> inspect(String.to_atom(name))))
   end
-  defp code(name: atom): string do
+#: format/2 form 2 needs pieces/2
+  def format(parts: list[Binary.Switch__tagged], on: boolean): string do
+    {out, any} = IO.ANSI.pieces(parts, on)
+    if on and any do out <> "\e[0m" else out end
+  end
+#: format/2 form 3
+  def format(text: string, on: boolean): string do
+    text
+  end
+#: format/2 form 4 needs pieces/2 Enum.concat/1
+  def format(lists: list[list[Binary.Switch__tagged]], on: boolean): string do
+    {out, any} = IO.ANSI.pieces(Enum.concat(lists), on)
+    if on and any do out <> "\e[0m" else out end
+  end
+# Whether the sequences are written is asked of what the output is.
+#: format/1 exact needs format/2 enabled?/0
+  def format(parts: list[tuple[atom, string]]): string do
+    IO.ANSI.format(parts, IO.ANSI.enabled?())
+  end
+#: format/1 form 2 exact needs format/2 enabled?/0
+  def format(parts: list[Binary.Switch__tagged]): string do
+    IO.ANSI.format(parts, IO.ANSI.enabled?())
+  end
+#: format/1 form 3 exact
+  def format(text: string): string do
+    text
+  end
+#: format/1 form 4 exact needs format/2 enabled?/0
+  def format(lists: list[list[Binary.Switch__tagged]]): string do
+    IO.ANSI.format(lists, IO.ANSI.enabled?())
+  end
+# As format, with no reset after it.
+#: format_fragment/2 needs pieces/2
+  def format_fragment(parts: list[Binary.Switch__tagged], on: boolean): string do
+    elem(IO.ANSI.pieces(parts, on), 0)
+  end
+#: format_fragment/2 form 2
+  def format_fragment(text: string, on: boolean): string do
+    text
+  end
+#: format_fragment/2 form 3 needs pieces/2 Enum.concat/1
+  def format_fragment(lists: list[list[Binary.Switch__tagged]], on: boolean): string do
+    elem(IO.ANSI.pieces(Enum.concat(lists), on), 0)
+  end
+#: format_fragment/1 needs format_fragment/2 enabled?/0
+  def format_fragment(parts: list[Binary.Switch__tagged]): string do
+    IO.ANSI.format_fragment(parts, IO.ANSI.enabled?())
+  end
+#: format_fragment/1 form 2
+  def format_fragment(text: string): string do
+    text
+  end
+#: format_fragment/1 form 3 needs format_fragment/2 enabled?/0
+  def format_fragment(lists: list[list[Binary.Switch__tagged]]): string do
+    IO.ANSI.format_fragment(lists, IO.ANSI.enabled?())
+  end
+# The text of a list of names, strings and characters, and whether it held
+# a name.
+#: pieces/2 needs sequence_of/1 sequence_none/1 Kernel._carrying/2 List.to_string/1 Atom.to_string/1
+  def pieces(parts: list[Binary.Switch__tagged], on: boolean): tuple[string, boolean] do
+    Enum.reduce(parts, {"", false}, fn p, acc ->
+      case p do
+        Binary.Switch__tagged.__string__1(s) -> {elem(acc, 0) <> s, elem(acc, 1)}
+        Binary.Switch__tagged.__integer__1(n) -> {elem(acc, 0) <> List.to_string([n]), elem(acc, 1)}
+        Binary.Switch__tagged.__atom__1(a) ->
+          name = Atom.to_string(a)
+          sequence = IO.ANSI.sequence_of(name)
+          if sequence == "" do IO.ANSI.sequence_none(name) end
+          {if on do elem(acc, 0) <> sequence else elem(acc, 0) end, true}
+        Binary.Switch__tagged.__boolean__1(b) ->
+          IO.ANSI.sequence_none(if b do "true" else "false" end)
+          acc
+        Binary.Switch__tagged.__float__1(_) -> raise(Kernel._carrying("ArgumentError", "errors were found at the given arguments:\n\n  * 1st argument: not valid character data (an iodata term)\n"))
+      end
+    end)
+  end
+#: sequence_of/1 needs Atom.to_string/1
+  def sequence_of(name: string): string do
     Enum.reduce([reset: "0", bright: "1", faint: "2", italic: "3", underline: "4", blink_slow: "5", blink_rapid: "6", reverse: "7", conceal: "8", crossed_out: "9", normal: "22", no_underline: "24", not_italic: "23", black: "30", red: "31", green: "32", yellow: "33", blue: "34", magenta: "35", cyan: "36", white: "37", default_color: "39", black_background: "40", red_background: "41", green_background: "42", yellow_background: "43", blue_background: "44", magenta_background: "45", cyan_background: "46", white_background: "47", default_background: "49", light_black: "90", light_red: "91", light_green: "92", light_yellow: "93", light_blue: "94", light_magenta: "95", light_cyan: "96", light_white: "97", light_black_background: "100", light_red_background: "101", light_green_background: "102", light_yellow_background: "103", light_blue_background: "104", light_magenta_background: "105", light_cyan_background: "106", light_white_background: "107", inverse: "7", inverse_off: "27", reverse_off: "27", blink_off: "25", reveal: "28", not_crossed_out: "29", primary_font: "10", font_1: "11", font_2: "12", font_3: "13", font_4: "14", font_5: "15", font_6: "16", font_7: "17", font_8: "18", font_9: "19", framed: "51", encircled: "52", overlined: "53", not_framed_encircled: "54", not_overlined: "55"], "", fn c, acc ->
-      if elem(c, 0) == name do "\e[" <> elem(c, 1) <> "m" else acc end
+      if Atom.to_string(elem(c, 0)) == name do "\e[" <> elem(c, 1) <> "m" else acc end
     end)
   end
 #: inverse/0

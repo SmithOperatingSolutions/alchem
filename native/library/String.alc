@@ -128,13 +128,85 @@
   def split_places(text: string, sep: string): list[string] do
     if sep == "" do [""] ++ String.graphemes(text) ++ [""] else String.split(text, sep) end
   end
-#: replace_global/4
+#: replace_global/4 needs replaces_all/1 replace_text/4
   def replace_global(text: string, pattern: string, replacement: string, options: list[tuple[atom, boolean]]): string do
-    if not ({:global, false} in options) do String.replace(text, pattern, replacement) else
-      case String.split(text, pattern, [parts: 2]) do
-        [a, b] -> a <> replacement <> b
-        _ -> text
-      end
+    if String.replaces_all(options) do String.replace(text, pattern, replacement) else String.replace_text(text, pattern, fn _ -> replacement end, false) end
+  end
+#: replace_global/4 form 2 needs replaces_all/1 replace_with/4
+  def replace_global(text: string, parts: list[string], replacement: string, options: list[tuple[atom, boolean]]): string do
+    String.replace_with(text, parts, fn _ -> replacement end, String.replaces_all(options))
+  end
+#: replace_global/4 form 3 needs replaces_all/1 replace_text/4
+  def replace_global(text: string, pattern: string, f: fn[string, string], options: list[tuple[atom, boolean]]): string do
+    String.replace_text(text, pattern, f, String.replaces_all(options))
+  end
+#: replace_global/4 form 4 needs replaces_all/1 replace_with/4
+  def replace_global(text: string, parts: list[string], f: fn[string, string], options: list[tuple[atom, boolean]]): string do
+    String.replace_with(text, parts, f, String.replaces_all(options))
+  end
+# String.replace of any of a list of texts, or with a function that gives
+# what stands in the place of each, as Elixir's.
+#: replace_any/3 needs replace_with/4
+  def replace_any(text: string, parts: list[string], replacement: string): string do
+    String.replace_with(text, parts, fn _ -> replacement end, true)
+  end
+#: replace_any/3 form 2 needs replace_text/4
+  def replace_any(text: string, pattern: string, f: fn[string, string]): string do
+    String.replace_text(text, pattern, f, true)
+  end
+#: replace_any/3 form 3 needs replace_with/4
+  def replace_any(text: string, parts: list[string], f: fn[string, string]): string do
+    String.replace_with(text, parts, f, true)
+  end
+# The first global: of the options, true where there is none.
+#: replaces_all/1
+  def replaces_all(o: list[tuple[atom, boolean]]): boolean do
+    case Enum.filter(o, fn p -> elem(p, 0) == :global end) do
+      [] -> true
+      [p | _] -> elem(p, 1)
+    end
+  end
+# Each place a text stands, or the first alone, with what f gives of it.
+# The text "" stands before each grapheme and at the end.
+#: replace_text/4 needs replace_with/4 graphemes/1
+  def replace_text(text: string, part: string, f: fn[string, string], all: boolean): string do
+    if part != "" do String.replace_with(text, [part], f, all) else
+      first = f("")
+      if all do first <> Enum.join(Enum.map(String.graphemes(text), fn g -> g <> f("") end)) else first <> text end
+    end
+  end
+# Each place any of the parts stands, or the first alone, the longest where
+# several stand at one, with what f gives of it.
+#: replace_with/4 needs Kernel._carrying/2
+  def replace_with(text: string, parts: list[string], f: fn[string, string], all: boolean): string do
+    if "" in parts do raise(Kernel._carrying("ArgumentError", "errors were found at the given arguments:\n\n  * 2nd argument: not a valid pattern\n")) end
+    z: list[string] = []
+    if parts == [] do text else Enum.join(Enum.reverse(swaps(text, parts, f, all, 0, z))) end
+  end
+  defp swaps(text: string, parts: list[string], f: fn[string, string], all: boolean, at: integer, done: list[string]): list[string] do
+    a = Sys.addr(text)
+    n = byte_size(text)
+    m = stands(a, at, n, parts)
+    if m < 0 do [Sys.text(a + at, n - at) | done] else
+      i = div(m, 4294967296)
+      after_it = i + rem(m, 4294967296)
+      kept = [Sys.text(a + at, i - at) | done]
+      more = [f(Sys.text(a + i, after_it - i)) | kept]
+      if all do swaps(text, parts, f, all, after_it, more) else [Sys.text(a + after_it, n - after_it) | more] end
+    end
+  end
+  # Where the next of the parts stands from i on, times 4294967296, and how
+  # long the longest there is; -1 for nowhere.
+  defp stands(a: integer, i: integer, n: integer, parts: list[string]): integer do
+    k = if i < n do longest_at(a + i, n - i, parts, 0) else 0 end
+    if i >= n do -1 else if k > 0 do i * 4294967296 + k else stands(a, i + 1, n, parts) end end
+  end
+  defp longest_at(p: integer, room: integer, parts: list[string], best: integer): integer do
+    case parts do
+      [] -> best
+      [x | rest] ->
+        k = byte_size(x)
+        longest_at(p, room, rest, if k > best and k <= room and Sys.same(p, Sys.addr(x), k) == 1 do k else best end)
     end
   end
 #: starts_with?/2
@@ -558,6 +630,18 @@
 #: replace/3 form 16 needs Regex.replace/3
   def replace(text: string, pattern: regex, f: fn[list[string], string]): string do
     Regex.replace(pattern, text, f)
+  end
+#: replace_global/4 form 14 needs Regex.replace/4
+  def replace_global(text: string, pattern: regex, replacement: string, options: list[tuple[atom, boolean]]): string do
+    Regex.replace(pattern, text, replacement, options)
+  end
+#: replace_global/4 form 15 needs Regex.replace/4
+  def replace_global(text: string, pattern: regex, f: fn[string, string], options: list[tuple[atom, boolean]]): string do
+    Regex.replace(pattern, text, f, options)
+  end
+#: replace_global/4 form 16 needs Regex.replace/4
+  def replace_global(text: string, pattern: regex, f: fn[list[string], string], options: list[tuple[atom, boolean]]): string do
+    Regex.replace(pattern, text, f, options)
   end
 #: split/2 form 16 needs Regex.split/2
   def split(text: string, pattern: regex): list[string] do

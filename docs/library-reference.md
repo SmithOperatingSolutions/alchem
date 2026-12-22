@@ -247,9 +247,10 @@ true
 
 ```
 is_exception(a) -> boolean
+is_exception(a, Module) -> boolean
 ```
 
-Whether a value is an exception.
+Whether a value is an exception. With a module, whether it is an exception of that one.
 
 ```elixir
 alx> is_exception(%RuntimeError{message: "boom"})
@@ -275,9 +276,10 @@ true
 
 ```
 is_function(a) -> boolean
+is_function(a, integer) -> boolean
 ```
 
-Whether the value is a function, in an expression or a guard. A value's type is settled where it is written, so the answer is too; a union whose variants differ in it (an atom beside a string) is tested in a case, x when is_function(x) -> ..., and is_nil of an atom compares it with nil.
+Whether the value is a function, in an expression or a guard. A value's type is settled where it is written, so the answer is too; a union whose variants differ in it (an atom beside a string) is tested in a case, x when is_function(x) -> ..., and is_nil of an atom compares it with nil. With a number, whether it is a function of so many arguments.
 
 ```elixir
 alx> is_function(&String.length/1)
@@ -323,6 +325,21 @@ Whether the value is a map or a struct, in an expression or a guard. A value's t
 ```elixir
 alx> is_map(%{"a" => 1})
 true
+```
+
+### is_map_key
+
+```
+is_map_key(map[k,v], k) -> boolean
+```
+
+Whether a map or a struct has the key, in an expression or a guard: Map.has_key? by the name guards use.
+
+```elixir
+alx> is_map_key(%{"a" => 1}, "a")
+true
+alx> is_map_key(%{"a" => 1}, "b")
+false
 ```
 
 ### is_nil
@@ -374,9 +391,10 @@ false
 
 ```
 is_struct(a) -> boolean
+is_struct(a, Module) -> boolean
 ```
 
-Whether a value is a struct, a library one such as a Date or one a program declares; a map is not one.
+Whether a value is a struct, a library one such as a Date or one a program declares; a map is not one. With a module, whether it is a struct of that one.
 
 ```elixir
 alx> is_struct(~D[2024-01-01])
@@ -430,9 +448,10 @@ alx> map_size(%{"a" => 1, "b" => 2})
 
 ```
 max(a, a) -> a
+max(option[a], a) -> option[a]
 ```
 
-The greater of two values of one type, by Elixir's order: integers, floats, BigInts, strings, atoms, lists or tuples. An integer beside a float is refused.
+The greater of two values, by Elixir's order: numbers, atoms, tuples, lists and strings, one before the other. An integer beside a float is compared by its value and stays an integer. nil is an atom, so it comes after every number and before every string.
 
 Requires: a has an order.
 
@@ -449,9 +468,10 @@ alx> max(BigInt.new(2) ** 64, 5)
 
 ```
 min(a, a) -> a
+min(option[a], a) -> option[a]
 ```
 
-The lesser of two values of one type, by Elixir's order: integers, floats, BigInts, strings, atoms, lists or tuples. An integer beside a float is refused.
+The lesser of two values, by Elixir's order: numbers, atoms, tuples, lists and strings, one before the other. An integer beside a float is compared by its value and stays an integer. nil is an atom, so it comes after every number and before every string.
 
 Requires: a has an order.
 
@@ -555,6 +575,24 @@ The process running, as a pid of no particular messages: what Registry.keys and 
 ```elixir
 alx> is_pid(self())
 true
+```
+
+### spawn_monitor
+
+```
+spawn_monitor(fn[a]) -> tuple[pid[tuple[]],integer]
+```
+
+Starts a process that runs the function, as spawn does, and gives its pid with the reference of a monitor of it, whose message {:DOWN, reference, :process, pid, reason} comes once it has ended.
+
+```elixir
+alx> {_, ref} = spawn_monitor(fn -> :ok end)
+alx> receive do
+...>   {:DOWN, ^ref, :process, _, reason} -> reason
+...> after
+...>   1000 -> :timeout
+...> end
+:normal
 ```
 
 ### tap
@@ -1117,6 +1155,19 @@ alx> BigInt.min(BigInt.new(-2) ** 65, BigInt.new(5))
 -36893488147419103232
 alx> BigInt.min([BigInt.new(2) ** 64, BigInt.new(1)])
 1
+```
+
+### BigInt.min_max
+
+```
+BigInt.min_max(list[BigInt]) -> tuple[BigInt,BigInt]
+```
+
+The lowest and the highest value of a list: what Enum.min_max is of BigInts. Of an empty list it raises Enum.EmptyError.
+
+```elixir
+alx> BigInt.min_max([BigInt.new(2) ** 64, BigInt.new(3)])
+{3, 18446744073709551616}
 ```
 
 ### BigInt.multiply
@@ -1956,9 +2007,10 @@ Enum.max(enum[a]) -> a
 Enum.max(enum[a], fn[a]) -> a
 Enum.max(enum[a], fn[a,a,boolean]) -> a
 Enum.max(enum[a], fn[a,a,boolean], fn[a]) -> a
+Enum.max(enum[a], Module) -> a
 ```
 
-Returns the greatest element. A two-argument function, when given, takes the place of >= in choosing between two elements. On an empty enumerable it raises Enum.EmptyError, or returns what the given zero-argument function returns.
+Returns the greatest element. A two-argument function, when given, takes the place of >= in choosing between two elements. On an empty enumerable it raises Enum.EmptyError, or returns what the given zero-argument function returns. A module with compare/2, such as Date, gives the latest by its order.
 
 Requires: a has an order.
 
@@ -1977,9 +2029,10 @@ alx> Enum.max(Enum.take([1], 0), fn -> 0 end)
 Enum.max_by(enum[a], fn[a,b]) -> a
 Enum.max_by(enum[a], fn[a,b], fn[b,b,boolean]) -> a
 Enum.max_by(enum[a], fn[a,b], fn[a]) -> a
+Enum.max_by(enum[a], fn[a,b], Module) -> a
 ```
 
-Returns the element for which the function's result is greatest. A two-argument third function compares the results in place of >=. A zero-argument third function supplies the result only when the enumerable is empty, which otherwise raises Enum.EmptyError.
+Returns the element for which the function's result is greatest. A two-argument third function compares the results in place of >=. A zero-argument third function supplies the result only when the enumerable is empty, which otherwise raises Enum.EmptyError. A module with compare/2, such as Date, says which result is greatest.
 
 Requires: b has an order.
 
@@ -2014,9 +2067,10 @@ Enum.min(enum[a]) -> a
 Enum.min(enum[a], fn[a]) -> a
 Enum.min(enum[a], fn[a,a,boolean]) -> a
 Enum.min(enum[a], fn[a,a,boolean], fn[a]) -> a
+Enum.min(enum[a], Module) -> a
 ```
 
-Returns the least element. A two-argument function, when given, takes the place of <= in choosing between two elements. On an empty enumerable it raises Enum.EmptyError, or returns what the given zero-argument function returns.
+Returns the least element. A two-argument function, when given, takes the place of <= in choosing between two elements. On an empty enumerable it raises Enum.EmptyError, or returns what the given zero-argument function returns. A module with compare/2, such as Date, gives the earliest by its order.
 
 Requires: a has an order.
 
@@ -2035,9 +2089,10 @@ alx> Enum.min(Enum.take([1], 0), fn -> 0 end)
 Enum.min_by(enum[a], fn[a,b]) -> a
 Enum.min_by(enum[a], fn[a,b], fn[b,b,boolean]) -> a
 Enum.min_by(enum[a], fn[a,b], fn[a]) -> a
+Enum.min_by(enum[a], fn[a,b], Module) -> a
 ```
 
-Returns the element for which the function's result is least. A two-argument third function compares the results in place of <=. A zero-argument third function supplies the result only when the enumerable is empty, which otherwise raises Enum.EmptyError.
+Returns the element for which the function's result is least. A two-argument third function compares the results in place of <=. A zero-argument third function supplies the result only when the enumerable is empty, which otherwise raises Enum.EmptyError. A module with compare/2, such as Date, says which result is least.
 
 Requires: b has an order.
 
@@ -2052,9 +2107,12 @@ alx> Enum.min_by(Enum.take(["a"], 0), &String.length(&1), fn -> "none" end)
 
 ```
 Enum.min_max(enum[a]) -> tuple[a,a]
+Enum.min_max(enum[a], fn[tuple[a,a]]) -> tuple[a,a]
+Enum.min_max(enum[a], fn[a,a,boolean]) -> tuple[a,a]
+Enum.min_max(enum[a], Module) -> tuple[a,a]
 ```
 
-Returns the least and greatest elements as a tuple; raises Enum.EmptyError on an empty enumerable.
+Returns the least and greatest elements as a tuple; raises Enum.EmptyError on an empty enumerable. A two-argument function says whether one element is below another, and a module with compare/2, such as Date, says it by its order. A zero-argument function gives the result for an empty enumerable.
 
 Requires: a has an order.
 
@@ -2067,9 +2125,12 @@ alx> Enum.min_max([3, 9, 2])
 
 ```
 Enum.min_max_by(enum[a], fn[a,b]) -> tuple[a,a]
+Enum.min_max_by(enum[a], fn[a,b], fn[tuple[a,a]]) -> tuple[a,a]
+Enum.min_max_by(enum[a], fn[a,b], fn[b,b,boolean]) -> tuple[a,a]
+Enum.min_max_by(enum[a], fn[a,b], Module) -> tuple[a,a]
 ```
 
-Returns the elements with the least and greatest function results; raises Enum.EmptyError on an empty enumerable.
+Returns the elements with the least and greatest function results; raises Enum.EmptyError on an empty enumerable. A two-argument third function says whether one result is below another, a module with compare/2, such as Date, says it by its order, and a zero-argument one gives the result for an empty enumerable.
 
 Requires: b has an order.
 
@@ -2084,7 +2145,7 @@ alx> Enum.min_max_by(["ccc", "a", "bb"], &String.length(&1))
 Enum.product(enum[a]) -> a
 ```
 
-Multiplies integers or floats. BigInt elements give a BigInt.
+Multiplies integers or floats. BigInt elements give a BigInt. Integers beside floats are taken as Elixir takes them: the product is a float where one of them is.
 
 Requires: a is an integer or float.
 
@@ -2101,7 +2162,7 @@ alx> Enum.product([18446744073709551616, 2])
 Enum.product_by(enum[a], fn[a,b]) -> b
 ```
 
-Multiplies the function's results.
+Multiplies the function's results. Integers beside floats are taken as Elixir takes them: the product is a float where one of them is.
 
 Requires: b is an integer or float.
 
@@ -2264,9 +2325,11 @@ alx> Enum.slide([:a, :b, :c, :d], 0, 2)
 Enum.sort(enum[a]) -> list[a]
 Enum.sort(enum[a], atom) -> list[a]
 Enum.sort(enum[a], fn[a,a,boolean]) -> list[a]
+Enum.sort(enum[a], Module) -> list[a]
+Enum.sort(enum[a], tuple[atom,Module]) -> list[a]
 ```
 
-Sorts ascending, or by :asc or :desc, or by a function saying whether its first argument may come before its second.
+Sorts ascending, or by :asc or :desc, or by a function saying whether its first argument may come before its second. A module with compare/2, such as Date, orders the values it compares, and {:desc, Date} puts the last of them first.
 
 Requires: a has an order.
 
@@ -2277,6 +2340,8 @@ alx> Enum.sort([3, 1, 2], :desc)
 [3, 2, 1]
 alx> Enum.sort(["pear", "fig", "apple"], &(String.length(&1) <= String.length(&2)))
 ["fig", "pear", "apple"]
+alx> Enum.sort([~D[2026-03-01], ~D[2025-12-31]], Date)
+[~D[2025-12-31], ~D[2026-03-01]]
 ```
 
 ### Enum.sort_by
@@ -2285,9 +2350,11 @@ alx> Enum.sort(["pear", "fig", "apple"], &(String.length(&1) <= String.length(&2
 Enum.sort_by(enum[a], fn[a,b]) -> list[a]
 Enum.sort_by(enum[a], fn[a,b], atom) -> list[a]
 Enum.sort_by(enum[a], fn[a,b], fn[b,b,boolean]) -> list[a]
+Enum.sort_by(enum[a], fn[a,b], Module) -> list[a]
+Enum.sort_by(enum[a], fn[a,b], tuple[atom,Module]) -> list[a]
 ```
 
-Sorts by the function's result, optionally with :asc or :desc, or a sorter for those results. Elements with equal results keep their order.
+Sorts by the function's result, optionally with :asc or :desc, or a sorter for those results. Elements with equal results keep their order. A module with compare/2, such as Date, orders those results, and {:desc, Date} puts the last of them first.
 
 Requires: b has an order.
 
@@ -2366,7 +2433,7 @@ alx> Enum.sum(18446744073709551616..18446744073709551618)
 Enum.sum_by(enum[a], fn[a,b]) -> b
 ```
 
-Adds the function's results.
+Adds the function's results. Integers beside floats are taken as Elixir takes them: the sum is a float where one of them is.
 
 Requires: b is an integer or float.
 
@@ -2593,15 +2660,16 @@ alx> Stream.chunk_every([100, 200, 300, 400], 2, 1) |> Enum.take(2)
 ### Stream.chunk_while
 
 ```
+Stream.chunk_while(enum[a], s, fn[a,s,{:cont, c, s} | {:cont, s} | {:halt, s}], fn[s,{:cont, c, s} | {:cont, s}]) -> stream[c]
 Stream.chunk_while(enum[a], s, fn[a,s,tuple[option[c],s]], fn[s,option[c]]) -> stream[c]
 ```
 
-Lazily splits into chunks under the control of a state. The step function takes an element and the state, and gives {some(chunk), state} to emit a chunk or {none, state} to go on; the final function gives some(chunk) or none for the last state. The :cont and :halt tuples Enum.chunk_while takes are not taken here.
+Lazily splits into chunks under the control of a state, as Enum.chunk_while does: the step function gives {:cont, chunk, state} to emit a chunk, {:cont, state} to go on or {:halt, state} to stop, and the final function {:cont, chunk, state} or {:cont, state} for the last state. Alchem's own {some(chunk), state} and {none, state}, with a final function that gives some(chunk) or none, are taken too.
 
 ```elixir
 alx> Stream.chunk_while(1..7, 0, fn n, total ->
-...>   if total + n >= 6 do {some(total + n), 0} else {none, total + n} end
-...> end, fn total -> if total > 0 do some(total) else none end end) |> Enum.to_list()
+...>   if total + n >= 6, do: {:cont, total + n, 0}, else: {:cont, total + n}
+...> end, fn total -> if total > 0, do: {:cont, total, 0}, else: {:cont, 0} end) |> Enum.to_list()
 [6, 9, 6, 7]
 ```
 
@@ -2902,14 +2970,15 @@ alx> Stream.repeatedly(fn -> "x" end) |> Enum.take(2)
 ### Stream.resource
 
 ```
+Stream.resource(fn[s], fn[s,{items, state} | {:halt, state}], fn[s,b]) -> stream[a]
 Stream.resource(fn[s], fn[s,option[tuple[list[a],s]]], fn[s,b]) -> stream[a]
 ```
 
-Builds a stream from a start function, a next function returning some({items, state}) or none, and a cleanup function that always runs, even when the stream is left early. Elixir's {items, state} and {:halt, state} are not taken.
+Builds a stream from a start function, a next function giving {items, state} to go on or {:halt, state} to stop, and a cleanup function called with the last state when the stream ends, is left early or its next function fails. A failure in what reads the stream ends the program or is rescued without it. Alchem's own some({items, state}) and none are taken too.
 
 ```elixir
-alx> counter = Stream.resource(fn -> 3 end, fn n -> if n == 0 do none else some({[n], n - 1}) end end, fn _ -> 0 end)
-alx> Enum.to_list(counter)
+alx> countdown = Stream.resource(fn -> 3 end, fn n -> if n == 0, do: {:halt, n}, else: {[n], n - 1} end, fn _ -> :ok end)
+alx> Enum.to_list(countdown)
 [3, 2, 1]
 ```
 
@@ -2999,13 +3068,16 @@ alx> Stream.timer(1) |> Enum.to_list()
 ### Stream.transform
 
 ```
+Stream.transform(enum[a], s, fn[a,s,{items, state} | {:halt, state}]) -> stream[b]
+Stream.transform(enum[a], fn[s], fn[a,s,{items, state} | {:halt, state}], fn[s,c]) -> stream[b]
+Stream.transform(enum[a], fn[s], fn[a,s,{items, state} | {:halt, state}], fn[s,{items, state} | {:halt, state}], fn[s,c]) -> stream[b]
 Stream.transform(enum[a], s, fn[a,s,option[tuple[list[b],s]]]) -> stream[b]
 ```
 
-Maps with state: the function returns some({items, state}) to emit and continue, or none to stop. Elixir's {items, state} and {:halt, state} are not taken.
+Maps with state: the function gives {items, state} to emit the items, a list, a range, a map or a set, and go on, or {:halt, state} to stop. A function in the place of the state makes it when the stream is first read, and one after the mapping function is called with the last state once nothing more is read, also where a function given fails or the reader stops early. With a third function between them, that one gives {items, state} for the end of the enumerable. Alchem's own some({items, state}) and none are taken too.
 
 ```elixir
-alx> Stream.transform(1..10, 0, fn n, total -> if total + n > 6 do none else some({[total + n], total + n}) end end) |> Enum.to_list()
+alx> Stream.transform(1..10, 0, fn n, total -> if total + n > 6, do: {:halt, total}, else: {[total + n], total + n} end) |> Enum.to_list()
 [1, 3, 6]
 ```
 
@@ -3013,9 +3085,10 @@ alx> Stream.transform(1..10, 0, fn n, total -> if total + n > 6 do none else som
 
 ```
 Stream.unfold(s, fn[s,option[tuple[a,s]]]) -> stream[a]
+Stream.unfold(s, fn[s,tuple[a,s]]) -> stream[a]
 ```
 
-Generates values from a state: the function returns {value, next_state}, or nil to stop, as Elixir's. Alchem's some({value, next_state}) and none are taken too.
+Generates values from a state: the function returns {value, next_state}, or nil to stop, as Elixir's. Alchem's some({value, next_state}) and none are taken too. A function that never gives nil makes a stream without end.
 
 ```elixir
 alx> Stream.unfold(1, fn n -> if n > 20, do: nil, else: {n, n * 3} end) |> Enum.to_list()
@@ -3786,8 +3859,10 @@ alx> Map.get(%{"a" => 1}, "z", 0)
 ### Map.get_and_update
 
 ```
-Map.get_and_update(map[k,v], k, fn[option[v],tuple[r,option[v]]]) -> tuple[r,map[k,v]]
+Map.get_and_update(map[k,v], k, fn[option[v],tuple[r,v]]) -> tuple[r,map[k,v]]
 Map.get_and_update(map[k,v], k, fn[option[v],:pop]) -> tuple[option[v],map[k,v]]
+Map.get_and_update(map[k,v], k, fn[option[v],tuple[option[v],v] | :pop]) -> tuple[option[v],map[k,v]]
+Map.get_and_update(map[k,v], k, fn[option[v],tuple[r,option[v]]]) -> tuple[r,map[k,v]]
 ```
 
 Passes the value under a key, or nil, to the function, which gives {what to give back, the new value}, or :pop to remove the key and give back its value, as Elixir's; the result is that and the updated map. Alchem's none as the new value removes the key too.
@@ -3804,14 +3879,16 @@ alx> Map.get_and_update(%{"a" => 1}, "a", fn _ -> :pop end)
 ### Map.get_and_update!
 
 ```
-Map.get_and_update!(map[k,v], k, fn[v,tuple[r,option[v]]]) -> tuple[r,map[k,v]]
+Map.get_and_update!(map[k,v], k, fn[v,tuple[r,v]]) -> tuple[r,map[k,v]]
 Map.get_and_update!(map[k,v], k, fn[v,:pop]) -> tuple[v,map[k,v]]
+Map.get_and_update!(map[k,v], k, fn[v,tuple[v,v] | :pop]) -> tuple[v,map[k,v]]
+Map.get_and_update!(map[k,v], k, fn[v,tuple[r,option[v]]]) -> tuple[r,map[k,v]]
 ```
 
-Map.get_and_update for a key that must be there, raising KeyError when it is not; the function is given its value and gives {what to give back, some(new value)}, or :pop to remove the key and give back its value.
+Map.get_and_update for a key that must be there, raising KeyError when it is not; the function is given its value and gives {what to give back, the new value}, or :pop to remove the key and give back its value. Alchem's {what to give back, none} removes the key too, and some(value) is the value.
 
 ```elixir
-alx> Map.get_and_update!(%{"a" => 1}, "a", fn v -> {v, some(v + 1)} end)
+alx> Map.get_and_update!(%{"a" => 1}, "a", fn v -> {v, v + 1} end)
 {1, %{"a" => 2}}
 alx> Map.get_and_update!(%{"a" => 1}, "a", fn _ -> :pop end)
 {1, %{}}
@@ -4274,29 +4351,39 @@ alx> Keyword.get([a: 1], :z, 0)
 ### Keyword.get_and_update
 
 ```
+Keyword.get_and_update(list[tuple[atom,v]], atom, fn[option[v],tuple[r,v]]) -> tuple[r,list[tuple[atom,v]]]
+Keyword.get_and_update(list[tuple[atom,v]], atom, fn[option[v],:pop]) -> tuple[option[v],list[tuple[atom,v]]]
+Keyword.get_and_update(list[tuple[atom,v]], atom, fn[option[v],tuple[option[v],v] | :pop]) -> tuple[option[v],list[tuple[atom,v]]]
 Keyword.get_and_update(list[tuple[atom,v]], atom, fn[option[v],tuple[r,option[v]]]) -> tuple[r,list[tuple[atom,v]]]
 ```
 
-Passes the first value under the key, or nil, to the function, which gives {what to give back, the new value}; none as the new value removes the key. The new value takes the place of the key's pairs, or goes first.
+Passes the first value under the key, or nil, to the function, which gives {what to give back, the new value}, or :pop to remove the first pair of the key and give back its value. Alchem's none as the new value removes it too. The new value takes the place of the key's pairs, or goes first.
 
 ```elixir
 alx> Keyword.get_and_update([a: 1, b: 2], :a, fn current -> {current, 5} end)
 {1, [a: 5, b: 2]}
 alx> Keyword.get_and_update([a: 1], :z, fn current -> {current, 5} end)
 {nil, [z: 5, a: 1]}
+alx> Keyword.get_and_update([a: 1, b: 2], :a, fn _ -> :pop end)
+{1, [b: 2]}
 ```
 
 ### Keyword.get_and_update!
 
 ```
+Keyword.get_and_update!(list[tuple[atom,v]], atom, fn[v,tuple[r,v]]) -> tuple[r,list[tuple[atom,v]]]
+Keyword.get_and_update!(list[tuple[atom,v]], atom, fn[v,:pop]) -> tuple[v,list[tuple[atom,v]]]
+Keyword.get_and_update!(list[tuple[atom,v]], atom, fn[v,tuple[v,v] | :pop]) -> tuple[v,list[tuple[atom,v]]]
 Keyword.get_and_update!(list[tuple[atom,v]], atom, fn[v,tuple[r,option[v]]]) -> tuple[r,list[tuple[atom,v]]]
 ```
 
-Keyword.get_and_update for a key that must be there, raising KeyError when it is not; the function is given its value and gives {what to give back, some(new value)}, or none as the new value to remove the key.
+Keyword.get_and_update for a key that must be there, raising KeyError when it is not; the function is given its value and gives {what to give back, the new value}, or :pop to remove the key and give back its value. Alchem's {what to give back, none} removes the key too, and some(value) is the value.
 
 ```elixir
-alx> Keyword.get_and_update!([a: 1, b: 2], :a, fn v -> {v, some(v * 10)} end)
+alx> Keyword.get_and_update!([a: 1, b: 2], :a, fn v -> {v, v * 10} end)
 {1, [a: 10, b: 2]}
+alx> Keyword.get_and_update!([a: 1, b: 2], :a, fn _ -> :pop end)
+{1, [b: 2]}
 ```
 
 ### Keyword.get_lazy
@@ -5357,12 +5444,17 @@ true
 
 ```
 String.replace(string, string, string) -> string
+String.replace(string, list[string], string) -> string
+String.replace(string, string, fn[string,string]) -> string
+String.replace(string, list[string], fn[string,string]) -> string
 String.replace(string, regex, string) -> string
 String.replace(string, regex, fn[string,string]) -> string
 String.replace(string, regex, fn[list[string],string]) -> string
+String.replace(string, string, string, global: boolean) -> string
+String.replace(string, regex, string, global: boolean) -> string
 ```
 
-Replaces every occurrence of a text, or every match of a regular expression. For a regular expression \\1 in the replacement inserts a group, and the replacement may be a function, as Regex.replace takes one.
+Replaces every occurrence of a text, or every match of a regular expression. For a regular expression \\1 in the replacement inserts a group, and the replacement may be a function, as Regex.replace takes one. A list of texts replaces each of them, the longest where several stand at one place. A function gives what stands in the place of each text it is given. With global: false the first alone is replaced.
 
 ```elixir
 alx> String.replace("a-b-c", "-", "+")
@@ -5371,6 +5463,8 @@ alx> String.replace("a1b22c", ~r/\d+/, "#")
 "a#b#c"
 alx> String.replace("a1b22c", ~r/\d+/, fn digits -> "<" <> digits <> ">" end)
 "a<1>b<22>c"
+alx> String.replace("a.b.c", ".", "-", global: false)
+"a-b.c"
 ```
 
 ### String.replace_invalid
@@ -5823,9 +5917,12 @@ alx> Regex.opts(~r/a/im)
 Regex.replace(regex, string, string) -> string
 Regex.replace(regex, string, fn[string,string]) -> string
 Regex.replace(regex, string, fn[list[string],string]) -> string
+Regex.replace(regex, string, string, global: boolean) -> string
+Regex.replace(regex, string, fn[string,string], global: boolean) -> string
+Regex.replace(regex, string, fn[list[string],string], global: boolean) -> string
 ```
 
-Replaces every match; \\1 in the replacement inserts a group. The replacement may instead be a function of the match, or, when its parameter is declared list[string], of the match followed by its groups as Regex.run gives them.
+Replaces every match; \\1 in the replacement inserts a group. The replacement may instead be a function of the match, or, when its parameter is declared list[string], of the match followed by its groups as Regex.run gives them. With global: false the first match alone is replaced.
 
 ```elixir
 alx> Regex.replace(~r/\d/, "a1b2", "#")
@@ -8333,7 +8430,7 @@ alx> Calendar.strftime(~N[2026-03-05 09:04:05], "%j %q %u %a %b %%")
 
 ## Duration
 
-An amount of time per unit, for shifting dates and times: Duration.months(1), Duration.new!(month: 1, day: 10), Duration.add(...). Each unit holds a signed 64-bit integer: arithmetic or parsing past it raises, where Elixir's grows.
+An amount of time per unit, for shifting dates and times: Duration.months(1), Duration.new!(month: 1, day: 10), Duration.add(...). Each unit holds a signed 64-bit integer: arithmetic or parsing past it raises, where Elixir's grows. %Duration{hour: 1} is one whose other units are 0.
 
 ### Duration.add
 
@@ -9105,6 +9202,7 @@ true
 ```
 File.open(string, list[atom]) -> result[file,atom]
 File.open(string, list[atom], fn[file,a]) -> result[a,atom]
+File.open(string) -> result[file,string]
 ```
 
 Opens a file with modes: :read (the default), :write (from empty), :append, :exclusive (only a new file), with :utf8 and :binary accepted: {:ok, file}, or {:error, reason}. The file belongs to the process that opened it and closes when it ends. Given a function, the file is passed to it and closed afterwards, and the result is {:ok, what the function gives}.
@@ -9126,6 +9224,7 @@ alx> File.open("no/such/dir/x", [:read])
 ```
 File.open!(string, list[atom]) -> file
 File.open!(string, list[atom], fn[file,a]) -> a
+File.open!(string) -> file
 ```
 
 File.open that raises File.Error when the file cannot be opened: the file, or what the function gives.
@@ -10041,15 +10140,16 @@ alx> System.at_exit(fn status -> IO.puts("bye #{status}") end)
 
 ```
 System.cmd(string, enum[string]) -> tuple[string,integer]
+System.cmd(string, enum[string], cd: string, env: list[tuple[string,option[string]]], stderr_to_stdout: boolean) -> tuple[string,integer]
 System.cmd(string, enum[string], list[tuple[atom,string]]) -> tuple[string,integer]
 ```
 
-Runs a program with arguments and returns what it wrote to standard output with its exit status. The options are cd: for its directory, env: for a variable as NAME=value, and stderr_to_stdout: "true" to have what it wrote to standard error too. A program that cannot be started raises.
+Runs a program with arguments and returns what it wrote to standard output with its exit status. The options are Elixir's cd: for its directory, env: for the names and values of variables, a value nil taking one away, and stderr_to_stdout: true to have what it wrote to standard error too. A variable may be written as "NAME=value" too. A program that cannot be started raises.
 
 ```elixir
 alx> System.cmd("echo", ["hello"])
 {"hello\n", 0}
-alx> System.cmd("sh", ["-c", "echo $GREETING; exit 3"], env: "GREETING=hi")
+alx> System.cmd("sh", ["-c", "echo $GREETING; exit 3"], env: [{"GREETING", "hi"}])
 {"hi\n", 3}
 ```
 
@@ -10329,9 +10429,10 @@ true
 
 ```
 System.shell(string) -> tuple[string,integer]
+System.shell(string, cd: string, env: list[tuple[string,option[string]]], stderr_to_stdout: boolean) -> tuple[string,integer]
 ```
 
-Runs a command line through the system's shell (sh -c, or cmd /c on Windows): what it wrote to standard output and its exit status.
+Runs a command line through the system's shell (sh -c, or cmd /c on Windows): what it wrote to standard output and its exit status. The options are System.cmd's.
 
 ```elixir
 alx> System.shell("echo hi; exit 3")
@@ -10452,7 +10553,7 @@ true
 
 ## URI
 
-Addresses: the URI struct that URI.parse and URI.new read and URI.to_string writes, merging and appending to one, percent-encoding and query strings.
+Addresses: the URI struct that URI.parse and URI.new read and URI.to_string writes, merging and appending to one, percent-encoding and query strings. %URI{host: "a.com"} is one whose other fields are nil.
 
 ### URI.append_path
 
@@ -11174,10 +11275,11 @@ alx> Logger.log(:notice, "from the docs")
 
 ```
 Logger.metadata(list[tuple[atom,string]]) -> :ok
+Logger.metadata(list[tuple[atom,option[string]]]) -> :ok
 Logger.metadata() -> list[tuple[atom,string]]
 ```
 
-Adds name: value pairs to the calling process's metadata, which goes with every message it logs; without arguments, the metadata so far. A key given again takes its new value, and the pairs come in the order of their keys.
+Adds name: value pairs to the calling process's metadata, which goes with every message it logs; without arguments, the metadata so far. A key given again takes its new value, and the pairs come in the order of their keys. A key given nil is taken away.
 
 ```elixir
 alx> Logger.metadata(request_id: "r1")
@@ -11218,6 +11320,25 @@ Stops sending messages to a handler; false when there is none by that name.
 ```elixir
 alx> Logger.remove_handler(:never_added)
 false
+```
+
+### Logger.reset_metadata
+
+```
+Logger.reset_metadata() -> :ok
+Logger.reset_metadata(list[tuple[atom,string]]) -> :ok
+Logger.reset_metadata(list[tuple[atom,option[string]]]) -> :ok
+```
+
+Takes away all of the calling process's metadata, and with name: value pairs keeps those in its place.
+
+```elixir
+alx> Logger.metadata(user: "ada")
+:ok
+alx> Logger.reset_metadata(request: "r1")
+:ok
+alx> Logger.metadata()
+[request: "r1"]
 ```
 
 ### Logger.warning
@@ -11773,7 +11894,7 @@ true
 
 ## Process
 
-Lightweight processes with typed mailboxes, links, monitors, timers and registered names.
+Lightweight processes with typed mailboxes, links, monitors, timers and registered names. monitor, link, unlink, alive? and exit take what Agent, GenServer, Task and Supervisor start as well, which are pids in Elixir.
 
 ### Process.alive
 
@@ -12234,7 +12355,7 @@ false
 Process.whereis(atom) -> option[pid[a]]
 ```
 
-Finds a process of this node by name, or gives nil. The message type comes from the annotation and must be the one the name was registered with.
+Finds a process of this node by name, or gives nil. The message type comes from the annotation and must be the one the name was registered with. Without one it is the process of any kind that has the name, a server or an agent too, as a pid of no particular messages.
 
 ```elixir
 alx> me: pid[integer] = Process.self(4)
@@ -12864,9 +12985,16 @@ Stops the server with the reason, :normal unless given, after its terminate has 
 
 ```
 GenServer.whereis(Module) -> option[Module.server]
+GenServer.whereis(atom) -> option[Module.server]
+GenServer.whereis(tuple[atom,Registry,tuple[atom,k]]) -> option[Module.server]
 ```
 
-The server registered under the module's name, or nil when none is running.
+The server registered under the module's name, or nil when none is running. Of a name written as an atom, :name, or {:via, Registry, {registry, key}}, the server the program starts under it.
+
+```elixir
+alx> GenServer.whereis(:nobody)
+nil
+```
 
 ## Server
 
@@ -13539,9 +13667,10 @@ alx> {spec.id, spec.restart}
 Agent.get(atom, fn[s,r]) -> r
 Agent.get(agent[s], fn[s,r]) -> r
 Agent.get(agent[s], fn[s,r], integer) -> r
+Agent.get(atom, fn[s,r], integer) -> r
 ```
 
-Runs the function on the state inside the agent and returns its result. A last argument waits that many milliseconds instead of 5 seconds.
+Runs the function on the state inside the agent and returns its result. A last argument waits that many milliseconds instead of 5 seconds. A name given with it is an atom written out, of an agent the program starts under that name.
 
 ```elixir
 alx> {:ok, counter} = Agent.start(fn -> 41 end)
@@ -13557,6 +13686,7 @@ alx> Agent.stop(counter)
 Agent.get_and_update(atom, fn[s,tuple[r,s]]) -> r
 Agent.get_and_update(agent[s], fn[s,tuple[r,s]]) -> r
 Agent.get_and_update(agent[s], fn[s,tuple[r,s]], integer) -> r
+Agent.get_and_update(atom, fn[s,tuple[r,s]], integer) -> r
 ```
 
 The function returns {reply, next_state}: one step that reads and changes the state.
@@ -13612,13 +13742,21 @@ alx> Agent.get(:doc_agent, fn(n: integer): integer do n + 1 end)
 
 ```
 Agent.stop(agent[s]) -> atom
+Agent.stop(atom) -> atom
+Agent.stop(agent[s], atom) -> atom
+Agent.stop(atom, atom) -> atom
+Agent.stop(agent[s], atom, integer) -> atom
+Agent.stop(atom, atom, integer) -> atom
 ```
 
-Stops the agent: :ok. An agent that is no longer running cannot be stopped, which raises.
+Stops the agent: :ok. An agent that is no longer running cannot be stopped, which raises. A second argument is the reason it ends with, :normal where none is given, which a monitor of it reports. A third waits that many milliseconds for the end instead of without limit.
 
 ```elixir
 alx> {:ok, counter} = Agent.start(fn -> 0 end)
 alx> Agent.stop(counter)
+:ok
+alx> Agent.start(fn -> 0 end, name: :doc_stopped)
+alx> Agent.stop(:doc_stopped)
 :ok
 ```
 
@@ -13628,6 +13766,7 @@ alx> Agent.stop(counter)
 Agent.update(atom, fn[s,s]) -> atom
 Agent.update(agent[s], fn[s,s]) -> atom
 Agent.update(agent[s], fn[s,s], integer) -> atom
+Agent.update(atom, fn[s,s], integer) -> atom
 ```
 
 Replaces the state with the function's result, waiting until it is done: :ok.
@@ -15344,15 +15483,40 @@ alx> IO.ANSI.font_9()
 
 ```
 IO.ANSI.format(list[tuple[atom,string]], boolean) -> string
+IO.ANSI.format(list[atom | string | integer], boolean) -> string
+IO.ANSI.format(string, boolean) -> string
+IO.ANSI.format(list[list[atom | string | integer]], boolean) -> string
+IO.ANSI.format(list[tuple[atom,string]]) -> string
+IO.ANSI.format(list[atom | string | integer]) -> string
+IO.ANSI.format(string) -> string
+IO.ANSI.format(list[list[atom | string | integer]]) -> string
 ```
 
-Joins the parts, given as name: text pairs: text: is written as it is, and any other name, such as red: or reset:, puts its escape sequence there, with a reset at the end. With false the sequences are left out, for output that is not a terminal.
+Joins Elixir's list of names, strings and characters, [:red, "alert"], each name as its escape sequence, with a reset at the end where there was a name. It may be a list of such lists instead. A list that holds names or texts beside lists is refused. With false the sequences are left out; without the second argument that is asked of IO.ANSI.enabled?(). Alchem also takes name: text pairs, where text: is written as it is and the text beside any other name is not.
 
 ```elixir
-alx> IO.ANSI.format([red: "", text: "alert"], false)
+alx> IO.ANSI.format([:red, "alert"], true)
+"\e[31malert\e[0m"
+alx> IO.ANSI.format([:red, "alert"], false)
 "alert"
-alx> IO.ANSI.format([bright: "", text: "x"], true)
-"\e[1mx\e[0m"
+```
+
+### IO.ANSI.format_fragment
+
+```
+IO.ANSI.format_fragment(list[atom | string | integer], boolean) -> string
+IO.ANSI.format_fragment(string, boolean) -> string
+IO.ANSI.format_fragment(list[list[atom | string | integer]], boolean) -> string
+IO.ANSI.format_fragment(list[atom | string | integer]) -> string
+IO.ANSI.format_fragment(string) -> string
+IO.ANSI.format_fragment(list[list[atom | string | integer]]) -> string
+```
+
+As IO.ANSI.format, with no reset at the end.
+
+```elixir
+alx> IO.chardata_to_string(IO.ANSI.format_fragment([:red, "alert"], true))
+"\e[31malert"
 ```
 
 ### IO.ANSI.framed
@@ -15929,12 +16093,15 @@ alx> IO.ANSI.yellow_background()
 
 ## Range
 
-Ranges of integers, first..last//step: a Range struct with first, last and step, and an enumerable of its integers. A range written where a stream is expected is that stream. A bound or step that is a BigInt makes a BigInt.Range, which Enum, in, Range.size and Range.to_list take as they take a Range, and inspect writes as a struct of its three fields.
+Ranges of integers, first..last//step: a Range struct with first, last and step, and an enumerable of its integers. A range written where a stream is expected is that stream. A bound or step that is a BigInt makes a BigInt.Range, which Enum, in and Range's functions take as they take a Range, and inspect writes as a struct of its three fields.
 
 ### Range.disjoint?
 
 ```
 Range.disjoint?(Range, Range) -> boolean
+Range.disjoint?(BigInt.Range, BigInt.Range) -> boolean
+Range.disjoint?(BigInt.Range, Range) -> boolean
+Range.disjoint?(Range, BigInt.Range) -> boolean
 ```
 
 Reports whether two ranges hold no integer in common.
@@ -15972,6 +16139,8 @@ alx> Range.new(18446744073709551616, 18446744073709551618) |> Enum.to_list()
 
 ```
 Range.shift(Range, integer) -> Range
+Range.shift(BigInt.Range, BigInt) -> BigInt.Range
+Range.shift(Range, BigInt) -> BigInt.Range
 ```
 
 Moves a range by a number of its steps.
@@ -16005,6 +16174,7 @@ alx> Range.size(1..36893488147419103232)
 
 ```
 Range.split(Range, integer) -> tuple[Range,Range]
+Range.split(BigInt.Range, BigInt) -> tuple[BigInt.Range,BigInt.Range]
 ```
 
 Splits a range after a number of its integers, or before the last of them for a negative number.
@@ -16533,9 +16703,10 @@ DynamicSupervisor.start_link(Module, a) -> GenServer.on_start[Supervisor.supervi
 DynamicSupervisor.start_link(Module, a, name: Module) -> GenServer.on_start[Supervisor.supervisor]
 DynamicSupervisor.start_link() -> dynamic_supervisor
 DynamicSupervisor.start_link(list[tuple[atom,integer]]) -> dynamic_supervisor
+DynamicSupervisor.start_link(max_children: integer) -> GenServer.on_start[Supervisor.supervisor]
 ```
 
-Starts a supervisor with no children. Given strategy: or name: among its options (strategy, max_children, max_restarts, max_seconds, name), or a module that uses DynamicSupervisor and its init argument, it is Elixir's: {:ok, supervisor}. Given no options, or numbers alone (max_children:, max_restarts:, max_seconds:), it is the classic one, and gives the supervisor itself. Either gives up, stopping its children, after more than max_restarts restarts within max_seconds: 3 within 5 unless the options say otherwise. With max_children: it runs at most that many children at once, and start_child refuses those beyond them.
+Starts a supervisor with no children. Given options as Elixir writes them, max_children: 2 (strategy, max_children, max_restarts, max_seconds, name), or a module that uses DynamicSupervisor and its init argument, it is Elixir's: {:ok, supervisor}. Given no options, or numbers alone in brackets, [max_children: 2], it is the classic one, and gives the supervisor itself. Either gives up, stopping its children, after more than max_restarts restarts within max_seconds: 3 within 5 unless the options say otherwise. With max_children: it runs at most that many children at once, and start_child refuses those beyond them.
 
 ```elixir
 alx> {:ok, sup} = DynamicSupervisor.start_link(strategy: :one_for_one)
