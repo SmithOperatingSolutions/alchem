@@ -206,7 +206,7 @@ defmodule NativeProcesses do
   # failure is named. library/Process.alc holds the two functions.
   def ac_receives(source: bytes): bytes do
     size = Enum.count(source)
-    if ac_seek(source,0,size,b[95,114,101,99,101,105,118,101]) < 0 do source else ac_rewritten(source,0,size) end
+    if ac_seek(source,0,size,b[95,114,101,99,101,105,118,101]) < 0 do source else ac_rewritten(source,0,size,0) end
   end
   # The first place at or after first, before stop, where word stands; -1.
   def ac_seek(source: bytes, first: integer, stop: integer, word: bytes): integer do
@@ -228,16 +228,26 @@ defmodule NativeProcesses do
     value = byte_at(source,pos-1)
     if pos <= 0 do 1 else if value == 10 do 1 else if (value-32)*(value-9) != 0 do 0 else ac_leading(source,pos-1) end end end
   end
-  def ac_rewritten(source: bytes, from: integer, size: integer): bytes do
+  # Where the first word or sign of the program at or after target starts,
+  # read from at, where one does: past target where that stands in a string
+  # or a comment, which holds no statement.
+  def ac_reached(source: bytes, at: integer, target: integer): integer do
+    start = nc_start(source,at)
+    if start < 0 do Enum.count(source) else if start >= target do start else ac_reached(source,nc_end(source,start),target) end end
+  end
+  # walk: where a word or a sign starts, up to which the program was read.
+  def ac_rewritten(source: bytes, from: integer, size: integer, walk: integer): bytes do
     hit = ac_seek(source,from,size,b[95,114,101,99,101,105,118,101])
     start = hit-6
     kind = if hit < 6 do 0 else if nc_word_at(source,start,b[97,115,115,101,114,116],0) == 1 do 1 else if nc_word_at(source,start,b[114,101,102,117,116,101],0) == 1 do 2 else 0 end end end
     past = if byte_at(source,hit+8) == 100 do 1 else 0 end
     open = hit+8+past
-    made = if kind == 0 do b[] else if byte_at(source,open) != 40 do b[] else if ac_leading(source,start) == 0 do b[] else ac_statement_text(source,start,open+1,b[kind,past]) end end end
+    leads = if kind == 0 do 0 else if byte_at(source,open) != 40 do 0 else ac_leading(source,start) end end
+    reached = if leads == 0 do walk else ac_reached(source,walk,start) end
+    made = if leads == 0 do b[] else if reached != start do b[] else ac_statement_text(source,start,open+1,b[kind,past]) end end
     if hit < 0 do nc_slice(source,from,size) else
-      if Enum.count(made) == 0 do Enum.concat(nc_slice(source,from,hit+8),ac_rewritten(source,hit+8,size)) else
-        nc_join(nc_slice(source,from,start),nc_slice(made,4,Enum.count(made)),ac_rewritten(source,nc_long(made,0),size))
+      if Enum.count(made) == 0 do Enum.concat(nc_slice(source,from,hit+8),ac_rewritten(source,hit+8,size,reached)) else
+        nc_join(nc_slice(source,from,start),nc_slice(made,4,Enum.count(made)),ac_rewritten(source,nc_long(made,0),size,nc_long(made,0)))
       end
     end
   end
