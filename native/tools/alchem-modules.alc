@@ -616,13 +616,20 @@ defmodule AlchemModules do
               # (A field of what a call gives, its function called,
               # hd(fs).run.(x), is bracketed: AlchemLexer.fields_called.)
               # (Each step given what the one before lexed, kept.)
-              {text1, kept1} = AlchemLexer.formed_kept(AlchemTagged.received_bindings(receives_bracketed(text0)), AlchemLexer.unscanned())
+              {text1, kept1} = AlchemLexer.formed_kept(AlchemTagged.received_bindings(if String.contains?(text0, "_receive") do AlchemLexer.outside_texts(text0, fn(t: string): string do receives_bracketed(t) end) else text0 end), AlchemLexer.unscanned())
               {text2, kept2} = AlchemLexer.nil_elsed_kept(text1, kept1)
               {text3, kept3} = AlchemLexer.semicolon_defined_kept(text2, kept2)
               {text4, kept4} = AlchemLexer.atoms_quoted_kept(text3, kept3)
               {text, kept} = options_renamed_kept(native_text(AlchemLexer.fields_called(text4)), String.ends_with?(p, ".exs"), kept4)
               extra = imported_dotted(text, p, given)
-              ok({agent_used(operated(ported(siblings_imported(if String.ends_with?(p, ".exs") do tailed(mains_renamed(dotted_with(nested(expanded(text)), extra))) else dotted_with(nested(expanded(text)), extra) end, Path.dirname(p), given)))), kept})
+              # (These read and write the text by its look: none of them
+              # sees what a string or a comment says, outside_texts, but
+              # the one that reads the files an import names.)
+              script = String.ends_with?(p, ".exs")
+              moduled = AlchemLexer.outside_texts(text, fn(t: string): string do
+                if script do tailed(mains_renamed(dotted_with(nested(expanded(t)), extra))) else dotted_with(nested(expanded(t)), extra) end
+              end)
+              ok({AlchemLexer.outside_texts(siblings_imported(moduled, Path.dirname(p), given), fn(t: string): string do agent_used(operated(ported(t))) end), kept})
             error(why) -> error(why)
           end
         error(why) -> error(why)
@@ -671,7 +678,10 @@ defmodule AlchemModules do
   # are the module written once for each name: the first where the for
   # is, its lines where they were, and the others after the file's last
   # line. A for that is not written so is left as it is.
-  def expanded(text: string): string do
+  def expanded(whole: string): string do
+    if not String.contains?(whole, "\nfor ") and not String.starts_with?(whole, "for ") do whole else AlchemLexer.outside_texts(whole, fn(t: string): string do expanded_code(t) end) end
+  end
+  def expanded_code(text: string): string do
     if not String.contains?(text, "\nfor ") and not String.starts_with?(text, "for ") do text else
       lines = String.split(text, "\n")
       case Enum.find(Enum.with_index(lines), fn {line, i} -> module_for(lines, line, i) != none end) do
@@ -720,7 +730,10 @@ defmodule AlchemModules do
   # A script of no module, as Elixir runs one (file.exs): statements
   # alone, which the file's main makes. It reads as a module Main whose
   # main holds them, each on its line.
-  def script?(text: string): boolean do
+  # (What a string or a comment says makes no file a script or a module:
+  # AlchemLexer.code_of, here and in tailed?.)
+  def script?(whole: string): boolean do
+    text = AlchemLexer.code_of(whole)
     spans(text) == [] and Enum.any?(String.split(text, "\n"), fn line -> code_line?(line) end) and not String.contains?(text, "defmodule ")
   end
   def code_line?(line: string): boolean do
@@ -741,7 +754,12 @@ defmodule AlchemModules do
   # The same with the names of several parts that the files this one
   # imports define (imported_dotted): Tui.Canvas, defined in canvas.alc, is
   # one word where main.alc calls it too.
-  def dotted_with(text: string, extra: list[string]): string do
+  # (This, nested and expanded read the text by its look, and each keeps
+  # what a string or a comment holds from it: AlchemLexer.outside_texts.)
+  def dotted_with(whole: string, extra: list[string]): string do
+    if not String.contains?(whole, "defmodule ") do whole else AlchemLexer.outside_texts(whole, fn(t: string): string do dotted_code(t, extra) end) end
+  end
+  def dotted_code(text: string, extra: list[string]): string do
     if not String.contains?(text, "defmodule ") do text else
       lines = String.split(text, "\n")
       names = Enum.uniq(defined_dotted(lines) ++ extra)
@@ -781,6 +799,14 @@ defmodule AlchemModules do
       _ -> []
     end
   end
+  # The lines of a text, "" for each but those of the code that start with
+  # defmodule or import: a line of a string that reads so is none.
+  def headed_lines(text: string): list[string] do
+    Enum.map(Enum.zip(String.split(text, "\n"), String.split(AlchemLexer.code_of(text), "\n")), fn {line, code} ->
+      word = String.trim_leading(code)
+      if String.starts_with?(word, "defmodule ") or String.starts_with?(word, "import ") do line else "" end
+    end)
+  end
   # The modules of several parts a file's lines define.
   def defined_dotted(lines: list[string]): list[string] do
     Enum.flat_map(lines, fn line ->
@@ -795,14 +821,14 @@ defmodule AlchemModules do
   def imported_dotted(text: string, path: string, read: fn[string, result[string, string]]): list[string] do
     if not String.contains?(text, "import \"") do [] else
       dir = Path.dirname(path)
-      Enum.uniq(Enum.flat_map(String.split(text, "\n"), fn line -> import_dotted(line, dir, read) end))
+      Enum.uniq(Enum.flat_map(headed_lines(text), fn line -> import_dotted(line, dir, read) end))
     end
   end
   def import_dotted(line: string, dir: string, read: fn[string, result[string, string]]): list[string] do
     case Regex.run(~r/^\s*import "([^"]+\.(alc|exs))"/, line) do
       some([_, target | _]) ->
         case read.(if rooted_import?(target) do target else Path.join(dir, target) end) do
-          ok(other) -> defined_dotted(String.split(nested(expanded(other)), "\n"))
+          ok(other) -> defined_dotted(headed_lines(nested(expanded(other))))
           error(_) -> []
         end
       _ -> []
@@ -816,7 +842,7 @@ defmodule AlchemModules do
   def siblings_imported(text: string, dir: string, read: fn[string, result[string, string]]): string do
     if not String.contains?(text, "import \"") do text else
       lines = String.split(text, "\n")
-      {added, _} = Enum.reduce(Enum.with_index(lines), {%{}, -1}, fn {line, i}, {sofar, opened} -> sibling_step(line, i, sofar, opened, text, dir, read) end)
+      {added, _} = Enum.reduce(Enum.with_index(headed_lines(text)), {%{}, -1}, fn {line, i}, {sofar, opened} -> sibling_step(line, i, sofar, opened, text, dir, read) end)
       if added == %{} do text else
         Enum.join(Enum.map(Enum.with_index(lines), fn {line, i} -> line <> Map.get(added, i, "") end), "\n")
       end
@@ -967,7 +993,10 @@ defmodule AlchemModules do
   # do ... end ... end: Elixir's Library.Book, which the outer module names
   # Book. It is given as a module of its own after the outer one (its lines
   # left blank where it was), Book in the outer module as Library.Book.
-  def nested(text: string): string do
+  def nested(whole: string): string do
+    if not String.contains?(whole, "  defmodule ") do whole else AlchemLexer.outside_texts(whole, fn(t: string): string do nested_code(t) end) end
+  end
+  def nested_code(text: string): string do
     if not String.contains?(text, "  defmodule ") do text else
       lines = String.split(text, "\n")
       tops = Enum.filter(spans(text), fn {name, _, _} -> not wrapped?(name) end)
@@ -1738,13 +1767,15 @@ defmodule AlchemModules do
   # They read as the main of one more module, which starts where the last
   # module ends, so that each statement after it stays on its line; those
   # before it (seldom more than a call or two) are made first.
-  def tailed?(text: string): boolean do
+  def tailed?(whole: string): boolean do
+    text = AlchemLexer.code_of(whole)
     all = spans(text)
     lines = String.split(text, "\n")
     outside = Enum.any?(Enum.with_index(lines), fn {line, i} -> code_line?(line) and not required?(String.trim(line)) and not Enum.any?(all, fn {_, a, b} -> i + 1 >= a and i + 1 <= b end) end)
     all != [] and outside and not Enum.any?(lines, fn l -> entry_line?(String.trim(l)) end) and Enum.all?(all, fn {_, _, last} -> closing?(Enum.at(lines, last - 1, "")) end)
   end
-  def tailed(text: string): string do
+  def tailed(whole: string): string do AlchemLexer.outside_texts(whole, fn(t: string): string do tailed_code(t) end) end
+  def tailed_code(text: string): string do
     if not tailed?(text) do text else
       all = spans(text)
       lines = String.split(text, "\n")

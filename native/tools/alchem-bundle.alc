@@ -87,6 +87,12 @@ defmodule Bundler do
     text |> blanks() |> String.split(" ") |> Enum.filter(&(&1 != ""))
   end
 
+  # What a line starts with that stands in a string though it reads as an
+  # import or a def, where who gives the text says so
+  # (AlchemLexer.lines_held): it is written as it is, without the mark.
+  def held_mark(): string do "\x02\x03held:" end
+  def held_line?(line: string): boolean do String.starts_with?(line, "\x02\x03held:") end
+
   # The target of an import line: optional blanks, import, blanks, a quoted
   # path, optional blanks. "" for any other line.
   def import_target(line: string): string do
@@ -352,8 +358,9 @@ defmodule Bundler do
   end
 
   def parse(text: string, real: string, root: string, stack: string, state: tuple[list[string], map[string, string], map[string, string], map[string, string], map[string, string], map[string, string]], read: fn[string, result[string, string]]): result[tuple[list[string], map[string, string], map[string, string], map[string, string], map[string, string], map[string, string]], string] do
-    lines = String.split(text, "\n")
-    body = lines |> Enum.map(fn line -> if import_target(line) == "" do elem(inline_imports(line), 0) else "" end end) |> Enum.join("\n")
+    written = String.split(text, "\n")
+    lines = written |> Enum.map(fn line -> if held_line?(line) do "" else line end end)
+    body = written |> Enum.map(fn line -> if held_line?(line) do String.slice(line, String.length(held_mark()), String.length(line)) else if import_target(line) == "" do elem(inline_imports(line), 0) else "" end end end) |> Enum.join("\n")
     targets = (lines |> Enum.map(&import_target/1) |> Enum.filter(&(&1 != ""))) ++ Enum.flat_map(lines, fn line -> elem(inline_imports(line), 1) end)
     parts = split_module(body)
     name = elem(parts, 0)
