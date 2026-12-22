@@ -148,7 +148,8 @@ def slowed(command, base, env):
     """Twelve programs at once with each of CALLS held up: every line is
     there. And one program that takes longer to write than the others wait
     for it: they give up and change nothing, and it loses nothing."""
-    strace = shutil.which('strace')
+    # (Windows has other programs of that name.)
+    strace = shutil.which('strace') if sys.platform == 'linux' else None
     if not strace:
         return 0
 
