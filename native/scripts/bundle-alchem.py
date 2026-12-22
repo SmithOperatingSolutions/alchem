@@ -23,8 +23,8 @@ cache (ALCHEM_CACHE, else alchem in the user's cache directory: the packages
 bundler does not download. Files of a package import each other with
 relative paths that stay inside it, and a program uses one version of a
 package. `alchem.lock` beside the entry file records each package's content
-hash as the pinned compiler writes it; `--locked` fails instead of updating
-it.
+hash. The lock is of every entry in its folder: an entry adds the packages it
+lacks and leaves its other lines; `--locked` fails instead of updating it.
 
 Errors mirror the pinned compiler's rules: missing files, import cycles,
 duplicate module names, imported modules that define main and files over
@@ -77,29 +77,34 @@ def remote(target):
 
 
 def sync_lock(entry_lexical,packages,locked):
-    """Check the packages against alchem.lock beside the entry and bring it up to date."""
-    path=directory(entry_lexical)+LOCK
-    try:old=Path(path).read_text()
-    except OSError:old=''
-    recorded={};modules=[]
+    """Check the packages against alchem.lock beside the entry and add those it
+    lacks (one program at a time: tools/alchem-bundle.alc keeps several that
+    write at once apart)."""
+    if not packages:return
+    path=Path(directory(entry_lexical)+LOCK)
+    old=path.read_bytes().decode() if path.exists() else ''
+    recorded={}
     for number,line in enumerate(old.split('\n')):
         fields=line.split()
         if not fields or line.startswith('#'):continue
-        if len(fields)==4 and fields[0]=='package':recorded[fields[1]+' '+fields[2]]=fields[3]
-        elif len(fields)==4 and fields[0]=='module':modules.append(' '.join(fields[1:]))
-        else:raise BundleError(f'{LOCK}:{number+1}: unrecognized line')
-    lines=[]
+        if len(fields)==4 and fields[0]=='package':
+            hashes=recorded.setdefault(fields[1]+' '+fields[2],[])
+            if fields[3] not in hashes:hashes.append(fields[3])
+        elif len(fields)!=4 or fields[0]!='module':raise BundleError(f'{LOCK}:{number+1}: unrecognized line')
+    lacks=[]
     for key in sorted(packages):
         name=key.replace(' ','@')
-        if key in recorded and recorded[key]!=packages[key]:raise BundleError(f'{name} does not match {LOCK}: locked {recorded[key]}, fetched {packages[key]}')
+        if key in recorded and recorded[key]!=[packages[key]]:raise BundleError(f'{name} does not match {LOCK}: locked {" and ".join(recorded[key])}, fetched {packages[key]}')
         if key not in recorded and locked:raise BundleError(f'{LOCK} has no entry for {name}; run without --locked to update it')
-        lines.append('package '+key+' '+packages[key])
-    lines+=['module '+line for line in modules]
-    if locked:return
-    text=LOCK_HEADER+'\n'.join(sorted(lines))+'\n' if lines else ''
-    if text==old:return
-    if text:Path(path).write_text(text)
-    else:Path(path).unlink()
+        if key not in recorded:lacks.append('package '+key+' '+packages[key])
+    if not lacks:return
+    text=old or LOCK_HEADER
+    lines=(text if text.endswith('\n') else text+'\n').split('\n')
+    for line in lacks:
+        entries=[k for k,held in enumerate(lines) if held.strip() and not held.startswith('#')]
+        smaller=[k for k in entries if lines[k]<line]
+        lines.insert(smaller[-1]+1 if smaller else (entries+[len(lines)-1])[0],line+('\r' if '\r\n' in text else ''))
+    path.write_bytes('\n'.join(lines).encode())
 
 
 def bundle(entry,locked=False,limit=1073740799):

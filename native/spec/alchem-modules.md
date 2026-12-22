@@ -171,9 +171,23 @@ compiler's rules:
   leave the package: `import "..." leaves the package`.
 - Imports of a file are followed in the order of their text.
 - `alchem.lock` beside the entry file records `package path version hash`
-  for each package, sorted, under the pinned compiler's header, and keeps the
-  `module` lines it finds. A hash that differs from the recorded one is an
-  error. `--locked` writes nothing and fails when an entry is missing.
+  for each package under the pinned compiler's header. It is the lock of
+  every entry in its folder, so an entry adds the lines it lacks, each after
+  the last line that sorts before it, and leaves the others as they are:
+  those of other entries, of versions nobody imports any more, `module`
+  lines and comments. (The pinned compiler wrote it anew from the packages
+  of the one entry it built, and removed it for an entry with none.) A hash
+  that differs from the recorded one is an error, and so are two recorded
+  hashes for one version, which a merge can leave. `--locked` writes nothing
+  and fails when an entry is missing.
+- Entries bundled at once (`alchem test` runs several files) take turns to
+  add their lines: `.alchem-lock-writing`, which only one of them can make,
+  is beside the lock while it is written, and one a killed program left is
+  taken away after five seconds. The lock is replaced by a rename, so it is
+  read whole, and where it is a link the file it names is replaced.
+- `alchem check` of a module with no `main` checks it through a program of
+  its own in a temporary folder; the lock it is held to, and adds to, is the
+  one beside the module, and it makes none.
 - An entry written as a package file, `alchem-bundle
   host/owner/repo@v1.2.0/tools/dev.alc`, runs a program the package carries;
   it keeps no lock file.

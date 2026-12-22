@@ -729,6 +729,24 @@ jobs:
           ./alchem.exe check tagged_results.alc
           ./alchem.exe run file_errors.alc | tr -d '\r' > file_errors.txt
           diff file_errors.txt file_errors.stdout
+          # alchem.lock stands beside the file named, locked\e1.alc as
+          # locked/e1.alc, and files checked at once keep each other's lines
+          # (the gates fetch and packages check the rest).
+          mkdir -p locked
+          printf 'defmodule Own do\n  def k() do\n    1\n  end\nend\n' > locked/own.alc
+          for k in 1 2 3 4 5 6; do
+            kept="lockcache/packages/x.test/p$k@v1.0.0"
+            mkdir -p "$kept/files"
+            echo "h1:$k=" > "$kept/h1"
+            printf 'defmodule P%s do\n  def k() do\n    %s\n  end\nend\n' $k $k > "$kept/files/m.alc"
+            printf 'defmodule E%s do\n  import "x.test/p%s@v1.0.0/m.alc"\n  import "own.alc"\n\n  def main() do\n    IO.inspect(P%s.k() + Own.k())\n  end\nend\n' $k $k $k > "locked/e$k.alc"
+          done
+          export ALCHEM_CACHE="$here/lockcache"
+          seq 6 | xargs -P 6 -I{} ./alchem.exe check 'locked\e{}.alc'
+          ./alchem.exe check 'locked\own.alc'
+          test "$(./alchem.exe run 'locked\e6.alc' | tr -d '\r')" = 7
+          test "$(grep -c '^package x.test/' locked/alchem.lock)" = 6
+          test ! -e alchem.lock
           set +e
           printf 'defmodule T do\n  def main() do\n    IO.puts(inspect(System.argv()))\n    System.halt(3)\n  end\nend\n' > argv.alc
           out="$(./alchem.exe run argv.alc a 'b c')"
