@@ -609,7 +609,10 @@ defmodule AlchemFormat do
   # Whether one of what a call, a list, a tuple or a map is given is a block in
   # brackets, or a keyword's value one: each then stands on lines of its own.
   def blocks_given?(e: AlchemJson.J): boolean do
-    Enum.any?(its(e, "Args"), fn a -> below?(a) or ended?(a) or (keyword?(a) and block_below?(Enum.at(its(a, "Args"), 1, AlchemJson.J.null))) or (tx(a, "Op") == "keywords" and blocks_given?(a)) end)
+    # (Nor does an fn of several lines stand on a call's line with more
+    # after it.)
+    led = if tx(e, "Kind") == "call" and not piped?(e) and not keyword?(List.last(its(List.last(its(e, "Args"), AlchemJson.J.null), "Args"), AlchemJson.J.null)) do Enum.take(its(e, "Args"), length(its(e, "Args")) - 1) else [] end
+    Enum.any?(led, fn a -> long_fn?(a) end) or Enum.any?(its(e, "Args"), fn a -> below?(a) or ended?(a) or (keyword?(a) and block_below?(Enum.at(its(a, "Args"), 1, AlchemJson.J.null))) or (tx(a, "Op") == "keywords" and blocks_given?(a)) end)
   end
   def list_expr(e: AlchemJson.J, n: integer): string do
     items = its(e, "Args")
@@ -966,7 +969,9 @@ defmodule AlchemFormat do
       if kind == "call" and not (tx(e, "Op") in ["do", "form"]) do fit_call(e, n, used) else
         if kind == "binary" do fit_binary(e, n, used) else
           if kind == "lambda" and not fits?(text, used) do lambda_broken(e, n) else
-            if kind == "tuple" and not fits?(text, used) do tuple_fit(e, n, used) else
+            # (One that fits with an element of several lines is written as
+            # tuple_fit writes one it breaks.)
+            if kind == "tuple" and (not fits?(text, used) or (many_lines?(text) and not truth(e, "Broken") and not blocks_given?(e))) do tuple_fit(e, n, used) else
               if (kind == "map" or kind == "struct") and not fits?(text, used) do broken_data(e, n) else text end
             end
           end
@@ -1907,7 +1912,10 @@ defmodule AlchemFormat do
           kept = if top.broken and (top.kind != "call" or top.state > 0) do Enum.reduce(top.keys, found, fn k, m -> Map.put(m, k, true) end) else found end
           broken_walk(rest, t, lined(tl(stack), t.line), kept)
         else
-          broken_walk(rest, t, opened(noted(stack, t), prev, t, rest), operated(found, prev, t, rest))
+          # (The do of fn(x: T): R do ... end opens nothing of its own: the
+          # fn ends where it does.)
+          own_do = t.kind == "identifier" and t.text == "do" and stack != [] and hd(stack).kind == "fn" and hd(stack).state == 0
+          broken_walk(rest, t, if own_do do [%Opened{hd(stack) | state: 1, line: t.line} | tl(stack)] else opened(noted(stack, t), prev, t, rest) end, operated(found, prev, t, rest))
         end
     end
   end

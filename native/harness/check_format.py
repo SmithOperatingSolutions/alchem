@@ -224,6 +224,51 @@ NESTED_AS_MIX = 3964
 RANDOM_FORMS = 600
 
 
+# Functions with what Elixir has no word for, and their text: an fn with
+# types, whose do and fn end at one end, within calls too long for a line.
+TYPED = '''defmodule W do
+  def one(e: string, n: integer): string do
+    if n > 1 do
+      packed(
+        Enum.map(parts(e, "Args"), fn a ->
+          from_column(
+            2 * n + 1,
+            fn(m: integer): string do
+              expr(a, m)
+            end
+          )
+        end),
+        2 * n + 1
+      )
+    else
+      ""
+    end
+  end
+
+  def two(funs: list[string], own: map[string, string], names: string): list[string] do
+    {names, Enum.uniq(
+      Enum.flat_map(funs, fn fun ->
+        unguessed_shapes(names, fun, Map.get(own, text(fun, "Name"), none_strings()))
+      end)
+    )}
+  end
+end
+'''
+
+
+def typed_functions(alchem, base):
+    """TYPED stays as it is, and is what its functions on one line each are
+    written as."""
+    lines = [' '.join(line.split()) for line in TYPED.splitlines()]
+    path = base / 'typed.alc'
+    # (A body on one line has no comma or bracket at its line's end.)
+    long = re.sub(r'\( ', '(', re.sub(r' \)', ')', ' '.join(lines).replace(' def two', '\n def two')))
+    for text in (long + '\n', TYPED):
+        path.write_text(text)
+        done = subprocess.run([str(alchem), 'fmt', str(path)], capture_output=True, text=True, timeout=60)
+        assert done.returncode == 0 and path.read_text() == TYPED, (done, path.read_text())
+
+
 def nested(alchem, compiler, base):
     """Each form within each other: formatted, Elixir reads the same program,
     a second pass changes nothing, and what Elixir would read otherwise
@@ -283,6 +328,7 @@ def main():
         operator_table(args.compiler.resolve(), base)
         elixir_scripts(alchem, base)
         alchem_trees(alchem, args.compiler.resolve(), base)
+        typed_functions(alchem, base)
         nested(alchem, args.compiler.resolve(), base)
         if not args.trees_and_elixir:
             paths = formatted.programs(True)
