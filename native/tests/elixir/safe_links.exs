@@ -1,6 +1,7 @@
 defmodule Main do
   # Path.safe_relative follows the symbolic links on the way.
   def main do
+    File.rm_rf!("root")
     File.mkdir_p!("root/in/deep")
     File.ln_s!("in/deep", "root/down")
     File.ln_s!("../..", "root/in/up")
