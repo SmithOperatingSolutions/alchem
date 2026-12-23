@@ -38,4 +38,76 @@ defmodule AgentUpdateValueTest do
       assert(Agent.get(:update_value_named, fn s -> s end) == 4)
     end
   end
+
+  describe "Agent.update wherever it is written" do
+    test "in an if of one line, with an else, written , do: and in an unless" do
+      {:ok, ag} = Agent.start(fn -> [] end)
+      n = length(Agent.get(ag, fn s -> s end))
+      if n == 0 do Agent.update(ag, fn s -> [1 | s] end) end
+      if n == 0, do: Agent.update(ag, fn s -> [2 | s] end)
+      if n == 1 do Agent.update(ag, fn s -> [3 | s] end) else :no end
+      unless n == 1 do Agent.update(ag, fn s -> [4 | s] end) end
+      assert(Agent.get(ag, fn s -> s end) == [4, 2, 1])
+    end
+
+    test "in the arm of a case and of a cond, their values not taken" do
+      {:ok, ag} = Agent.start(fn -> [] end)
+      n = length(Agent.get(ag, fn s -> s end))
+      case n do
+        0 -> Agent.update(ag, fn s -> [1 | s] end)
+        _ -> :no
+      end
+      cond do
+        n == 0 -> Agent.update(ag, fn s -> [2 | s] end)
+        true -> :no
+      end
+      case n do 0 -> Agent.update(ag, fn s -> [3 | s] end); _ -> :no end
+      assert(Agent.get(ag, fn s -> s end) == [3, 2, 1])
+    end
+
+    test "in the arm of a case whose value is taken" do
+      {:ok, ag} = Agent.start(fn -> [] end)
+      n = length(Agent.get(ag, fn s -> s end))
+      first = case n do
+        0 -> Agent.update(ag, fn s -> [1 | s] end)
+        _ -> :no
+      end
+      second = case n do
+        0 -> :no
+        _ -> Agent.update(ag, fn s -> [2 | s] end)
+      end
+      assert({first, second} == {:ok, :no})
+      assert(Agent.get(ag, fn s -> s end) == [1])
+    end
+
+    test "twice on a line" do
+      {:ok, ag} = Agent.start(fn -> [] end)
+      Agent.update(ag, fn s -> [1 | s] end); Agent.update(ag, fn s -> [2 | s] end)
+      assert(Agent.get(ag, fn s -> s end) == [2, 1])
+    end
+
+    test "within a text" do
+      {:ok, ag} = Agent.start(fn -> [] end)
+      text = "it gave #{Agent.update(ag, fn s -> [1 | s] end)}"
+      assert(text == "it gave ok")
+      assert(Agent.get(ag, fn s -> s end) == [1])
+    end
+
+    test "after and, made only where what stands before it holds" do
+      {:ok, ag} = Agent.start(fn -> [] end)
+      n = length(Agent.get(ag, fn s -> s end))
+      made = n == 0 and Agent.update(ag, fn s -> [1 | s] end)
+      left = n == 5 and Agent.update(ag, fn s -> [2 | s] end)
+      assert(made == :ok)
+      assert(left == false)
+      assert(Agent.get(ag, fn s -> s end) == [1])
+    end
+
+    test "in an fn that Enum.each is given, within an if" do
+      {:ok, ag} = Agent.start(fn -> [] end)
+      Enum.each([1, 2, 3], fn x -> if x > 1 do Agent.update(ag, fn s -> [x | s] end) end end)
+      Enum.each([4, 5], fn x -> if x > 4, do: Agent.update(ag, fn s -> [x | s] end) end)
+      assert(Agent.get(ag, fn s -> s end) == [5, 3, 2])
+    end
+  end
 end
