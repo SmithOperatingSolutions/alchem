@@ -18082,7 +18082,7 @@ defmodule AlchemTyping do
                   if result == "?" do ok({true, scope, %Flow{next | infer: if expected != "" and expected != f.infer do expected else typ end}}) else
                     if result == "void" or typ != result do error(at(s, "return type " <> typ <> " does not match " <> result)) else ok({true, scope, next}) end
                   end
-                "case" -> case_statement(c, s, typ, scope, result, next)
+                "case" -> case_statement(c, s, typ, clause_gave(s, typ0, typ, scope), result, next)
                 _ -> if_statement(c, s, typ, scope, result, next)
               end
           end
@@ -19351,11 +19351,31 @@ defmodule AlchemTyping do
   def shows(types: list[string]): string do
     if not Enum.any?(types, fn t -> keyed_within?(t) end) do "" else Enum.map_join(types, "", fn t -> "\u{1E}" <> (if keyed_within?(t) do keyed_show(t, 0) else "" end) end) end
   end
+  # A with's clause whose value is read as an option (unfetched): what it
+  # was, kept for what its else says of a value no arm takes (left_show).
+  def clause_gave(s: AlchemJson.J, gave: string, typ: string, scope: map[string, string]): map[string, string] do
+    missed = tx(g(List.last(its(s, "Arms"), nojson()), "Pattern"), "Name")
+    if gave == typ or not String.starts_with?(missed, "with$") do scope else Map.put(scope, missed <> "#gave", elem(split(gave), 0)) end
+  end
+  # What writes a value of a with's clause that no else arm takes, "" for
+  # inspect: of a fetch's, read as an option, {:ok, value} or :error; none
+  # for a value the option does not tell, such as what a read gives.
+  def left_show(typ: string, gave: string): option[string] do
+    {head, parts} = split(typ)
+    if head != "option" do some(if keyed_within?(typ) do keyed_show(typ, 0) else "" end) else
+      held = keyed_shown_of(hd(parts), "v__", 1)
+      if held == "" or not (gave in ["", "Binary.fetched"]) do none else
+        if gave == "" and not keyed_within?(typ) do some("") else
+          {value, nothing} = if gave == "" do {held, "\"nil\""} else {"\"{:ok, \" <> " <> held <> " <> \"}\"", "\":error\""} end
+          some("fn o__ -> case o__ do some(v__) -> " <> value <> "; none -> " <> nothing <> " end end")
+        end
+      end
+    end
+  end
   # The else arms of a with of one clause, which the compiler is given as
   # it stands: one more after the last, which takes a value none of them
   # takes and fails as Elixir's WithClauseError does, naming the value
-  # (-22 at the with, AlchemTagged.case_edits). Not of a clause whose value
-  # is a fetch's read as an option, which would name nil for :error.
+  # (-22 at the with, AlchemTagged.case_edits).
   def with_unmatched(c: Ctx, s: AlchemJson.J, typ: string, rows: list[tuple[Pat, boolean]], scope: map[string, string]): boolean do
     place = String.split(String.slice(tx(g(s, "Expr"), "Name"), 5, 64), "_")
     numbers = Enum.map(place, fn part ->
@@ -19366,21 +19386,29 @@ defmodule AlchemTyping do
     end)
     # (What the clause takes does not reach the else: its arms and the
     # clause's pattern together leave values out.)
-    taken = case pattern(c, g(s, "Pattern"), typ, scope, scope) do
+    taken = case pattern(c, bound_option(c, s, typ), typ, scope, scope) do
       ok({p, _}) -> some(p)
       error(_) -> none
     end
+    # (A clause with a guard, whose Else is there and empty, may refuse
+    # any value its pattern takes.)
     left = case taken do
-      some(p) -> AlchemJson.null?(g(s, "Else")) and not exhaustive?(c, rows ++ [{p, false}], typ)
-      none -> false
+      some(p) -> not AlchemJson.null?(g(s, "Else")) or not exhaustive?(c, rows ++ [{p, false}], typ)
+      none -> true
     end
+    show = if taken == none do none else left_show(typ, Map.get(scope, tx(g(s, "Expr"), "Name") <> "#gave", "")) end
     # (Of a with of several clauses the arm is one for the type of the
     # clause's value, its number the third: AlchemTagged.with_node, -74.)
-    if left and length(numbers) == 3 and not String.starts_with?(typ, "option[") and not holed?(typ) and concrete?(typ) do
-      note(c, Note.tagged(current_source(c), Enum.at(numbers, 0, 0), Enum.at(numbers, 1, 0), Enum.join([Integer.to_string(Enum.at(numbers, 2, 0)), "left", if keyed_within?(typ) do keyed_show(typ, 0) else "" end, ""], "\u{1F}"), -74))
-    end
-    if not left or length(numbers) != 3 or Enum.at(numbers, 2, -1) != 0 or String.starts_with?(typ, "option[") or holed?(typ) or not concrete?(typ) do false else
-      note(c, Note.tagged(current_source(c), Enum.at(numbers, 0, 0), Enum.at(numbers, 1, 0), "with" <> shows([typ]), -22))
+    if not left or length(numbers) != 3 or holed?(typ) or not concrete?(typ) do false else
+      said = case show do
+        some(how) -> ["left", how]
+        none -> ["unsaid", ""]
+      end
+      note(c, Note.tagged(current_source(c), Enum.at(numbers, 0, 0), Enum.at(numbers, 1, 0), Enum.join([Integer.to_string(Enum.at(numbers, 2, 0)) | said] ++ [""], "\u{1F}"), -74))
+      case show do
+        some(how) -> if Enum.at(numbers, 2, -1) != 0 do false else note(c, Note.tagged(current_source(c), Enum.at(numbers, 0, 0), Enum.at(numbers, 1, 0), "with" <> (if how == "" do "" else "\u{1E}" <> how end), -22)) end
+        none -> false
+      end
     end
   end
   # A function whose clauses do not take every value: the compiler is given

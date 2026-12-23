@@ -55,6 +55,7 @@ defmodule FailedMatches do
     said(fn -> case Enum.map(1..4, fn i -> {:some_long_key_name, i * 100_000_000} end) do [] -> 0 end end)
     said(fn -> with {:ok, v} <- f(0) do v else {:error, "x"} -> 1 end end)
     said(fn -> with {:ok, a} <- f(1), {:ok, b} <- f(a - 1) do a + b else {:error, "x"} -> 1 end end)
+    said(fn -> with {:ok, v} when v > 5 <- f(2) do v else {:error, "x"} -> 1 end end)
     said(fn -> try do f(0) rescue _ -> 1 else {:ok, v} -> v end end)
     said(fn -> k = fn {:ok, v} -> v end; k.(f(0)) end)
     said(fn -> k = fn {:ok, v}, 1 -> v; {:error, _}, 2 -> 0 end; k.(f(0), 3) end)
@@ -65,6 +66,15 @@ defmodule FailedMatches do
     said(fn -> elem(cut(String.duplicate("z", 2), 3), 1) end)
     m = %{:a => 1, "b" => String.length("ab")}
     said(fn -> case m do %{"b" => 5} -> 0 end end)
+  end
+
+  # A with's clause that is a fetch, or may be nil: {:ok, value}, :error,
+  # the value or nil, and which of them where two clauses are of one type.
+  def fetches(m, k) do
+    said(fn -> with {:ok, 5} <- Map.fetch(m, k) do 1 else {:ok, 3} -> 0 end end)
+    said(fn -> with {:ok, 1} <- Map.fetch(m, :a), {:ok, 5} <- Map.fetch(m, k) do 1 else {:ok, 3} -> 0 end end)
+    said(fn -> with {:ok, [9]} <- Map.fetch(%{a: [97, 7]}, k) do 1 else {:ok, []} -> 0 end end)
+    said(fn -> with x when x == 5 <- Map.get(m, k) do 5 else nil -> 0 end end)
   end
 
   # The exception itself.
@@ -108,6 +118,8 @@ defmodule FailedMatches do
   def main() do
     bindings()
     arms()
+    fetches(%{a: 1}, :a)
+    fetches(%{a: 1}, String.to_atom("b"))
     of_match()
     of_else()
     long_term()
