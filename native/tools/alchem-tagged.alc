@@ -881,6 +881,10 @@ defmodule AlchemTagged do
     # those written at one place, the one that closes first is made
     # first and stands within the others (enclosed).
     closes: integer = -1
+    # A piece of a call written anew around the arguments it keeps
+    # (kept_edits): what is written where the piece starts or ends is none
+    # of the text it replaces, but stands around the call or an argument.
+    edge: boolean = false
   end
 
   # The files of a bundle, path and text, as the compiler is given them;
@@ -3079,10 +3083,14 @@ defmodule AlchemTagged do
       # (A call an operator takes as its left side, Map.get(r, :f).(x) or
       # Map.get(r, :n) + 1, is no expression of its own: it ends at its
       # closing bracket.)
-      ended = case Enum.find(exprs_at(exprs, line, column), fn {l, c, k, _, _, _, _} -> l == line and c == column and k == "call" end) do
+      noted_end = case Enum.find(exprs_at(exprs, line, column), fn {l, c, k, _, _, _, _} -> l == line and c == column and k == "call" end) do
         some({_, _, _, l1, c1, l2, c2}) -> trimmed_end(text, offset(text, starts, l1, c1), if l2 == 0 do byte_size(text) else offset(text, starts, l2, c2) end)
         none -> if at < 0 or AlchemLexer.index_of(text, at, 40) < 0 do -1 else closing(text, AlchemLexer.index_of(text, at, 40) + 1, 1) end
       end
+      # (A call in brackets of its own, (Map.get(r, :f)), is noted to where
+      # they close: it ends at its own closing bracket, and theirs stays.)
+      own_end = if at < 0 or noted_end <= at or AlchemLexer.index_of(text, at, 40) < 0 or unopened(text, at, noted_end, 0, 0) <= 0 do -1 else closing(text, AlchemLexer.index_of(text, at, 40) + 1, 1) end
+      ended = if own_end > at and own_end < noted_end do own_end else noted_end end
       parts = String.split(made, ":", [parts: 2])
       what = Enum.at(parts, 0, "")
       key = Enum.at(parts, 1, "")
@@ -3094,7 +3102,17 @@ defmodule AlchemTagged do
       # (Piped into, value |> Map.get(:name): the value is the first
       # argument, from where the pipe starts to its bar.)
       piped = at >= 0 and String.ends_with?(String.trim_trailing(AlchemLexer.part(text, max(at - 80, 0), at)), "|>")
-      from = if piped do piped_from(text, at) else -1 end
+      # (Where the parser noted the pipeline to start, where it did: after
+      # an operator that takes its sides less closely than |> does, x ==
+      # m |> Map.get(:k), after a keyword, else: m |> Map.get(:k), and
+      # after if, the text alone does not say.)
+      # (Within the brackets the pipeline stands in, (m |> map_size()),
+      # which close after the call.)
+      noted_from = case Enum.find(exprs_at(exprs, line, column), fn {l, c, k, _, _, _, _} -> l == line and c == column and k == "call" end) do
+        some({_, _, _, l1, c1, _, _}) -> within_brackets(text, offset(text, starts, l1, c1), ended)
+        none -> -1
+      end
+      from = if piped do (if noted_from >= 0 and noted_from < at do noted_from else piped_from(text, at) end) else -1 end
       bar = if piped and from >= 0 do last_before(text, from, at, "|>", -1) else -1 end
       first = if piped do (if from < 0 or bar < from do {-1, -1} else {from, trimmed_end(text, from, bar)} end) else Enum.at(spans, 0, {-1, -1}) end
       span = fn(i: integer): tuple[integer, integer] do if i == 0 do first else Enum.at(spans, i, {-1, -1}) end end
@@ -3140,17 +3158,27 @@ defmodule AlchemTagged do
   def struct_written(typ: string, module: string): string do
     if String.starts_with?(typ, module <> ".") do String.slice(typ, byte_size(module) + 1, byte_size(typ) - byte_size(module) - 1) else typ end
   end
+  # Where what starts at from starts within the brackets that open there
+  # and close after ended.
+  def within_brackets(text: string, from: integer, ended: integer): integer do
+    if from < 0 or from >= ended or AlchemLexer.byte(text, from) != 40 or closing(text, from + 1, 1) <= ended do from else within_brackets(text, blank_end(text, from + 1), ended) end
+  end
   # A call written as texts around the spans of the arguments it keeps,
   # in their order: the first text before the first span (where the call
   # starts, or the piped value does), each next between two spans, the
   # last from the last span to where the call ends. None where a span is
   # not found or the spans are not in order.
+  # (Of a value piped into the call, the first text is written where the
+  # value starts, and what it opens is closed within the last text: so it
+  # stands around what is written around the value alone, which closes
+  # where the value ends, and within what is written around the call,
+  # some( around m |> Map.get(:key), which closes after it.)
   def kept_edits(text: string, at: integer, ended: integer, kept: list[tuple[integer, integer]], texts: list[string]): list[Edit] do
     in_order = Enum.all?(Enum.zip(kept, tl(kept ++ [{ended, ended}])), fn {{s, e}, {next, _}} -> s >= 0 and e > s and next >= e end)
     if kept == [] or not in_order or length(texts) != length(kept) + 1 do [] else
       {s0, _} = hd(kept)
-      head = if s0 > at do %Edit{start: at, stop: s0, text: hd(texts)} else %Edit{start: s0, stop: s0, text: hd(texts)} end
-      between = Enum.map(Enum.zip(Enum.zip(kept, tl(kept ++ [{ended, ended}])), tl(texts)), fn {{{_, e}, {next, _}}, written} -> %Edit{start: e, stop: next, text: written} end)
+      head = if s0 > at do %Edit{start: at, stop: s0, text: hd(texts), edge: true} else %Edit{start: s0, stop: s0, text: hd(texts), closes: ended - 1} end
+      between = Enum.map(Enum.zip(Enum.zip(kept, tl(kept ++ [{ended, ended}])), tl(texts)), fn {{{_, e}, {next, _}}, written} -> %Edit{start: e, stop: next, text: written, edge: true} end)
       [head | between]
     end
   end
@@ -3725,7 +3753,11 @@ defmodule AlchemTagged do
     # given its name, %{p | x: 1} as %Pt{p | x: 1}, or IO.inspect the name
     # of the module's own (laid_edits): Kernel._number_add(
     # of %{p | x: 3}.x + 1.)
-    taken = Enum.filter(outside, fn e -> rescued_bind?(e) or around_unread?(e, unread_shut, receiving) or not Enum.any?(receiving, fn r -> r.stop > r.start and e.start >= r.start and e.stop <= r.stop and not closes_before?(e, r) and not beside_code?(text, e, r) and not (e.start == e.stop and e.start == r.start and (String.starts_with?(r.text, "%AlchemRecords.") or String.starts_with?(r.text, "Kernel._fetch_") or (String.starts_with?(r.text, "inspect__") and String.ends_with?(e.text, "(")) or (String.ends_with?(r.text, "__v") and String.ends_with?(e.text, "(") and r.stop - r.start + 3 == byte_size(r.text)) or (r.stop == r.start + 2 and String.starts_with?(r.text, "%") and String.ends_with?(r.text, "{")))) and not (r.text == "none" and e.start == e.stop and e.start == r.stop) and not (e.start == e.stop and e.start == r.stop and (String.ends_with?(e.text, "(") or String.ends_with?(e.text, "(fn -> "))) and not held_edge?(text, e, r) end) end)
+    # (Nor what is written around a call of Map of a record, which is
+    # written anew in pieces around its arguments: some( before
+    # Map.get(r, :key) where a value that may be nil is taken, and its
+    # bracket after.)
+    taken = Enum.filter(outside, fn e -> rescued_bind?(e) or around_unread?(e, unread_shut, receiving) or not Enum.any?(receiving, fn r -> r.stop > r.start and e.start >= r.start and e.stop <= r.stop and not closes_before?(e, r) and not beside_code?(text, e, r) and not (e.start == e.stop and e.start == r.start and (String.starts_with?(r.text, "%AlchemRecords.") or String.starts_with?(r.text, "Kernel._fetch_") or (String.starts_with?(r.text, "inspect__") and String.ends_with?(e.text, "(")) or (String.ends_with?(r.text, "__v") and String.ends_with?(e.text, "(") and r.stop - r.start + 3 == byte_size(r.text)) or (r.stop == r.start + 2 and String.starts_with?(r.text, "%") and String.ends_with?(r.text, "{")))) and not (r.text == "none" and e.start == e.stop and e.start == r.stop) and not (e.start == e.stop and e.start == r.stop and (String.ends_with?(e.text, "(") or String.ends_with?(e.text, "(fn -> "))) and not held_edge?(text, e, r) and not (r.edge and e.start == e.stop and (e.start == r.start or e.start == r.stop)) end) end)
     # A bare call's brackets cover nothing.
     # (A with ..., do: value is given its do and end alone, so the value
     # and its clauses keep what is made of them.)
