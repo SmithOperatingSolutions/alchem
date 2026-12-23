@@ -20,8 +20,8 @@ A value that does not match its clause ends the `with`:
   and so is every arm after the clause's own pattern and the arms before it
   match every value. A clause no arm fits is rejected, as is an arm that an
   earlier one makes unreachable. The arms need not match every value: one
-  that none matches ends the program with `no case branch matched`, naming
-  the `with`.
+  that none matches ends the program with `no with clause matching:` and the
+  value, naming the `with`.
 - **Without `else`** the value is the result when it has the type of the
   body. An `error(reason)` passes to another `result` with the same reason
   type (a value that is `ok(...)` and still did not match ends the program

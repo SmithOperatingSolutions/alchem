@@ -6,15 +6,19 @@ and, on standard error, the place and the reason, then one line per active
 call.
 
 ```
-/work/lib/util.alc:3:5: pattern match failed
+/work/lib/util.alc:3:5: no match of right hand side value:
+
+    nil
+
   at Util.unwrap (/work/lib/util.alc:3)
   at App.deep (/work/app.alc:7)
   at App.main (/work/app.alc:26)
 ```
 
-The reasons are the pinned runtime's: `pattern match failed`, for a value that
-does not match the pattern of a binding or of a `fn` parameter, naming the
-pattern; `call depth exceeded`, when calls nest more than 100000 deep below
+The reasons are Elixir's and the pinned runtime's: `no match of right hand
+side value:` and the value, for one that does not match the pattern of a
+binding or of a `fn` parameter, naming the pattern (`alchem-patterns.md`,
+"What a failed match says"; `pattern match failed` inside the library); `call depth exceeded`, when calls nest more than 100000 deep below
 `main`, naming the function entered (a function's call to itself in return
 position is a loop and no call, and the library's functions written in
 Alchem are none either: `alchem-tail-calls.md`); `exit status must be between 0 and 255`,
@@ -23,8 +27,8 @@ overflow`, `bad argument in arithmetic expression`, `assertion failed`,
 `hd` and `tl` of an empty list and `no cond clause evaluated to a truthy
 value`; the texts are those of Elixir's exceptions, so that a failure prints
 what `Exception.message` gives where it is rescued; those
-of `alchem-comprehensions.md`: `no case branch matched` and `no with clause
-matched`; those of `alchem-sigils.md`: `list index out of bounds` and `map
+of `alchem-comprehensions.md`: `no with clause matching:` and the value, and
+`no with clause matched`; those of `alchem-sigils.md`: `list index out of bounds` and `map
 key not found`, naming the bracket; and the message of a `raise(message)`,
 naming the `raise`. The column counts characters from 1.
 

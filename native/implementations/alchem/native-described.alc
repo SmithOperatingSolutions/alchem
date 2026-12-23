@@ -304,8 +304,17 @@ defmodule NativeDescribed do
   # with that index less one. The last is the one being compiled.
   def jd_settle(source: bytes, table: bytes): bytes do
     count = nc_records(Enum.count(table))
-    if jd_wanted(source,table,0,count) == 0 do table else jd_rounds(source,b[],jd_rounds(source,b[],table,0),2) end
+    if jd_wanted(source,table,0,count) == 0 do table else jd_asked(jd_rounds(source,b[],jd_rounds(source,b[],jd_asked(table,1),0),2),0) end
   end
+  # The last byte of the record of zeros says that the rounds are going on:
+  # then a match of a value whose type mentions a type variable does not
+  # compile without its twin, which marks its function; in a program that
+  # wants no descriptions it fails without the value (ni_matched).
+  def jd_asked(table: bytes, on: integer): bytes do
+    at = nc_records(Enum.count(table))*40+39
+    nc_join(nc_slice(table,0,at),b[on],nc_slice(table,at+1,Enum.count(table)))
+  end
+  def jd_settling(table: bytes): integer do Enum.at(table,nc_records(Enum.count(table))*40+39,0) end
   # Rounds over the records until one changes nothing. A mark is seen by
   # the functions tried after it in the same round, and the rounds go from
   # the last record to the first and back by turns, so that a chain of
@@ -467,8 +476,10 @@ defmodule NativeDescribed do
       if read == 1 do 1 else jd_refused_from(source,table,names,subst,nc_join(nc_u24(target),b[index+1],nc_u16(offset+1+size))) end
     end
   end
-  # 1 when a function of the program mentions inspect, JSON or Gen: only
-  # then can a type variable need a description.
+  # 1 when a function of the program mentions inspect, JSON or Gen, or a
+  # generic one matches a value against a list, a tuple or a map, which may
+  # fail and say the value (ni_matched): only then can a type variable need
+  # a description.
   def jd_wanted(source: bytes, table: bytes, first: integer, stop: integer): integer do
     if first >= stop do 0 else
       if stop-first == 1 do jd_mentions(source,table,first) else
@@ -479,7 +490,20 @@ defmodule NativeDescribed do
   end
   def jd_mentions(source: bytes, table: bytes, id: integer): integer do
     flags = Enum.at(table,id*40+21,0)
-    if flags*(flags-1)*(flags-16)*(flags-40) != 0 do 0 else if od_library(source,table,id) == 1 do 0 else jd_text(source,nc_meta(table,id,9),nc_meta(table,id,12)) end end
+    if flags*(flags-1)*(flags-16)*(flags-40) != 0 do 0 else if od_library(source,table,id) == 1 do 0 else
+      if jd_text(source,nc_meta(table,id,9),nc_meta(table,id,12)) == 1 do 1 else if nu_generic(source,table,id) == 0 do 0 else jd_matches(source,nc_meta(table,id,9),nc_meta(table,id,12)) end end
+    end end
+  end
+  # 1 when a = stands behind a closing bracket between first and stop.
+  def jd_matches(source: bytes, first: integer, stop: integer): integer do
+    if stop-first > 64 do
+      middle = first+nc_half(stop-first)
+      if jd_matches(source,first,middle) == 1 do 1 else jd_matches(source,middle,stop) end
+    else jd_matched(source,first,stop) end
+  end
+  def jd_matched(source: bytes, pos: integer, stop: integer): integer do
+    before = if pos >= stop do 0 else if byte_at(source,pos) != 61 do 0 else byte_at(source,nz_before(source,pos-1)) end end
+    if pos >= stop do 0 else if (before-125)*(before-93)*(before-41) == 0 do 1 else jd_matched(source,pos+1,stop) end end
   end
   def jd_text(source: bytes, first: integer, stop: integer): integer do
     if stop-first > 64 do

@@ -80,7 +80,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: no case branch matched\n  at M.main <closure> (<stdin>:3)\n  at M.main (<stdin>:3)\n'),
+  b'<stdin>:3:5: no with clause matching:\n\n    [1, 2, 3]\n\n  at M.main <closure> (<stdin>:3)\n  at M.main (<stdin>:3)\n'),
  ('defmodule M do\n'
   '  def main() do\n'
   'with ok(a) <- Integer.parse("7") do\n'
@@ -315,8 +315,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:7)\n  at M.main (<stdin>'
-  b':7)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [3, 3]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:7)\n  at M.main (<stdin>:7)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): result[integer, string] do\n'
   '    [a] = [n, n]\n'
@@ -333,7 +332,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main (<stdin>:7)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [3, 3]\n\n  at M.boom (<stdin>:3)\n  at M.main (<stdin>:7)\n'),
  ('defmodule M do\n'
   '  def f(t: string): result[string, string] do\n'
   '    with ok(1) <- Integer.parse(t) do\n'
@@ -588,8 +587,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:8)\n  at M.main (<stdin>'
-  b':8)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [3, 3]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:8)\n  at M.main (<stdin>:8)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): result[integer, string] do\n'
   '    [a] = [n, n]\n'
@@ -610,8 +608,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'in\n',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:10)\n  at M.main (<stdin'
-  b'>:8)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [3, 3]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:10)\n  at M.main (<stdin>:8)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): result[integer, string] do\n'
   '    [a] = [n, n]\n'
@@ -632,8 +629,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'else\n',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:13)\n  at M.main (<stdin'
-  b'>:8)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:13)\n  at M.main (<stdin>:8)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): result[integer, string] do\n'
   '    [a] = [n, n]\n'
@@ -654,8 +650,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:10)\n  at M.main (<stdin'
-  b'>:8)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [3, 3]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:10)\n  at M.main (<stdin>:8)\n'),
  ('defmodule M do\n'
   '  def main() do\n'
   'r = with ok(a) <- Integer.parse("3") do\n'
@@ -778,7 +773,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: no case branch matched\n  at M.main <closure> (<stdin>:3)\n  at M.main (<stdin>:3)\n'),
+  b'<stdin>:3:5: no with clause matching:\n\n    [1, 2]\n\n  at M.main <closure> (<stdin>:3)\n  at M.main (<stdin>:3)\n'),
  ('defmodule M do\n'
   '  def find(m: map[string, integer], k: string): option[integer] do\n'
   '    Map.get(m, k)\n'
@@ -852,7 +847,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'3\n',
-  b'<stdin>:9:6: no case branch matched\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:9)\n'),
+  b'<stdin>:9:6: no with clause matching:\n\n    {:error, "\\"zz\\" is not an integer"}\n\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:9)\n'),
  ('defmodule M do\n'
   '  def go(t: string): integer do\n'
   '    with ok(a) <- Integer.parse(t) do\n'
@@ -868,7 +863,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'5\n',
-  b'<stdin>:3:5: no case branch matched\n  at M.go (<stdin>:3)\n  at M.main (<stdin>:11)\n'),
+  b'<stdin>:3:5: no with clause matching:\n\n    {:error, "\\"q\\" is not an integer"}\n\n  at M.go (<stdin>:3)\n  at M.main (<stdin>:11)\n'),
  ('defmodule M do\n'
   '  def main() do\n'
   'with ok(a) <- Integer.parse("5") do\n'
@@ -1013,8 +1008,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:12)\n  at M.main (<stdin'
-  b'>:10)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:12)\n  at M.main (<stdin>:10)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): integer do\n'
   '    [a] = [n, n]\n'
@@ -1034,7 +1028,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main (<stdin>:9)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main (<stdin>:9)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): integer do\n'
   '    [a] = [n, n]\n'
@@ -1054,8 +1048,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:11)\n  at M.main (<stdin'
-  b'>:9)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:11)\n  at M.main (<stdin>:9)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): integer do\n'
   '    [a] = [n, n]\n'
@@ -1074,8 +1067,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:12)\n  at M.main (<stdin'
-  b'>:10)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:12)\n  at M.main (<stdin>:10)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): integer do\n'
   '    [a] = [n, n]\n'
@@ -1100,8 +1092,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:14)\n  at M.main <closur'
-  b'e> (<stdin>:12)\n  at M.main (<stdin>:9)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:14)\n  at M.main <closure> (<stdin>:12)\n  at M.main (<stdin>:9)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): integer do\n'
   '    [a] = [n, n]\n'
@@ -1121,7 +1112,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main (<stdin>:13)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main (<stdin>:13)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): integer do\n'
   '    [a] = [n, n]\n'
@@ -1139,7 +1130,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main (<stdin>:8)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [5, 5]\n\n  at M.boom (<stdin>:3)\n  at M.main (<stdin>:8)\n'),
  ('defmodule M do\n'
   '  def main() do\n'
   'squares = for n <- 1..5, do: n * n\n'
@@ -1418,8 +1409,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:10)\n  at M.main <closur'
-  b'e> (<stdin>:11)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:15)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [2, 2]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:10)\n  at M.main <closure> (<stdin>:11)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:15)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): integer do\n'
   '    [a] = [n, n]\n'
@@ -1434,8 +1424,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:9)\n  at M.main <closure'
-  b'> (<stdin>:10)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:14)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [2, 2]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:9)\n  at M.main <closure> (<stdin>:10)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:14)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): integer do\n'
   '    [a] = [n, n]\n'
@@ -1452,8 +1441,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:12)\n  at M.main <closur'
-  b'e> (<stdin>:9)\n  at M.main (<stdin>:15)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:12)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:15)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): list[integer] do\n'
   '    [a] = [n, n]\n'
@@ -1471,8 +1459,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:12)\n  at M.main <closur'
-  b'e> (<stdin>:9)\n  at M.main (<stdin>:18)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:12)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:18)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): list[integer] do\n'
   '    [a] = [n, n]\n'
@@ -1490,8 +1477,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>'
-  b':18)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:18)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): integer do\n'
   '    [a] = [n, n]\n'
@@ -1509,8 +1495,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:11)\n  at M.main <closur'
-  b'e> (<stdin>:9)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:13)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:11)\n  at M.main <closure> (<stdin>:9)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:13)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): integer do\n'
   '    [a] = [n, n]\n'
@@ -1524,9 +1509,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:8)\n  at M.main <closure'
-  b'> (<stdin>:9)\n  at M.main <closure> (<stdin>:15)\n  at M.main <closure> (<stdin>:12)\n  at M.main <closure> (<stdi'
-  b'n>:9)\n  at M.main (<stdin>:17)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    ~c"\\b\\b"\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:8)\n  at M.main <closure> (<stdin>:9)\n  at M.main <closure> (<stdin>:15)\n  at M.main <closure> (<stdin>:12)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:17)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): integer do\n'
   '    [a] = [n, n]\n'
@@ -1541,8 +1524,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:8)\n  at M.main (<stdin>'
-  b':12)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [0, 0]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:8)\n  at M.main (<stdin>:12)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): integer do\n'
   '    [a] = [n, n]\n'
@@ -1559,8 +1541,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:10)\n  at M.main <closur'
-  b'e> (<stdin>:11)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:15)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:10)\n  at M.main <closure> (<stdin>:11)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:15)\n'),
  ('defmodule M do\n'
   '  def main() do\n'
   '    r =\n'
@@ -1573,8 +1554,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:5:9: pattern match failed\n  at M.main <closure> (<stdin>:5)\n  at M.main <closure> (<stdin>:7)\n  at M.mai'
-  b'n <closure> (<stdin>:5)\n  at M.main (<stdin>:11)\n'),
+  b'<stdin>:5:9: no match of right hand side value:\n\n    [1, 1]\n\n  at M.main <closure> (<stdin>:5)\n  at M.main <closure> (<stdin>:7)\n  at M.main <closure> (<stdin>:5)\n  at M.main (<stdin>:11)\n'),
  ('defmodule M do\n'
   '  def main() do\n'
   '    r =\n'
@@ -1654,9 +1634,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:10)\n  at M.main <closur'
-  b'e> (<stdin>:11)\n  at M.main <closure> (<stdin>:11)\n  at M.main <closure> (<stdin>:15)\n  at M.main <closure> (<st'
-  b'din>:16)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:20)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [4, 4]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:10)\n  at M.main <closure> (<stdin>:11)\n  at M.main <closure> (<stdin>:11)\n  at M.main <closure> (<stdin>:15)\n  at M.main <closure> (<stdin>:16)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:20)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): integer do\n'
   '    [a] = [n, n]\n'
@@ -1672,9 +1650,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:9)\n  at M.main <closure'
-  b'> (<stdin>:10)\n  at M.main <closure> (<stdin>:10)\n  at M.main <closure> (<stdin>:14)\n  at M.main <closure> (<std'
-  b'in>:9)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:13)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [4, 4]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:9)\n  at M.main <closure> (<stdin>:10)\n  at M.main <closure> (<stdin>:10)\n  at M.main <closure> (<stdin>:14)\n  at M.main <closure> (<stdin>:9)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:13)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): integer do\n'
   '    [a] = [n, n]\n'
@@ -1695,8 +1671,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:13)\n  at M.main <closur'
-  b'e> (<stdin>:15)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:19)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:13)\n  at M.main <closure> (<stdin>:15)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:19)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): integer do\n'
   '    [a] = [n, n]\n'
@@ -1717,8 +1692,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:13)\n  at M.main <closur'
-  b'e> (<stdin>:10)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:14)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:13)\n  at M.main <closure> (<stdin>:10)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:14)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): integer do\n'
   '    [a] = [n, n]\n'
@@ -1734,9 +1708,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:9)\n  at M.main <closure'
-  b'> (<stdin>:10)\n  at M.main <closure> (<stdin>:16)\n  at M.main <closure> (<stdin>:13)\n  at M.main <closure> (<std'
-  b'in>:9)\n  at M.main (<stdin>:18)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [4, 4]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:9)\n  at M.main <closure> (<stdin>:10)\n  at M.main <closure> (<stdin>:16)\n  at M.main <closure> (<stdin>:13)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:18)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): integer do\n'
   '    [a] = [n, n]\n'
@@ -1751,8 +1723,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:8)\n  at M.main <closure'
-  b'> (<stdin>:9)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:13)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:8)\n  at M.main <closure> (<stdin>:9)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:13)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): map[integer, integer] do\n'
   '    [a] = [n, n]\n'
@@ -1767,7 +1738,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main (<stdin>:13)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main (<stdin>:13)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): integer do\n'
   '    [a] = [n, n]\n'
@@ -1783,7 +1754,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main (<stdin>:10)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main (<stdin>:10)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): integer do\n'
   '    [a] = [n, n]\n'
@@ -1800,8 +1771,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.f <closure> (<stdin>:8)\n  at M.f <closure> (<st'
-  b'din>:9)\n  at M.f <closure> (<stdin>:9)\n  at M.f (<stdin>:13)\n  at M.main (<stdin>:12)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.f <closure> (<stdin>:8)\n  at M.f <closure> (<stdin>:9)\n  at M.f <closure> (<stdin>:9)\n  at M.f (<stdin>:13)\n  at M.main (<stdin>:12)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): integer do\n'
   '    [a] = [n, n]\n'
@@ -1818,9 +1788,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:9)\n  at M.main <closure'
-  b'> (<stdin>:10)\n  at M.main <closure> (<stdin>:10)\n  at M.main <closure> (<stdin>:14)\n  at M.main (<stdin>:12'
-  b')\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:9)\n  at M.main <closure> (<stdin>:10)\n  at M.main <closure> (<stdin>:10)\n  at M.main <closure> (<stdin>:14)\n  at M.main (<stdin>:12)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): integer do\n'
   '    [a] = [n, n]\n'
@@ -1835,8 +1803,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:8)\n  at M.main <closure'
-  b'> (<stdin>:9)\n  at M.main <closure> (<stdin>:10)\n  at M.main <closure> (<stdin>:13)\n  at M.main (<stdin>:7)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:8)\n  at M.main <closure> (<stdin>:9)\n  at M.main <closure> (<stdin>:10)\n  at M.main <closure> (<stdin>:13)\n  at M.main (<stdin>:7)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): integer do\n'
   '    [a] = [n, n]\n'
@@ -1855,8 +1822,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:9)\n  at M.main <closure'
-  b'> (<stdin>:9)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:13)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [2, 2]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:9)\n  at M.main <closure> (<stdin>:9)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:13)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): integer do\n'
   '    [a] = [n, n]\n'
@@ -1872,8 +1838,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:8)\n  at M.main <closure'
-  b'> (<stdin>:8)\n  at M.main <closure> (<stdin>:10)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:14)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:8)\n  at M.main <closure> (<stdin>:8)\n  at M.main <closure> (<stdin>:10)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:14)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): integer do\n'
   '    [a] = [n, n]\n'
@@ -1892,9 +1857,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'a\n',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:12)\n  at M.main <closur'
-  b'e> (<stdin>:13)\n  at M.main <closure> (<stdin>:13)\n  at M.main <closure> (<stdin>:17)\n  at M.main <closure> (<st'
-  b'din>:12)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:16)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:12)\n  at M.main <closure> (<stdin>:13)\n  at M.main <closure> (<stdin>:13)\n  at M.main <closure> (<stdin>:17)\n  at M.main <closure> (<stdin>:12)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:16)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): integer do\n'
   '    [a] = [n, n]\n'
@@ -1912,9 +1875,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:10)\n  at M.main <closur'
-  b'e> (<stdin>:12)\n  at M.main <closure> (<stdin>:13)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:18'
-  b')\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:10)\n  at M.main <closure> (<stdin>:12)\n  at M.main <closure> (<stdin>:13)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:18)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): integer do\n'
   '    [a] = [n, n]\n'
@@ -1931,8 +1892,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:9)\n  at M.main <closure'
-  b'> (<stdin>:8)\n  at M.main <closure> (<stdin>:9)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:13)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:9)\n  at M.main <closure> (<stdin>:8)\n  at M.main <closure> (<stdin>:9)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:13)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): integer do\n'
   '    [a] = [n, n]\n'
@@ -1948,8 +1908,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:9)\n  at M.main <closure'
-  b'> (<stdin>:8)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:12)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:9)\n  at M.main <closure> (<stdin>:8)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:12)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): boolean do\n'
   '    [a] = [n, n]\n'
@@ -1965,8 +1924,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:7)\n  at M.main <closure'
-  b'> (<stdin>:8)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:12)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [0, 0]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:7)\n  at M.main <closure> (<stdin>:8)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:12)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): integer do\n'
   '    [a] = [n, n]\n'
@@ -1984,7 +1942,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main (<stdin>:12)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main (<stdin>:12)\n'),
  ('defmodule M do\n  def main() do\nr = for into: %{}, x <- [1, 2], do: {x, x}\nIO.puts(inspect(r))\n  end\nend\n',
   0,
   b'%{1 => 1, 2 => 2}\n',
@@ -2276,7 +2234,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'[1, 3]\n',
-  b'<stdin>:11:9: no case branch matched\n  at M.main <closure> (<stdin>:11)\n  at M.main (<stdin>:11)\n'),
+  b'<stdin>:11:9: no with clause matching:\n\n    Shape.circle(1)\n\n  at M.main <closure> (<stdin>:11)\n  at M.main (<stdin>:11)\n'),
  ('defmodule M do\n  def main() do\nr = Enum.map(["a"], fn x -> IO.puts(x) end)\nIO.puts(inspect(r))\n  end\nend\n',
   0,
   b'a\n[{}]\n',
@@ -2402,8 +2360,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>'
-  b':7)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:7)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): integer do\n'
   '    [a] = [n, n]\n'
@@ -2421,8 +2378,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:12)\n  at M.main (<stdin'
-  b'>:8)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:12)\n  at M.main (<stdin>:8)\n'),
  ('defmodule M do\n'
   '  def main() do\n'
   'x = 1\n'
@@ -2493,9 +2449,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'~c"24:<"\n54\n[~c"\\r\\r", [14, 14]]\n',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:38)\n  at M.main <closur'
-  b'e> (<stdin>:39)\n  at M.main <closure> (<stdin>:48)\n  at M.main <closure> (<stdin>:45)\n  at M.main <closure> (<st'
-  b'din>:42)\n  at M.main <closure> (<stdin>:39)\n  at M.main (<stdin>:49)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [15, 15]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:38)\n  at M.main <closure> (<stdin>:39)\n  at M.main <closure> (<stdin>:48)\n  at M.main <closure> (<stdin>:45)\n  at M.main <closure> (<stdin>:42)\n  at M.main <closure> (<stdin>:39)\n  at M.main (<stdin>:49)\n'),
  ('defmodule M do\n'
   '  def classify(xs: list[integer]): map[string, list[integer]] do\n'
   '    for x <- xs, reduce: %{"even" => [], "odd" => []} do\n'
@@ -2549,8 +2503,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:8)\n  at M.main <closure'
-  b'> (<stdin>:9)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:13)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:8)\n  at M.main <closure> (<stdin>:9)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:13)\n'),
  ('defmodule M do\n'
   '  def half(n: integer): result[integer, string] do\n'
   '    if rem(n, 2) == 0 do ok(div(n, 2)) else error("odd") end\n'
@@ -2670,8 +2623,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:9)\n  at M.main <closure'
-  b'> (<stdin>:13)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:17)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:9)\n  at M.main <closure> (<stdin>:13)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:17)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): integer do\n'
   '    [a] = [n, n]\n'
@@ -2689,8 +2641,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:10)\n  at M.main <closur'
-  b'e> (<stdin>:11)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:15)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:10)\n  at M.main <closure> (<stdin>:11)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:15)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): integer do\n'
   '    [a] = [n, n]\n'
@@ -2705,8 +2656,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:8)\n  at M.main <closure'
-  b'> (<stdin>:10)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:14)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:8)\n  at M.main <closure> (<stdin>:10)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:14)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): integer do\n'
   '    [a] = [n, n]\n'
@@ -2730,8 +2680,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:15)\n  at M.main <closur'
-  b'e> (<stdin>:18)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:22)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:15)\n  at M.main <closure> (<stdin>:18)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:22)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): integer do\n'
   '    [a] = [n, n]\n'
@@ -2750,8 +2699,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:9)\n  at M.main <closure'
-  b'> (<stdin>:9)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:13)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:9)\n  at M.main <closure> (<stdin>:9)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:13)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): integer do\n'
   '    [a] = [n, n]\n'
@@ -2768,8 +2716,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'a\n',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:10)\n  at M.main <closur'
-  b'e> (<stdin>:10)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:14)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:10)\n  at M.main <closure> (<stdin>:10)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:14)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): integer do\n'
   '    [a] = [n, n]\n'
@@ -2788,10 +2735,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:10)\n  at M.main <closur'
-  b'e> (<stdin>:11)\n  at M.main <closure> (<stdin>:11)\n  at M.main <closure> (<stdin>:15)\n  at M.main <closure> (<st'
-  b'din>:16)\n  at M.main <closure> (<stdin>:10)\n  at M.main <closure> (<stdin>:20)\n  at M.main <closure> (<stdin>:21'
-  b')\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:25)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:10)\n  at M.main <closure> (<stdin>:11)\n  at M.main <closure> (<stdin>:11)\n  at M.main <closure> (<stdin>:15)\n  at M.main <closure> (<stdin>:16)\n  at M.main <closure> (<stdin>:10)\n  at M.main <closure> (<stdin>:20)\n  at M.main <closure> (<stdin>:21)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:25)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): integer do\n'
   '    [a] = [n, n]\n'
@@ -2807,7 +2751,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main (<stdin>:10)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main (<stdin>:10)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): boolean do\n'
   '    [a] = [n, n]\n'
@@ -2824,8 +2768,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:15)\n  at M.main <closur'
-  b'e> (<stdin>:12)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:21)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:15)\n  at M.main <closure> (<stdin>:12)\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:21)\n'),
  ('defmodule M do\n'
   '  def size(n: integer): integer do\n'
   '    n + 1\n'
@@ -2881,8 +2824,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:13)\n  at M.main <closur'
-  b'e> (<stdin>:11)\n  at M.main <closure> (<stdin>:11)\n  at M.main (<stdin>:15)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:13)\n  at M.main <closure> (<stdin>:11)\n  at M.main <closure> (<stdin>:11)\n  at M.main (<stdin>:15)\n'),
  ('defmodule M do\n'
   '  def boom(n: integer): integer do\n'
   '    [a] = [n, n]\n'
@@ -2907,8 +2849,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.f <closure> (<stdin>:12)\n  at M.f <closure> (<s'
-  b'tdin>:14)\n  at M.f <closure> (<stdin>:10)\n  at M.f (<stdin>:18)\n  at M.main (<stdin>:20)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [1, 1]\n\n  at M.boom (<stdin>:3)\n  at M.f <closure> (<stdin>:12)\n  at M.f <closure> (<stdin>:14)\n  at M.f <closure> (<stdin>:10)\n  at M.f (<stdin>:18)\n  at M.main (<stdin>:20)\n'),
  ('defmodule M do\n'
   '  def main() do\n'
   '    x = 3\n'

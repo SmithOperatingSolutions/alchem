@@ -540,7 +540,7 @@ RUNS=[('defmodule Main do\n'
   'end\n',
   2,
   b'2\n',
-  b'<stdin>:3:5: pattern match failed\n  at Main.third (<stdin>:3)\n  at Main.main (<stdin>:9)\n'),
+  b'<stdin>:3:5: no match of right hand side value:\n\n    [2]\n\n  at Main.third (<stdin>:3)\n  at Main.main (<stdin>:9)\n'),
  ('defmodule Main do\n'
   '  def walk(l: list[integer], n: integer): integer do\n'
   '    case l do\n'

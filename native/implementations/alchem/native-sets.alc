@@ -335,9 +335,11 @@ defmodule NativeSets do
   #   Stream.__pull(some)           the next of the iterator in the some
   #   Stream.__where()              where the program called this function
   #   Stream.__fail(place, message) the end of the program, naming the place
+  #   Stream.__blame(message, more) the end of the program with message for
+  #                                 who rescues it, and more where none does
   def nn_op(source: bytes, name: integer, index: integer): integer do
-    words = b[5,95,95,115,101,116,0,0,5,95,95,109,97,112,0,0,6,95,95,109,97,107,101,0,7,95,95,115,116,97,114,116,6,95,95,108,105,115,116,0,5,95,95,112,117,116,0,0,5,95,95,103,101,116,0,0,7,95,95,117,110,116,105,108,6,95,95,105,116,101,114,0,5,95,95,97,108,108,0,0,5,95,95,114,117,110,0,0,7,95,95,115,108,101,101,112,6,95,95,116,104,101,110,0,6,95,95,112,117,108,108,0,7,95,95,119,104,101,114,101,6,95,95,102,97,105,108,0]
-    if index >= 16 do 0 else if nc_word(source,name,nc_slice(words,index*8+1,index*8+1+Enum.at(words,index*8,0))) == 1 do index+1 else nn_op(source,name,index+1) end end
+    words = Enum.concat(b[5,95,95,115,101,116,0,0,5,95,95,109,97,112,0,0,6,95,95,109,97,107,101,0,7,95,95,115,116,97,114,116,6,95,95,108,105,115,116,0,5,95,95,112,117,116,0,0,5,95,95,103,101,116,0,0,7,95,95,117,110,116,105,108,6,95,95,105,116,101,114,0,5,95,95,97,108,108,0,0,5,95,95,114,117,110,0,0,7,95,95,115,108,101,101,112,6,95,95,116,104,101,110,0,6,95,95,112,117,108,108,0,7,95,95,119,104,101,114,101,6,95,95,102,97,105,108,0],b[7,95,95,98,108,97,109,101])
+    if index >= 17 do 0 else if nc_word(source,name,nc_slice(words,index*8+1,index*8+1+Enum.at(words,index*8,0))) == 1 do index+1 else nn_op(source,name,index+1) end end
   end
   def nn_intrinsic(source: bytes, pos: integer, env: bytes, table: bytes, depth: integer): bytes do
     if nc_word(source,pos,b[80,114,111,99,101,115,115]) == 1 do ac_intrinsic(source,pos,env,table,depth) else nn_intrinsic_own(source,pos,env,table,depth) end
@@ -350,7 +352,7 @@ defmodule NativeSets do
     first = nc_arg_kind(open,0)
     words = if op == 3 do b[0,0,0,4,4,10,0,0,1,9] else if op == 8 do nc_join(b[1,0,0],nt_cell(nt_child(nt_child(first,0),0)),b[1,9]) else if op == 11 do nc_join(b[1,0,0],nt_cell(Enum.concat(b[10,0,4],nt_child(first,0))),b[1,9]) else b[] end end end
     args = if nf_has_pending(open,0) == 0 do open else if Enum.count(words) == 0 do b[] else nf_resolve(source,env,table,depth,open,words) end end
-    if op == 0 do jn_intrinsic(source,pos,env,table,depth) else if op == 15 do nc_value(nc_pos(open),b[72,139,69,0,139,128,104,255,255,255],b[0]) else if op == 16 do nn_fail(table,open) else if nc_pos(args) < 0 do b[] else if nf_has_pending(args,0) == 1 do b[] else if nc_arg_count(args) != Enum.at(b[1,1,1,2,1,2,1,2,1,1,2,1,2,1,0,2],op-1,0) do b[] else nn_made(args,op) end end end end end end
+    if op == 0 do jn_intrinsic(source,pos,env,table,depth) else if op == 15 do nc_value(nc_pos(open),b[72,139,69,0,139,128,104,255,255,255],b[0]) else if op == 16 do nn_fail(table,open) else if op == 17 do nn_blame(table,name,open) else if nc_pos(args) < 0 do b[] else if nf_has_pending(args,0) == 1 do b[] else if nc_arg_count(args) != Enum.at(b[1,1,1,2,1,2,1,2,1,1,2,1,2,1,0,2,2],op-1,0) do b[] else nn_made(args,op) end end end end end end end
   end
   # Stream.__fail(place, message) ends the program as raise does, naming the
   # place, which Stream.__where() gave: where the program called the
@@ -358,6 +360,15 @@ defmodule NativeSets do
   def nn_fail(table: bytes, args: bytes): bytes do
     fail = if nz_on(table) == 0 do nc_exit_code(70) else Enum.concat(b[94,95,129,207,0,0,0,128],nc_call(nz_slot(table))) end
     if nc_pos(args) < 0 do b[] else if nc_arg_count(args) != 2 do b[] else if nt_tag(nc_arg_kind(args,0))+nt_tag(nc_arg_kind(args,1)) != 2 do b[] else
+      nc_value(nc_pos(args),Enum.concat(nc_arg_code(args),fail),b[9])
+    end end end
+  end
+  # Stream.__blame(message, more): RDX what an uncaught failure prints and R8
+  # the message (reason 14 of the trace routine), named where the program
+  # called the function, as every failure of the library's is.
+  def nn_blame(table: bytes, name: integer, args: bytes): bytes do
+    fail = if nz_on(table) == 0 do nc_exit_code(70) else nc_join(Enum.concat(b[90,65,88,191],nc_u32(name)),b[190,14,0,0,0],nc_call(nz_slot(table))) end
+    if nc_pos(args) < 0 do b[] else if nc_arg_count(args) != 2 do b[] else if (nt_tag(nc_arg_kind(args,0))-2)*(nt_tag(nc_arg_kind(args,0))-2)+(nt_tag(nc_arg_kind(args,1))-2)*(nt_tag(nc_arg_kind(args,1))-2) != 0 do b[] else
       nc_value(nc_pos(args),Enum.concat(nc_arg_code(args),fail),b[9])
     end end end
   end

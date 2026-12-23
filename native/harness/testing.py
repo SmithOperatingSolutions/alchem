@@ -1263,17 +1263,7 @@ RUNS=[({'cart_test.alc': 'defmodule CartTest do\n'
   {'ALCHEM_SEED': '0'},
   'stdin',
   1,
-  b'all one\nall two\nFfirst hook\nFFFFFFF\n\n  1) test slow one (DTest)\n     <stdin>:14\n     timed out aft'
-  b'er 50ms\n\n  2) test hook fails (DTest)\n     <stdin>:17\n     on_exit failed: <stdin>:10:17: boom 7\n   '
-  b'    at DTest.boom (<stdin>:10)\n       at test hook fails <closure> (<stdin>:18)\n\n  3) test both fail'
-  b' (DTest)\n     <stdin>:21\n     <stdin>:10:17: boom 1\n       at DTest.boom (<stdin>:10)\n       at test'
-  b' both fail (<stdin>:23)\n\n  4) test spawned failure (DTest)\n     <stdin>:25\n     <stdin>:27:5: task f'
-  b'ailed: boom 3\n       at test spawned failure (<stdin>:27)\n\n  5) test exit (DTest)\n     <stdin>:29\n  '
-  b'   <stdin>:31:9: bye\n       at test exit (<stdin>:31)\n\n  6) test throw (DTest)\n     <stdin>:33\n     '
-  b'<stdin>:34:5: uncaught throw\n\n  7) test match (DTest)\n     <stdin>:36\n     <stdin>:38:5: pattern mat'
-  b'ch failed\n       at test match (<stdin>:38)\n\n  8) test esc "q" \t tab \xc3\xa9 \xc3\xa9 \\ end (DTest)'
-  b'\n     <stdin>:40\n     <stdin>:41:11: bad argument in arithmetic expression\n       at test esc "q" \t '
-  b'tab \xc3\xa9 \xc3\xa9 \\ end (<stdin>:41)\n',
+  b'all one\nall two\nFfirst hook\nFFFFFFF\n\n  1) test slow one (DTest)\n     <stdin>:14\n     timed out after 50ms\n\n  2) test hook fails (DTest)\n     <stdin>:17\n     on_exit failed: <stdin>:10:17: boom 7\n       at DTest.boom (<stdin>:10)\n       at test hook fails <closure> (<stdin>:18)\n\n  3) test both fail (DTest)\n     <stdin>:21\n     <stdin>:10:17: boom 1\n       at DTest.boom (<stdin>:10)\n       at test both fail (<stdin>:23)\n\n  4) test spawned failure (DTest)\n     <stdin>:25\n     <stdin>:27:5: task failed: boom 3\n       at test spawned failure (<stdin>:27)\n\n  5) test exit (DTest)\n     <stdin>:29\n     <stdin>:31:9: bye\n       at test exit (<stdin>:31)\n\n  6) test throw (DTest)\n     <stdin>:33\n     <stdin>:34:5: uncaught throw\n\n  7) test match (DTest)\n     <stdin>:36\n     <stdin>:38:5: no match of right hand side value:\n     \n         [1, 0]\n     \n       at test match (<stdin>:38)\n\n  8) test esc "q" \t tab \xc3\xa9 \xc3\xa9 \\ end (DTest)\n     <stdin>:40\n     <stdin>:41:11: bad argument in arithmetic expression\n       at test esc "q" \t tab \xc3\xa9 \xc3\xa9 \\ end (<stdin>:41)\n',
   b'',
   b''),
  ({'x_test.alc': 'defmodule ETest do\n'
@@ -1751,20 +1741,7 @@ RUNS=[({'cart_test.alc': 'defmodule CartTest do\n'
   {'ALCHEM_SEED': '6', 'ALCHEM_TEST_TIMEOUT': '120', 'ALCHEM_TEST_TRACE': '1'},
   'stdin',
   1,
-  b'all one\nall two\n\nDTest\n  * test slow one (Xms) [failed]\n  * test match (Xms) [failed]\n  * test spaw'
-  b'ned failure (Xms) [failed]\n  * test exit (Xms) [failed]\n  * test throw (Xms) [failed]\n  * test both '
-  b'fail (Xms) [failed]\nfirst hook\n  * test hook fails (Xms) [failed]\n  * test esc "q" \t tab \xc3\xa9 '
-  b'\xc3\xa9 \\ end (Xms) [failed]\n\n  1) test slow one (DTest)\n     <stdin>:14\n     timed out after 50ms'
-  b'\n\n  2) test match (DTest)\n     <stdin>:36\n     <stdin>:38:5: pattern match failed\n       at test mat'
-  b'ch (<stdin>:38)\n\n  3) test spawned failure (DTest)\n     <stdin>:25\n     <stdin>:27:5: task failed: b'
-  b'oom 3\n       at test spawned failure (<stdin>:27)\n\n  4) test exit (DTest)\n     <stdin>:29\n     <stdi'
-  b'n>:31:9: bye\n       at test exit (<stdin>:31)\n\n  5) test throw (DTest)\n     <stdin>:33\n     <stdin>:'
-  b'34:5: uncaught throw\n\n  6) test both fail (DTest)\n     <stdin>:21\n     <stdin>:10:17: boom 1\n       '
-  b'at DTest.boom (<stdin>:10)\n       at test both fail (<stdin>:23)\n\n  7) test hook fails (DTest)\n     '
-  b'<stdin>:17\n     on_exit failed: <stdin>:10:17: boom 7\n       at DTest.boom (<stdin>:10)\n       at te'
-  b'st hook fails <closure> (<stdin>:18)\n\n  8) test esc "q" \t tab \xc3\xa9 \xc3\xa9 \\ end (DTest)\n     <'
-  b'stdin>:40\n     <stdin>:41:11: bad argument in arithmetic expression\n       at test esc "q" \t tab \xc3'
-  b'\xa9 \xc3\xa9 \\ end (<stdin>:41)\n',
+  b'all one\nall two\n\nDTest\n  * test slow one (Xms) [failed]\n  * test match (Xms) [failed]\n  * test spawned failure (Xms) [failed]\n  * test exit (Xms) [failed]\n  * test throw (Xms) [failed]\n  * test both fail (Xms) [failed]\nfirst hook\n  * test hook fails (Xms) [failed]\n  * test esc "q" \t tab \xc3\xa9 \xc3\xa9 \\ end (Xms) [failed]\n\n  1) test slow one (DTest)\n     <stdin>:14\n     timed out after 50ms\n\n  2) test match (DTest)\n     <stdin>:36\n     <stdin>:38:5: no match of right hand side value:\n     \n         [1, 0]\n     \n       at test match (<stdin>:38)\n\n  3) test spawned failure (DTest)\n     <stdin>:25\n     <stdin>:27:5: task failed: boom 3\n       at test spawned failure (<stdin>:27)\n\n  4) test exit (DTest)\n     <stdin>:29\n     <stdin>:31:9: bye\n       at test exit (<stdin>:31)\n\n  5) test throw (DTest)\n     <stdin>:33\n     <stdin>:34:5: uncaught throw\n\n  6) test both fail (DTest)\n     <stdin>:21\n     <stdin>:10:17: boom 1\n       at DTest.boom (<stdin>:10)\n       at test both fail (<stdin>:23)\n\n  7) test hook fails (DTest)\n     <stdin>:17\n     on_exit failed: <stdin>:10:17: boom 7\n       at DTest.boom (<stdin>:10)\n       at test hook fails <closure> (<stdin>:18)\n\n  8) test esc "q" \t tab \xc3\xa9 \xc3\xa9 \\ end (DTest)\n     <stdin>:40\n     <stdin>:41:11: bad argument in arithmetic expression\n       at test esc "q" \t tab \xc3\xa9 \xc3\xa9 \\ end (<stdin>:41)\n',
   b'',
   b''),
  ({'x_test.alc': 'defmodule R do\n'

@@ -1221,7 +1221,7 @@
 #: _raised_fields/2 needs String.starts_with?/2 Kernel.binary_part/3 IO._string_end/2 _unescaped/3 _raised_held/2
   def _raised_fields(kind: string, rest: string): string do
     plain = "%" <> kind <> "{" <> rest
-    if not (kind in ["KeyError", "CaseClauseError", "FunctionClauseError", "Enum.OutOfBoundsError", "Version.InvalidVersionError", "Version.InvalidRequirementError", "URI.Error", "MatchError", "WithClauseError", "BadMapError", "BadFunctionError", "BadBooleanError", "CondClauseError", "Protocol.UndefinedError", "System.EnvError"]) or not String.starts_with?(rest, "message: \"") do plain else
+    if not (kind in ["KeyError", "CaseClauseError", "FunctionClauseError", "Enum.OutOfBoundsError", "Version.InvalidVersionError", "Version.InvalidRequirementError", "URI.Error", "MatchError", "WithClauseError", "TryClauseError", "BadMapError", "BadFunctionError", "BadBooleanError", "CondClauseError", "Protocol.UndefinedError", "System.EnvError"]) or not String.starts_with?(rest, "message: \"") do plain else
       body = binary_part(rest, 9, byte_size(rest) - 9)
       e = IO._string_end(body, 1)
       held = Kernel._raised_held(kind, Kernel._unescaped(binary_part(body, 1, e - 2), 0, ""))
@@ -1232,23 +1232,31 @@
     end
   end
 # term: and the value a message gives after lead, as Elixir lays it out.
-#: _raised_term/2 needs String.starts_with?/2 String.ends_with?/2 String.replace/3 Kernel.binary_part/3
+#: _raised_term/2 needs String.starts_with?/2 String.ends_with?/2 Kernel.binary_part/3 _one_line/1
   def _raised_term(m: string, lead: string): string do
-    if String.starts_with?(m, lead) and String.ends_with?(m, "\n") do "term: " <> String.replace(binary_part(m, byte_size(lead), byte_size(m) - byte_size(lead) - 1), "\n    ", "\n") else "" end
+    if String.starts_with?(m, lead) and String.ends_with?(m, "\n") do "term: " <> Kernel._one_line(binary_part(m, byte_size(lead), byte_size(m) - byte_size(lead) - 1)) else "" end
   end
-#: _raised_held/2 needs _raised_term/2 String.split/3 String.starts_with?/2 String.ends_with?/2 String.replace/3 Kernel.binary_part/3 _last_split/2
+# A value that a message lays out in lines as inspect writes it in one: a
+# line ends behind a comma or a bracket, no string of it holds a line break.
+#: _one_line/1
+  def _one_line(laid: string): string do
+    [first | rest] = String.split(laid, "\n")
+    Enum.reduce(rest, first, fn line, done -> done <> (if String.ends_with?(done, ",") do " " else "" end) <> String.trim_leading(line) end)
+  end
+#: _raised_held/2 needs _raised_term/2 String.split/3 String.starts_with?/2 String.ends_with?/2 Kernel.binary_part/3 _last_split/2 _one_line/1
   def _raised_held(kind: string, m: string): string do
     case kind do
       "KeyError" ->
         case String.split(m, " not found in:\n\n    ", [parts: 2]) do
-          [k, t] -> if String.starts_with?(k, "key ") and String.ends_with?(t, "\n") do "key: " <> binary_part(k, 4, byte_size(k) - 4) <> ", term: " <> String.replace(binary_part(t, 0, byte_size(t) - 1), "\n    ", "\n") <> ", message: nil" else "" end
+          [k, t] -> if String.starts_with?(k, "key ") and String.ends_with?(t, "\n") do "key: " <> binary_part(k, 4, byte_size(k) - 4) <> ", term: " <> Kernel._one_line(binary_part(t, 0, byte_size(t) - 1)) <> ", message: nil" else "" end
           _ -> ""
         end
       "CaseClauseError" ->
         lead = "no case clause matching:\n\n    "
-        if String.starts_with?(m, lead) and String.ends_with?(m, "\n") do "term: " <> String.replace(binary_part(m, byte_size(lead), byte_size(m) - byte_size(lead) - 1), "\n    ", "\n") else "" end
+        Kernel._raised_term(m, lead)
       "MatchError" -> Kernel._raised_term(m, "no match of right hand side value:\n\n    ")
       "WithClauseError" -> Kernel._raised_term(m, "no with clause matching:\n\n    ")
+      "TryClauseError" -> Kernel._raised_term(m, "no try clause matching:\n\n    ")
       "BadMapError" -> Kernel._raised_term(m, "expected a map, got:\n\n    ")
       "BadFunctionError" -> if String.starts_with?(m, "expected a function, got: ") do "term: " <> binary_part(m, 26, byte_size(m) - 26) else "" end
       "BadBooleanError" ->
@@ -1260,7 +1268,7 @@
         case String.split(m, "\n\nGot value:\n\n    ", [parts: 2]) do
           [head, v] ->
             case String.split(head, " not implemented for ", [parts: 2]) do
-              [named, _] -> if String.starts_with?(named, "protocol ") and String.ends_with?(v, "\n") do "protocol: " <> binary_part(named, 9, byte_size(named) - 9) <> ", value: " <> String.replace(binary_part(v, 0, byte_size(v) - 1), "\n    ", "\n") <> ", description: \"\"" else "" end
+              [named, _] -> if String.starts_with?(named, "protocol ") and String.ends_with?(v, "\n") do "protocol: " <> binary_part(named, 9, byte_size(named) - 9) <> ", value: " <> Kernel._one_line(binary_part(v, 0, byte_size(v) - 1)) <> ", description: \"\"" else "" end
               _ -> ""
             end
           _ -> ""
@@ -1287,6 +1295,15 @@
         end
       _ ->
         lead = "no function clause matching in "
+        # (An fn's: anonymous fn/1 in Main.main/0, to Elixir the function
+        # -main/0-fun-0- of Main.)
+        written = String.split(m, " in ")
+        if String.starts_with?(m, lead <> "anonymous fn/") and length(written) == 3 do
+          case Kernel._last_split(List.last(written, ""), ".") do
+            [module, function] -> "module: " <> module <> ", function: :\"-" <> function <> "-fun-0-\", arity: " <> List.last(String.split(Enum.at(written, 1, ""), "/"), "") <> ", kind: nil, args: nil, clauses: nil"
+            _ -> ""
+          end
+        else
         if not String.starts_with?(m, lead) do "" else
           case Kernel._last_split(binary_part(m, byte_size(lead), byte_size(m) - byte_size(lead)), "/") do
             [called, arity] ->
@@ -1296,6 +1313,7 @@
               end
             _ -> ""
           end
+        end
         end
     end
   end
@@ -1494,12 +1512,16 @@
         if m == "map key not found" or (String.starts_with?(m, "key ") and (String.ends_with?(m, " not found") or String.contains?(m, " not found in:\n\n"))) do "KeyError" else
           if String.starts_with?(m, "expected a map, got: ") do "BadMapError" else
           if m == "pattern match failed" or String.starts_with?(m, "no match of right hand side value:\n\n    ") do "MatchError" else
+          if String.starts_with?(m, "no with clause matching:\n\n    ") do "WithClauseError" else
+          if String.starts_with?(m, "no try clause matching:\n\n    ") do "TryClauseError" else
             if String.starts_with?(m, "no case clause matching:\n\n    ") do "CaseClauseError" else
               if String.starts_with?(m, "out of bounds error") do "Enum.OutOfBoundsError" else
                 if m == "empty error" do "Enum.EmptyError" else
                   if String.contains?(m, " error found!\n") or String.contains?(m, " errors found!\n") do "OptionParser.ParseError" else
                     if String.starts_with?(m, "no function clause matching") do "FunctionClauseError" else
                       if String.starts_with?(m, "protocol ") and String.contains?(m, " not implemented for ") do "Protocol.UndefinedError" else "RuntimeError" end
+                    end
+                    end
                     end
                     end
                   end
@@ -1574,9 +1596,9 @@
 # Map.fetch!, Keyword.fetch! and map.key: AlchemTagged.laid_edits), of the
 # key's text and the text of what it was not found in, which is laid out
 # as inspect(term, pretty: true) lays it and set in by four.
-#: _key_text/2 needs IO.laid_out/2 String.replace/3
+#: _key_text/2
   def _key_text(key: string, held: string): string do
-    "key " <> key <> " not found in:\n\n    " <> String.replace(IO.laid_out(held, 80), "\n", "\n    ") <> "\n"
+    "key " <> key <> " not found in:\n\n    " <> Sys.__laid(held, 80, 4) <> "\n"
   end
 # Map.fetch! of a record with a key it has not (AlchemTagged.record_call_edits):
 # Elixir's KeyError, of the key and the record as inspect writes it.
@@ -1826,9 +1848,38 @@
   end
 # What a case fails with for a value, as inspect writes it, that none of
 # its arms takes: Elixir's message of a CaseClauseError.
-#: _unmatched/1
+#: _unmatched/1 needs _said/2
   def _unmatched(value: string): string do
-    "no case clause matching:\n\n    " <> String.replace(value, "\n", "\n    ") <> "\n"
+    Kernel._said("no case clause matching", value)
+  end
+# A function, or an fn, of whose clauses none takes the arguments: Elixir's
+# FunctionClauseError of name, its module, name and arity. Where nothing
+# rescues it the arguments, each as inspect writes it, are printed too.
+#: _unclaused/2 needs _given/3
+  def _unclaused(name: string, given: list[string]): string do
+    said = "no function clause matching in " <> name
+    Stream.__blame(said, said <> "\n\n    The following arguments were given to " <> name <> ":\n" <> Kernel._given(given, 1, ""))
+  end
+#: _given/3 needs _given/3
+  def _given(given: list[string], at: integer, done: string): string do
+    case given do
+      [] -> done
+      [one | rest] -> Kernel._given(rest, at + 1, done <> "\n        # " <> Integer.to_string(at) <> "\n        " <> one <> "\n")
+    end
+  end
+# A value whose match, pattern = value, fails without saying it: one that
+# holds a map whose keys are of several types, which inspect would write as
+# it is held (the compiler knows the name, ni_unsaid).
+#: _unsaid/1
+  def _unsaid(x: a): a do
+    x
+  end
+# The message of a failure that names a value, as inspect writes it: said, a
+# line of nothing, and the value laid out as inspect(value, pretty: true)
+# lays it and set in by four.
+#: _said/2
+  def _said(said: string, value: string): string do
+    said <> ":\n\n    " <> Sys.__laid(value, 80, 4) <> "\n"
   end
 # A value that may be nil used as Elixir uses it (AlchemTyping.present):
 # the value, where nil fails as Elixir's operations fail on it.
