@@ -1778,7 +1778,7 @@ def verify(compiler, part=None):
                     ('count_case_named_some_t', '', 'r =\n      case n do\n        1 -> 5\n        2 -> nil\n        _ -> {:some, 5}\n      end\n\n    r', 'm.alc:11:14: expected option[integer], found tuple[atom,integer]'),
                     ('count_with_named_some_t', '', 'r = with v when is_integer(v) <- count(n), do: v, else: (_ -> {:some, 5})\n    r', 'm.alc:7:67: expected option[integer], found tuple[atom,integer]'),
                     ('count_equal_some_t', '', 'count(n) == {:some, 5}', 'm.alc:7:17: expected option[integer], found tuple[atom,integer]'),
-                    ('pattern_with_clause_none', '', 'with :none <- text(n), do: "took it"', 'm.alc:7:10: pattern type does not match option[string]'),
+                    ('pattern_with_clause_none', '', 'with :none <- text(n), do: "took it"', 'm.alc:7:10: pattern type does not match string'),
                     ('pattern_guard_none', '', 'case text(n) do\n      v when v == :none -> "took it"\n      _ -> "other"\n    end', 'm.alc:8:19: expected option[string], found atom'),
                     ('pattern_match_some_p', '', 'try do\n      {:some, v} = text(n)\n      "took " <> inspect(v)\n    rescue\n      MatchError -> "no match"\n    end', 'm.alc:8:7: tuple pattern arity/type mismatch'),
                     ('pattern_case_first_none', '', 'case text(n) do\n      :none -> "took it"\n      nil -> "nil"\n      v -> v\n    end', 'm.alc:8:7: pattern type does not match string'),
