@@ -1,4 +1,5 @@
 defmodule AlchemFetch do
+  import "alchem-runs.alc"
   # A package at a version, as the pinned compiler gets one with
   # `go mod download`, without Go: from the module proxies GOPROXY names
   # (https://proxy.golang.org, then direct, unless set), checked against the
@@ -392,7 +393,7 @@ defmodule AlchemFetch do
   end
 
   def git(arguments: list[string]): tuple[string, integer] do
-    System.cmd("git", arguments, [env: "GIT_TERMINAL_PROMPT=0", env: "GCM_INTERACTIVE=never", stderr_to_stdout: "true"])
+    AlchemRuns.command("git", arguments, ["GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never"], true)
   end
 
   # The file a revision holds, or none.
@@ -432,8 +433,9 @@ defmodule AlchemFetch do
           error(why) -> error(named <> ": " <> why)
           ok({root, address}) ->
             work = System.tmp_dir!() <> "/alchem-git-" <> Integer.to_string(System.os_time(:nanosecond)) <> "-" <> hex(Crypto.strong_rand_bytes(4))
+            AlchemRuns.leaves(work)
             found = fetched(path, version, root, address, work)
-            File.rm_rf(work)
+            AlchemRuns.tidied(work)
             case found do
               ok(files) -> ok(files)
               error(why) -> error(named <> ": " <> why)
@@ -461,7 +463,7 @@ defmodule AlchemFetch do
           error(why) -> error(why)
           ok(directory) ->
             arguments = ["-C", work, "-c", "core.autocrlf=input", "-c", "core.eol=lf", "archive", "--format=zip", "--prefix=prefix/", revision] ++ (if directory == "" do [] else ["--", directory] end)
-            {archive, archived} = System.cmd("git", arguments, [env: "GIT_TERMINAL_PROMPT=0"])
+            {archive, archived} = AlchemRuns.command("git", arguments, ["GIT_TERMINAL_PROMPT=0"], false)
             if archived != 0 do error("git archive: exit status " <> Integer.to_string(archived)) else
               case entries(archive) do
                 error(why) -> error(why)
@@ -1096,6 +1098,7 @@ defmodule AlchemFetch do
       packages = root <> "/packages"
       final = packages <> "/" <> escaped(path) <> "@" <> escaped(version)
       work = packages <> "/.fetching-" <> Integer.to_string(System.os_time(:nanosecond)) <> "-" <> hex(Crypto.strong_rand_bytes(4))
+      AlchemRuns.leaves(work)
       written = Enum.reduce(files, File.mkdir_p(work <> "/files"), fn {name, content}, sofar ->
         case sofar do
           error(why) -> error(why)
@@ -1125,13 +1128,15 @@ defmodule AlchemFetch do
       end
       case done do
         error(why) ->
-          File.rm_rf(work)
+          AlchemRuns.tidied(work)
           error(why)
         ok(_) ->
           case File.rename(work, final) do
-            ok(_) -> ok({final <> "/files", true})
+            ok(_) ->
+              AlchemRuns.keeps(work)
+              ok({final <> "/files", true})
             error(why) ->
-              File.rm_rf(work)
+              AlchemRuns.tidied(work)
               already(path <> "@" <> version, final, sum, checked, why)
           end
       end

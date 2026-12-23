@@ -49,7 +49,7 @@ GATES = ['atoms', 'binary', 'boolean_library', 'changed', 'clauses', 'closures',
          'diskstore', 'elixir_programs', 'front_end', 'equality', 'exceptions', 'facts', 'failures', 'fetch', 'fixtures', 'floats', 'forms', 'gen', 'generics', 'graphemes',
          'inference', 'inspection', 'json_library', 'library', 'lists', 'literals', 'long_bodies', 'lsp', 'macros', 'maps', 'module_tests', 'native_functions',
          'nil_forms', 'nodes', 'operators', 'options', 'ordering', 'packages', 'parsing', 'past_limit', 'patterns', 'pipes', 'processes',
-         'programs', 'protocols', 'ranges', 'refusals', 'regex', 'replaced', 'sets', 'sigils', 'speed', 'statements', 'streams', 'string_case',
+         'programs', 'protocols', 'ranges', 'refusals', 'regex', 'replaced', 'run_ends', 'sets', 'sigils', 'speed', 'statements', 'streams', 'string_case',
          'templates', 'testing', 'traces', 'type_words', 'wide', 'written']
 
 
@@ -67,7 +67,7 @@ SECONDS = {'corpus': 650, 'self_build': 60, 'fixtures': 588, 'changed': 434, 'co
            'closures': 3, 'templates': 3, 'patterns': 3, 'pipes': 3, 'lsp': 2, 'parsing': 2, 'equality': 2,
            'literals': 2, 'packages': 2, 'ranges': 1, 'forms': 1, 'atoms': 1, 'statements': 1, 'wide': 0,
            'inspection': 0, 'facts': 0, 'module_tests': 0, 'traces': 0, 'native_functions': 30,
-           'elixir_programs': 180}
+           'elixir_programs': 180, 'run_ends': 60}
 
 
 def shard(names, k, n):

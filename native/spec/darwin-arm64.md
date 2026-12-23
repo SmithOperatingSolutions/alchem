@@ -100,7 +100,12 @@ table (`DARWIN_CALLS`: the number, the function, how it converts) and gives
   options of SOL_SOCKET, TCP and IPV6_V6ONLY, the flags of send and recv;
   every socket gets SO_NOSIGPIPE, as Linux's sends ask with MSG_NOSIGNAL.
 
-`flock` (73) takes what Linux's takes and is called as it is.
+`flock` (73) takes what Linux's takes and is called as it is, and so are
+`setpgid` (109), `getppid` (110), `setsid` (112) and `sigpending` (127,
+whose set is 32 bits). `sigprocmask` is a number of its own (9009), with
+macOS's `how` and set. `alchem run` and `test` use them
+(`tools/alchem-runs.alc`); macOS has nothing like `PR_SET_PDEATHSIG`, so a
+KILL that takes alchem and its watcher at once leaves the program.
 
 The words dyld binds are those of `DARWIN_IMPORTS`, which the collector's
 module gives the Mach-O writer (`gd_import_count`, `gd_import_data`). The

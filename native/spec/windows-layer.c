@@ -129,6 +129,10 @@ extern W i32 (*imp_CreatePipe)(u64 *, u64 *, void *, u32);
 extern W i32 (*imp_SetHandleInformation)(u64, u32, u32);
 extern W i32 (*imp_CreateProcessW)(const u16 *, u16 *, void *, void *, i32, u32, void *, const u16 *, void *, void *);
 extern W u32 (*imp_WaitForSingleObject)(u64, u32);
+extern W u64 (*imp_CreateJobObjectW)(void *, const u16 *);
+extern W i32 (*imp_SetInformationJobObject)(u64, i32, void *, u32);
+extern W i32 (*imp_AssignProcessToJobObject)(u64, u64);
+extern W i32 (*imp_SetConsoleCtrlHandler)(W i32 (*)(u32), i32);
 extern W u64 (*imp_CreateSemaphoreW)(void *, i32, i32, const u16 *);
 extern W i32 (*imp_ReleaseSemaphore)(u64, i32, i32 *);
 extern W i32 (*imp_GetExitCodeProcess)(u64, u32 *);
@@ -1959,6 +1963,49 @@ close:
   return r;
 }
 
+/* join (pseudo call 1000110): with 1, this process and every one it starts
+   from now on are in a job of its own, which Windows ends when the job's
+   last handle closes, and that is this process's: however it ends, they do.
+   One of them may leave the job by its own flag (BREAKAWAY_OK). With 0 they
+   are let be again. */
+static u64 job;
+static i64 sys_join(i64 on) {
+  u64 limits[18];                              /* JOBOBJECT_EXTENDED_LIMIT_INFORMATION */
+  if (!on && !job) return 0;
+  memset(limits, 0, sizeof limits);
+  *(u32 *)((u8 *)limits + 16) = on ? 0x2000 | 0x800 : 0;   /* KILL_ON_JOB_CLOSE, BREAKAWAY_OK */
+  int made = !job;
+  if (made && !(job = imp_CreateJobObjectW(0, 0))) return fail();
+  if (!imp_SetInformationJobObject(job, 9, limits, sizeof limits)) return fail();
+  if (made && !imp_AssignProcessToJobObject(job, imp_GetCurrentProcess())) return fail();
+  return 0;
+}
+
+/* console (pseudo call 1000111): with 1, Ctrl+C, Ctrl+Break and the closing
+   of the console do not end this process but are kept, until 0; what came
+   since (one more than Windows' number of it, 0 for none) with 0 and with
+   2. The programs it started get their own. Windows calls the routine on a
+   thread of its own; when the console closes it ends the process once that
+   returns, or after five seconds, so it waits for the process to end. */
+static u32 console_kept, console_came;
+static W i32 console_event(u32 kind) {
+  if (!__atomic_load_n(&console_kept, __ATOMIC_ACQUIRE)) return 0;
+  __atomic_store_n(&console_came, kind + 1, __ATOMIC_RELEASE);
+  if (kind > 1) imp_WaitForSingleObject(imp_GetCurrentProcess(), 0xFFFFFFFF);
+  return 1;
+}
+static i64 sys_console(i64 what) {
+  static int there;
+  if (what == 1) {
+    if (!there) there = imp_SetConsoleCtrlHandler(console_event, 1);
+    __atomic_store_n(&console_came, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&console_kept, 1, __ATOMIC_RELEASE);
+    return 0;
+  }
+  if (what == 0) __atomic_store_n(&console_kept, 0, __ATOMIC_RELEASE);
+  return __atomic_load_n(&console_came, __ATOMIC_ACQUIRE);
+}
+
 /* pipe2(fds, flags): an anonymous pipe, not inherited; 1 MiB of room, so
    that a writer seldom waits on the one thread for a reader. */
 static i64 sys_pipe2(i64 fds) {
@@ -2231,6 +2278,8 @@ i64 layer_call(unsigned char *c) {
   case 1000103: return temp_dir();
   case 1000108: return processor_count();
   case 1000109: return sys_turn(ARG(c, 0));
+  case 1000110: return sys_join(ARG(c, 0));
+  case 1000111: return sys_console(ARG(c, 0));
   case 1000105: return local_lookup(ARG(c, 0), ARG(c, 1));
   case 1000107: return sys_resolve(ARG(c, 0), ARG(c, 1), ARG(c, 2));
   case 1000104: return sys_spawn(ARG(c, 0), ARG(c, 1), ARG(c, 2), ARG(c, 3), ARG(c, 4), ARG(c, 5));

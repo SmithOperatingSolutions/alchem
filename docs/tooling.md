@@ -69,6 +69,18 @@ A program whose first line is `#!/usr/bin/env alchem` runs as a script: `chmod +
 
 `alchem run` and `alchem FILE` keep each program they build in the cache (`~/Library/Caches/alchem` on macOS, `$XDG_CACHE_HOME/alchem` or `~/.cache/alchem` on Linux, `%LocalAppData%\alchem` on Windows, or `$ALCHEM_CACHE`), named by a digest of the program with everything it imports, the alchem that built it and its target. A program run again unchanged starts without being compiled again, in a few milliseconds where building takes a few tenths of a second. One program is kept for each file, the last one built.
 
+## Ending a program
+
+On Linux and macOS `alchem run` and `alchem FILE` become the program they built: there is one process, and its number, exit status, signals, terminal and standard input are the program's own. So `timeout`, a service manager, a container or an editor that starts `alchem run` and ends it ends the program, and a program that a signal ends gives the status of one (143 in a shell for SIGTERM).
+
+`alchem test` and `alchem alx` go on after a program, so they stand between it and whoever ends them. A signal that ends them (SIGHUP, SIGINT, SIGQUIT, SIGTERM) is passed on to the program and to what it started. They wait for these to end, for ten seconds at most, kill what is left, and then end by the same signal themselves. When `alchem` is ended by SIGKILL, which it never sees, the program gets SIGTERM and the same ten seconds.
+
+On Windows a program cannot take another's place, so `alchem run` stays beside it and ends as it does. Ctrl+C and Ctrl+Break reach both, and `alchem` waits for what the program makes of them. When `alchem` is ended from outside (`TerminateProcess`, the Task Manager), Windows ends the program and what it started with it.
+
+`alchem` puts its temporary files away in each case, SIGKILL included. The exception is Windows: ended from outside, or by Ctrl+C while it compiles, it can leave a folder `alchem-...` in `%TEMP%`.
+
+A program that `alchem run` has become is ended as the built program would be: what it started itself goes on, unless it was started so as to end with it. In a container whose first process it is, Linux does not let SIGTERM end a program that does not handle it, whatever it was built with; `docker run --init` puts a small one first.
+
 ## The interactive shell
 
 `alchem alx`, the Alchem Language Executor, reads Alchem a line or a block at a time and prints what each input printed and then its value. A line that leaves a `do`, `fn`, bracket or string open continues on the next. `def`, `struct`, `type`, `defexception` and `import` lines are kept as definitions for the inputs after them; `h Enum.map` shows documentation, `:reset` forgets everything and `:quit` or ctrl-D leaves.

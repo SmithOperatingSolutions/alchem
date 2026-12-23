@@ -16,6 +16,7 @@ defmodule AlchemCommand do
   import "alchem-lsp.alc"
   import "alchem-atoms.alc"
   import "alchem-doctest.alc"
+  import "alchem-runs.alc"
   # alchem COMMAND ...: the pinned command line's test, run, build, check
   # and new, with the bundler and the compiler in the same program
   # (scripts/build-alchem.py puts them together), and the commands that
@@ -999,9 +1000,10 @@ defmodule AlchemCommand do
       IO.write("\n" <> file <> " did not compile:\n  " <> problem <> "\n")
       [0, 0, 0, 0, 1]
     else
-      settings = [stderr_to_stdout: "true", env: "ALCHEM_SEED=" <> seed, env: "ALCHEM_TEST_ONLY=" <> s.only, env: "ALCHEM_TEST_TAGS=" <> s.tag, env: "ALCHEM_TEST_EXCLUDE=" <> s.exclude, env: "ALCHEM_TEST_MAX_FAILURES=#{s.max_failures}", env: "ALCHEM_TEST_TIMEOUT=#{s.timeout_ms}", env: "ALCHEM_TEST_RECEIVE_TIMEOUT=#{if s.receive_ms <= 0 do 100 else s.receive_ms end}", env: "ALCHEM_TEST_RESULT=" <> binary <> ".result", env: "ALCHEM_COVER_FILE=" <> binary <> ".cover"]
-      {said, status} = System.cmd(binary, [], if s.trace do settings ++ [env: "ALCHEM_TEST_TRACE=1"] else settings end)
-      IO.write(said)
+      settings = ["ALCHEM_SEED=" <> seed, "ALCHEM_TEST_ONLY=" <> s.only, "ALCHEM_TEST_TAGS=" <> s.tag, "ALCHEM_TEST_EXCLUDE=" <> s.exclude, "ALCHEM_TEST_MAX_FAILURES=#{s.max_failures}", "ALCHEM_TEST_TIMEOUT=#{s.timeout_ms}", "ALCHEM_TEST_RECEIVE_TIMEOUT=#{if s.receive_ms <= 0 do 100 else s.receive_ms end}", "ALCHEM_TEST_RESULT=" <> binary <> ".result", "ALCHEM_COVER_FILE=" <> binary <> ".cover"]
+      ran = AlchemRuns.program(binary, [], %AlchemRuns.How{more: if s.trace do settings ++ ["ALCHEM_TEST_TRACE=1"] else settings end, dir: "", errors: "=", group: true, ms: 0})
+      status = ran.status
+      IO.write(ran.said)
       text = case File.read(binary <> ".result") do
         ok(t) -> t
         error(_) -> ""
@@ -1035,11 +1037,17 @@ defmodule AlchemCommand do
   # what each says written in the order the seed gives, each file's as it
   # comes to its turn; the counts and cover as one after another gives them.
   def in_parallel(order: list[string], s: Settings, seed: string, work: string): tuple[list[integer], map[string, map[integer, integer]], integer] do
-    me: pid[tuple[integer, string]] = Process.self(length(order) + 1)
+    me: pid[tuple[integer, string]] = Process.self(2 * length(order) + 1)
+    # (A signal that ends this alchem is passed on to those it started,
+    # each of which passes it on to its program: AlchemRuns.)
+    AlchemRuns.join()
+    held = AlchemRuns.hold()
+    running: map[integer, integer] = %{}
     numbered = Enum.with_index(order)
     started = Enum.take(numbered, jobs_of(s))
     Enum.each(started, fn {file, i} -> child_started(file, i, s, seed, work, me) end)
-    flowed(me, Enum.drop(numbered, length(started)), s, seed, work, %{}, 0, length(order))
+    flowed(me, Enum.drop(numbered, length(started)), s, seed, work, %{}, 0, length(order), running, held)
+    AlchemRuns.let_go(held)
     none: map[string, map[integer, integer]] = %{}
     Enum.reduce(numbered, {[0, 0, 0, 0, 0], none, 0}, fn {_, i}, {sums, sofar, _} ->
       dir = work <> "/child#{i}"
@@ -1049,20 +1057,61 @@ defmodule AlchemCommand do
     end)
   end
   # The outputs as they come: one more file started for each that ends, and
-  # each written once those before it are.
-  def flowed(me: pid[tuple[integer, string]], waiting: list[tuple[string, integer]], s: Settings, seed: string, work: string, said: map[integer, string], next: integer, total: integer): integer do
+  # each written once those before it are. running: the process of each that
+  # runs, which it says first (-1 less its place).
+  def flowed(me: pid[tuple[integer, string]], waiting: list[tuple[string, integer]], s: Settings, seed: string, work: string, said: map[integer, string], next: integer, total: integer, running: map[integer, integer], held: AlchemRuns.Held): integer do
     if next >= total do 0 else
-      {got, message} = Process.receive(me, 60000)
-      if not got do flowed(me, waiting, s, seed, work, said, next, total) else
-        {i, text} = message
-        rest = case waiting do
-          [] -> []
-          [{file, k} | others] ->
-            child_started(file, k, s, seed, work, me)
-            others
-        end
-        flowed(me, rest, s, seed, work, Map.put(said, i, text), written_up_to(Map.put(said, i, text), next), total)
+      came = AlchemRuns.came(held)
+      if came == 20 do Enum.each(Map.values(running), fn number -> AlchemRuns.send_signal(number, 20) end) end
+      if came == 20 do AlchemRuns.stopped_here() end
+      if came == 20 do Enum.each(Map.values(running), fn number -> AlchemRuns.send_signal(number, 18) end) end
+      if came != 0 and came != 20 do
+        # (One that has just started has not said its number yet.)
+        put_out(me, came, running, total - length(waiting) - length(Map.keys(said)) - length(Map.keys(running)), AlchemRuns.now() + 1000 * AlchemRuns.grace_of_alchem())
+        AlchemRuns.ended_by(came, held)
       end
+      {got, message} = Process.receive(me, 50)
+      if not got do flowed(me, waiting, s, seed, work, said, next, total, running, held) else
+        {i, text} = message
+        if i < 0 do flowed(me, waiting, s, seed, work, said, next, total, Map.put(running, 0 - i - 1, number_of(text)), held) else
+          rest = case waiting do
+            [] -> []
+            [{file, k} | others] ->
+              child_started(file, k, s, seed, work, me)
+              others
+          end
+          flowed(me, rest, s, seed, work, Map.put(said, i, text), written_up_to(Map.put(said, i, text), next), total, Map.delete(running, i), held)
+        end
+      end
+    end
+  end
+  # The alchems that run are sent the signal and waited for; unsaid: how
+  # many more were started that have not said their number.
+  def put_out(me: pid[tuple[integer, string]], came: integer, running: map[integer, integer], unsaid: integer, until: integer): integer do
+    Enum.each(Map.values(running), fn number -> AlchemRuns.send_signal(number, came) end)
+    put_out_after(me, came, running, unsaid, until)
+  end
+  def put_out_after(me: pid[tuple[integer, string]], came: integer, running: map[integer, integer], unsaid: integer, until: integer): integer do
+    time = AlchemRuns.now()
+    if (length(Map.keys(running)) == 0 and unsaid <= 0) or time >= until + 2000 do 0 else
+      if time >= until do Enum.each(Map.values(running), fn number -> AlchemRuns.send_signal(number, 9) end) end
+      {got, message} = Process.receive(me, 50)
+      if not got do put_out_after(me, came, running, unsaid, until) else
+        {i, text} = message
+        if i < 0 do
+          AlchemRuns.send_signal(number_of(text), came)
+          put_out_after(me, came, Map.put(running, 0 - i - 1, number_of(text)), unsaid - 1, until)
+        else
+          # (One that did not start said nothing before.)
+          put_out_after(me, came, Map.delete(running, i), if Map.has_key?(running, i) do unsaid else unsaid - 1 end, until)
+        end
+      end
+    end
+  end
+  def number_of(text: string): integer do
+    case Integer.parse(text) do
+      ok(n) -> n
+      error(_) -> 0
     end
   end
   def written_up_to(said: map[integer, string], next: integer): integer do
@@ -1082,7 +1131,13 @@ defmodule AlchemCommand do
     path = own_path()
     Process.spawn(fn(me: pid[PortEvent]): integer do
       text = case Port.open(path, args, me, [mode: :binary, stderr: :merge]) do
-        ok(_) -> collected(me, "")
+        ok(port) ->
+          number = Port.os_pid(port)
+          AlchemRuns.told("a", Integer.to_string(number))
+          Process.send(parent, {0 - i - 1, Integer.to_string(number)}, -1)
+          all = collected(me, "")
+          AlchemRuns.told("q", Integer.to_string(number))
+          all
         error(why) -> "\n" <> file <> " did not start: " <> why <> "\n"
       end
       Process.send(parent, {i, text}, -1)
@@ -1117,6 +1172,7 @@ defmodule AlchemCommand do
   # -child DIR FILE: the one file, as one after another runs it, its counts
   # written to DIR for the alchem that started this one.
   def child_run(s: Settings): integer do
+    AlchemRuns.own_signals()
     got = one(hd(s.rest), s.child <> "/test" <> exe(), s, s.seed)
     written = File.write(s.child <> "/counts", Enum.join(Enum.map(got, fn n -> Integer.to_string(n) end), " "))
     0
@@ -1154,29 +1210,12 @@ defmodule AlchemCommand do
     end
   end
 
-  # A directory of its own, as os.MkdirTemp makes one: a name with random
-  # bytes in it, made only where none was, so that two runs at once never
-  # share one.
-  def fresh(prefix: string): string do fresh_try(prefix, 0) end
-
-  def fresh_try(prefix: string, tries: integer): string do
-    path = System.tmp_dir!() <> "/" <> prefix <> unique()
-    case File.mkdir(path) do
-      ok(_) -> path
-      error(message) -> if tries < 16 and File.exists?(path) do fresh_try(prefix, tries + 1) else raise(message) end
-    end
-  end
-
-  def unique(): string do
-    "#{System.os_time(:nanosecond)}-" <> Base.encode16(Crypto.strong_rand_bytes(6), [case: :lower])
-  end
-
   # RunTests.
   def run_tests(files: list[string], s: Settings): integer do
     seed = if s.seed == "0" do "#{rem(System.os_time(:nanosecond), 999999) + 1}" else s.seed end
     number = Gen.seed(seed)
     order = shuffled(files, Gen.source(number, number), length(files) - 1)
-    work = fresh("alchem-tests-")
+    work = AlchemRuns.fresh("alchem-tests-")
     started = System.monotonic_time(:nanosecond)
     none: map[string, map[integer, integer]] = %{}
     # (Several files at once, as the pinned runner's -jobs runs them, each
@@ -1184,7 +1223,7 @@ defmodule AlchemCommand do
     # and stop follow the order, one after another here.)
     together = length(order) > 1 and not s.trace and s.max_failures == 0 and jobs_of(s) > 1 and File.exists?(own_path())
     {totals, hits, last} = if together do in_parallel(order, s, seed, work) else in_turn(order, s, seed, work) end
-    File.rm_rf(work)
+    AlchemRuns.tidied(work)
     [passed, failures, excluded, skipped, broken] = totals
     seconds = Float.from_integer(System.monotonic_time(:nanosecond) - started) / 1000000000.0
     IO.write("\nFinished in " <> tenth(seconds) <> " seconds\n" <> counted(passed + failures, "test") <> ", " <> counted(failures, "failure"))
@@ -1226,19 +1265,13 @@ defmodule AlchemCommand do
             binary = work <> "/" <> base <> exe()
             problem = build(Path.expand(joined(directory, name)), binary, false)
             if problem != "" do name <> ": compile: " <> problem else
-              # On Windows there is no /bin/sh: the program is started with
-              # its errors in the file and ended at the deadline by the
-              # Windows layer (spec/windows.md).
-              limit = if Sys.windows() == 1 do "windows" else if System.find_executable("timeout") == none do "" else "timeout -s KILL #{div(timeout_ms + 999, 1000)} " end end
-              ran = if Sys.windows() == 1 do wexec(binary, [], work, binary <> ".stderr", timeout_ms, false) else
-                {said, code} = System.cmd("/bin/sh", ["-c", limit <> "\"$0\" < /dev/null 2> \"$0.stderr\"", binary], [cd: work])
-                {code, said, code == 137}
-              end
-              {status, actual, late} = ran
+              ran = AlchemRuns.program(binary, [], %AlchemRuns.How{more: [], dir: work, errors: binary <> ".stderr", group: true, ms: timeout_ms})
+              status = shell_status(ran)
+              actual = ran.said
               {_, stderr} = slurp(binary <> ".stderr")
               File.rm(binary)
               File.rm(binary <> ".stderr")
-              if limit != "" and late do name <> ": execute: fixture execution: context deadline exceeded" else
+              if ran.late do name <> ": execute: fixture execution: context deadline exceeded" else
                 if byte_size(actual) > 1048576 or byte_size(stderr) > 1048576 do name <> ": execute: fixture output exceeds 1 MiB per stream" else
                   if status != expected_code do "#{name}: exit code #{status}, expected #{expected_code}; output: #{actual}#{stderr}" else
                     if not native and actual != expected do name <> ": output mismatch: got " <> inspect(actual) <> " want " <> inspect(expected) else
@@ -1255,6 +1288,12 @@ defmodule AlchemCommand do
     end
   end
 
+  # The status a shell gives a program: 128 and the number of the signal
+  # that ended it.
+  def shell_status(ran: AlchemRuns.Ran): integer do
+    if ran.signal > 0 do 128 + ran.signal else ran.status end
+  end
+
   # testrunner.RunContext: the programs of a directory in the order of
   # their names; the first that fails ends the run.
   def fixtures(directory: string, timeout_ms: integer): string do
@@ -1263,7 +1302,7 @@ defmodule AlchemCommand do
         ok(found) -> Enum.sort(Enum.filter(found, fn name -> String.ends_with?(name, ".alc") and not String.ends_with?(name, "_test.alc") and kind(joined(directory, name)) != "directory" end))
         error(_) -> []
       end
-      work = fresh("alchem-test-")
+      work = AlchemRuns.fresh("alchem-test-")
       outcome = Enum.reduce(names, "", fn name, problem ->
         if problem != "" do problem else
           found = fixture(directory, name, work, timeout_ms)
@@ -1271,7 +1310,7 @@ defmodule AlchemCommand do
           found
         end
       end)
-      File.rm_rf(work)
+      AlchemRuns.tidied(work)
       outcome
     end
   end
@@ -1423,30 +1462,59 @@ defmodule AlchemCommand do
   # The program run is the one made of the same bundle by this alchem
   # before, when the cache has it (cached_program); else it is built, and
   # kept there for the next run.
-  def run_file(entry: string, given: list[string], locked: boolean): integer do
-    work = fresh("alchem-run-")
-    made = work <> "/" <> Path.basename(entry, ".alc") <> exe()
+  #
+  # It is no program beside this one: this process becomes it
+  # (AlchemRuns.become), so what is to be put away is put away before. On
+  # Windows it is run, and this one ends as it does.
+  def run_file(entry: string, given: list[string], locked: boolean): integer do run_tried(entry, given, locked, true) end
+  # (kept: whether the program the cache has is run; not again where it
+  # could not be started.)
+  def run_tried(entry: string, given: list[string], locked: boolean, kept: boolean): integer do
     unrun = if unread(entry, false) != "" do unread(entry, false) else if mainless?(entry) do AlchemGuide.shown(Path.expand(entry)) <> ":1:1: missing main/0" else "" end end
     {place, unfetched} = if unrun != "" do {"", ""} else cached_program(entry, locked) end
     # (A package that could not be fetched is not asked for again to build.)
     problem = if unrun != "" do unrun else unfetched end
-    hit = place != "" and File.regular?(place)
-    built = if problem != "" or hit do problem else build(entry, made, locked) end
-    keep_program(built == "" and not hit and place != "", made, place, work)
-    binary = if hit do place else made end
-    status = if built != "" do complain(built, 1) else if Sys.windows() == 1 do
-      # On Windows the program has this program's input, output and
-      # errors as they are (spec/windows.md).
-      {code, _, _} = wexec(binary, given, "", "", 0, true)
-      code
+    if problem != "" do complain(problem, 1) else
+      if kept and place != "" and File.regular?(place) do run_place(entry, place, given, locked) else
+        work = AlchemRuns.fresh("alchem-run-")
+        made = work <> "/" <> Path.basename(entry, ".alc") <> exe()
+        built = build(entry, made, locked)
+        there = if built == "" and place != "" do keep_program(made, place, work) else false end
+        if built != "" do
+          AlchemRuns.tidied(work)
+          complain(built, 1)
+        else
+          if there and kept do
+            AlchemRuns.tidied(work)
+            run_place(entry, place, given, locked)
+          else
+            # (Its folder goes as soon as this is the program: the watcher's
+            # pipe closes then, AlchemRuns.watching.)
+            why = given_over(made, given, true)
+            AlchemRuns.tidied(work)
+            if why == 0 do 0 else if why > 0 do why - 1 else complain(Sys.fail("fork/exec", made, why), 1) end end
+          end
+        end
+      end
+    end
+  end
+  def run_place(entry: string, place: string, given: list[string], locked: boolean): integer do
+    why = given_over(place, given, false)
+    # (Another run may have put a newer program in its place meanwhile, or
+    # the cache is where no program may be run.)
+    if why > 0 do why - 1 else run_tried(entry, given, locked, false) end
+  end
+  # This process given over to the program: it comes back with the error, or
+  # on Windows with one more than the program's exit code. (leaves: whether
+  # there is something to put away once it is the program.)
+  def given_over(binary: string, given: list[string], leaves: boolean): integer do
+    if Sys.windows() == 1 do
+      code = wexec(binary, given)
+      if code < 0 do code else code + 1 end
     else
-      # The program has this program's input, output and errors as they
-      # are, whatever they are (a terminal, a pipe, a socket), as the
-      # pinned command gives them: it reads and writes as it runs.
-      uexec(binary, given)
-    end end
-    File.rm_rf(work)
-    status
+      if not leaves do AlchemRuns.over(false) end
+      AlchemRuns.become(binary, given)
+    end
   end
 
   # Where the cache keeps the program of entry as it is bundled now: one
@@ -1472,10 +1540,7 @@ defmodule AlchemCommand do
 
   # The program made kept at place when wanted, in place of the ones kept
   # for its file before; a cache that cannot be written is left as it is.
-  def keep_program(wanted: boolean, made: string, place: string, work: string): boolean do
-    if wanted do keep_at(made, place, work) else false end
-  end
-  def keep_at(made: string, place: string, work: string): boolean do
+  def keep_program(made: string, place: string, work: string): boolean do
     dir = Path.dirname(place)
     staged = place <> ".new-" <> Path.basename(work)
     case File.mkdir_p(dir) do
@@ -1485,11 +1550,12 @@ defmodule AlchemCommand do
           error(_) -> []
         end
         Enum.each(old, fn name -> File.rm(dir <> "/" <> name) end)
+        AlchemRuns.leaves(staged)
         copied = case File.cp(made, staged) do
           ok(_) -> File.chmod(staged, 448)
           error(why) -> error(why)
         end
-        case copied do
+        done = case copied do
           ok(_) ->
             case File.rename(staged, place) do
               ok(_) -> true
@@ -1499,6 +1565,8 @@ defmodule AlchemCommand do
             end
           error(_) -> false
         end
+        AlchemRuns.keeps(staged)
+        done
       error(_) -> false
     end
   end
@@ -1513,71 +1581,24 @@ defmodule AlchemCommand do
     if Sys.windows() == 1 do ".exe" else "" end
   end
 
-  # Not Windows: the program at path run with the arguments args, its
-  # input, output and errors this program's own (fork, execve, wait4): a
-  # child of this program keeps its descriptors. Its exit status; 255
-  # where a signal ended it or it could not be started.
-  def uexec(path: string, args: list[string]): integer do
-    g = [path] ++ args
-    s = Sys.pad()
-    Enum.reduce(g, 0, fn x, i -> Sys.push(Sys.z(x), 8) end)
-    Sys.push(0, 8)
-    n = Sys.peek(Sys.env() + 8)
-    Sys.keep(Sys.peek(s), n * 8)
-    Sys.push(0, 8)
-    y = Sys.peek(s + 56) + 8 * length(g) + 8
-    program = Sys.z(path)
+  # Windows: the program at path run with the arguments args, its input,
+  # output and errors this program's own (pseudo call 1000104 of the Windows
+  # layer, spec/windows.md). Its exit code, or why it was not started.
+  # Ctrl+C reaches both: this one waits for what the program makes of it.
+  def wexec(path: string, args: list[string]): integer do
+    AlchemRuns.join()
+    held = AlchemRuns.hold()
+    g = AlchemRuns.given([path] ++ args, [])
     o = Sys.state() + 512
-    c = Sys.call(57)
-    if c == 0 do
-      Sys.call(59, program, Sys.peek(s + 56), y)
-      Sys.call(231, 253)
+    c = Sys.call(1000104, AlchemRuns.ended_text(path), g.words, g.settings, 0, 32, o)
+    code = if c < 0 do c else
+      AlchemRuns.again(61, c, o + 16, 0)
+      div(Sys.peek(o + 16), 256)
     end
-    if c < 0 do 255 else
-      Sys.wait(61, c, o + 16, 0)
-      t = rem(Sys.peek(o + 16), 65536)
-      if rem(t, 128) == 0 do div(t, 256) else 255 end
-    end
-  end
-
-  # Windows: the program at path started with the arguments args, in dir
-  # unless it is "", its input NUL and its output gathered, its errors to
-  # the file errs, or where this program's go when errs is ""; ended after
-  # ms milliseconds when ms is more than 0; with own, its input, output and
-  # errors are this program's (pseudo call 1000104 of the Windows layer,
-  # spec/windows.md). Its exit code, what it wrote, and whether the time
-  # ran out.
-  def wexec(path: string, args: list[string], dir: string, errs: string, ms: integer, own: boolean): tuple[integer, string, boolean] do
-    g = [path] ++ args
-    s = Sys.pad()
-    Enum.reduce(g, 0, fn x, i -> Sys.push(Sys.z(x), 8) end)
-    Sys.push(0, 8)
-    n = Sys.peek(Sys.env() + 8)
-    Sys.keep(Sys.peek(s), n * 8)
-    Sys.push(0, 8)
-    y = Sys.peek(s + 56) + 8 * length(g) + 8
-    flags = (if own do 32 else if errs != "" do 8 else 0 end end) + (if ms > 0 do 16 else 0 end)
-    file = if errs == "" do 0 else Sys.z(errs) end
-    program = Sys.z(path)
-    here = if dir == "" do 0 else Sys.z(dir) end
-    # The clock writes where the call's words go (the state block's small
-    # results): it is read first.
-    started = System.monotonic_time(:millisecond)
-    o = Sys.state() + 512
-    Sys.poke(o, file)
-    Sys.poke(o + 8, ms)
-    c = Sys.call(1000104, program, Sys.peek(s + 56), y, here, flags, o)
-    if c < 0 do {-1, "", false} else
-      said = if own do "" else
-        r = Sys.peek(o)
-        Sys.pad()
-        Sys.load(r)
-        Sys.call(3, r)
-        Sys.got()
-      end
-      Sys.wait(61, c, o + 16, 0)
-      {div(Sys.peek(o + 16), 256), said, ms > 0 and System.monotonic_time(:millisecond) - started >= ms}
-    end
+    # (Its end is this command's, whatever came; what it started ends too
+    # where something did.)
+    if Sys.call(1000111, 0) > 0 do AlchemRuns.taking_all() end
+    code
   end
 
   # alchem build [-o OUT] [-locked] FILE: the executable, named after the
@@ -1677,7 +1698,7 @@ defmodule AlchemCommand do
   def check_problem(entry: string, locked: boolean): string do check_problem_of(entry, "", locked) end
   # (packaged: the import that names the file, of a package's file.)
   def check_problem_of(entry: string, packaged: string, locked: boolean): string do
-    work = fresh("alchem-check-")
+    work = AlchemRuns.fresh("alchem-check-")
     # A module without main is checked as what a program imports.
     text = case File.read(entry) do
       ok(t) -> t
@@ -1700,7 +1721,7 @@ defmodule AlchemCommand do
       work <> "/checking.alc"
     end
     built = build_from(used, "", locked, entry)
-    File.rm_rf(work)
+    AlchemRuns.tidied(work)
     built
   end
 
@@ -1757,19 +1778,21 @@ defmodule AlchemCommand do
   # imports are found from there, and built: {the file, the directory the
   # program is in, the problem or ""}.
   def shell_built(source: string): tuple[string, string, string] do
-    file = ".alchem-shell-" <> unique() <> ".alc"
-    work = fresh("alchem-shell-")
+    file = ".alchem-shell-" <> AlchemRuns.unique() <> ".alc"
+    work = AlchemRuns.fresh("alchem-shell-")
+    AlchemRuns.leaves(file)
     problem = case File.write(file, source) do
       error(message) -> message
       ok(_) -> build(file, work <> "/shell" <> exe(), false)
     end
     File.rm(file)
+    AlchemRuns.keeps(file)
     {file, work, problem}
   end
 
   def shell_check(source: string): string do
     {_, work, problem} = shell_built(source)
-    File.rm_rf(work)
+    AlchemRuns.tidied(work)
     problem
   end
 
@@ -1830,11 +1853,9 @@ defmodule AlchemCommand do
     outcome = if problem != "" do error(problem) else
       binary = work <> "/shell" <> exe()
       errors = work <> "/errors"
-      {said, code} = if Sys.windows() == 1 do
-        {status, written, _} = wexec(binary, [], "", errors, 0, false)
-        {written, status}
-      else System.cmd("/bin/sh", ["-c", "\"$0\" < /dev/null 2> \"$1\"", binary, errors]) end
-      output = case String.split(said, "--alchem-shell-output--\n", [parts: 2]) do
+      ran = AlchemRuns.program(binary, [], %AlchemRuns.How{more: [], dir: "", errors: errors, group: true, ms: 0})
+      code = shell_status(ran)
+      output = case String.split(ran.said, "--alchem-shell-output--\n", [parts: 2]) do
         [_, after_mark] -> after_mark
         _ -> ""
       end
@@ -1846,7 +1867,7 @@ defmodule AlchemCommand do
         error(output <> if complaint == "" do "exit status #{if code < 0 do 255 else code end}" else complaint end)
       end
     end
-    File.rm_rf(work)
+    AlchemRuns.tidied(work)
     outcome
   end
 
@@ -1958,6 +1979,10 @@ defmodule AlchemCommand do
           end
         end
     end
+    AlchemRuns.over(false)
+    # (Windows' own statuses are larger than a program may give: what a
+    # program ended by Ctrl+C or a fault has is this command's too.)
+    if status > 255 do Sys.call(231, status) end
     System.halt(status)
   end
 end
