@@ -24,6 +24,13 @@ rescue a failure and print, and 240 of them, take time that grows as they do
 (untyped). For each such arm, call or parameter the whole program or its
 whole text was walked again: 240 took twenty times what 60 did.
 
+Expressions within expressions (terms): sums, products, comparisons, ||,
+calls, pipes, max, if and case of 20 functions whose types are inferred, each
+the operand of the next, take about what they do of 10. An operator types its
+sides quietly to choose its form and then where they stand, and each side
+typed its own so: every term took twice the time, 14 of them ten seconds and
+17 most of a minute.
+
 Long texts (long_texts): a string of many lines with escapes and #{...}, and
 lists of strings on one line, ASCII and not. The place of each part was
 counted from the start of its line or its string: alchem check of 4,000 such
@@ -162,6 +169,12 @@ def measured(compiler, counts, nested=False, deeply=False, walked=()):
                 assert (status, said) == (0, b''), ('check of untyped', count, status, said[:200])
                 taken['walked'].append(seconds)
         if walked:
+            taken['terms'] = []
+            for count in (10, 20):
+                (Path(top) / 'terms.alc').write_text(terms(count))
+                status, said, seconds, _ = run('check', 'terms.alc')
+                assert (status, said) == (0, b''), ('check of terms', count, status, said[:200])
+                taken['terms'].append(seconds)
             for command in ('check', 'fmt'):
                 taken[command + ' of long texts'] = []
                 for count in (500, 2000):
@@ -194,10 +207,33 @@ def untyped(count):
     return 'defmodule M do\n' + ''.join(one % (i, i, i) for i in range(count)) + '  def main() do\n' + ''.join(f'    f{i}({i})\n' for i in range(count)) + '  end\nend\n'
 
 
+def terms(count):
+    """A module with a function for each form of expression that holds one of
+    its own kind, count deep, of functions whose types are not written."""
+    def within(form, first='f(0)'):
+        for i in range(1, count):
+            first = form(first, i)
+        return first
+    calls = [f'f({i})' for i in range(count)]
+    held = {
+        'plus': ' + '.join(calls), 'minus': ' - '.join(calls), 'times': ' * '.join(calls), 'over': ' / '.join(calls),
+        'right': within(lambda x, i: f'f({i}) + ({x})'), 'compared': ' and '.join(f'{c} > f(1)' for c in calls),
+        'chosen': ' || '.join(f'p({i})' for i in range(count)), 'also': ' && '.join(f'p({i})' for i in range(count)),
+        'most': within(lambda x, i: f'max({x}, f({i}))'), 'least': within(lambda x, i: f'min(f({i}), {x})'),
+        'called': within(lambda x, i: f'f({x})'), 'piped': '0' + ' |> f()' * count,
+        'branched': within(lambda x, i: f'(if f({i}) > 1, do: {x}, else: 0)'), 'asked': within(lambda x, i: f'(if {x} > 1, do: 1, else: 0)'),
+        'cased': within(lambda x, i: f'(case {x} do 0 -> 1; y -> y end)'), 'listed': within(lambda x, i: f'[{x}]'),
+        'paired': within(lambda x, i: f'{{{x}, f({i})}}'), 'given': within(lambda x, i: f'then({i}, fn _ -> {x} end)')}
+    return ('defmodule M do\n  def f(x), do: x + 1\n  def p(x), do: x > 1\n' + ''.join(f'  def {name}(), do: {held[name]}\n' for name in held)
+            + '  def main() do\n' + ''.join(f'    IO.inspect({name}())\n' for name in held) + '  end\nend\n')
+
+
 def verify(compiler):
     taken = measured(compiler, [4000], nested=True, walked=(60, 240))
     small, large = taken.pop('walked')
     assert large < 10 * small + 1, f'240 functions took {large:.1f} s of the processor and 60 {small:.1f} s: more than ten times'
+    small, large = taken.pop('terms')
+    assert large < 6 * small + 1, f'expressions of 20 terms took {large:.1f} s of the processor and of 10 {small:.1f} s: each term types those within it more than once'
     for command in ('check', 'fmt'):
         small, large = taken.pop(command + ' of long texts')
         assert large < 8 * small + 1, f'alchem {command} of 2,000 long lines and strings took {large:.1f} s of the processor and of 500 {small:.1f} s: more than eight times'

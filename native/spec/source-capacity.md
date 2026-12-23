@@ -486,6 +486,16 @@ where the front end or the compiler changed and in the nightly and
 requested runs; the gate `check_scaling` checks, formats and runs the
 4,000 on every pull request).
 
+An expression is typed more than once: quietly, to choose how an operator,
+a call or a list types it, and again where it stands. An operand is itself
+such an expression, so every level of `f(0) + f(1) + f(2)` or `f(f(f(0)))`
+took twice the time of the one within it: 14 terms ten seconds, 17 most of a
+minute. What a walk of an expression gave and noted is kept while its
+function is walked (`AlchemTyping.ex`, `Walked`), and given again to the next
+that asks the same of it: the same expression, names in scope, type wanted
+and flow. `check_scaling` checks 18 forms of 10 and of 20 terms (`terms`):
+0.3 s and 1.0 s, where 8 terms took 17.5 s.
+
 A pass of `AlchemLower.lowered` goes through every statement and
 expression of a module and makes each again, an object of some thirty
 fields, and there were ten. Six rewrite one kind of statement each
