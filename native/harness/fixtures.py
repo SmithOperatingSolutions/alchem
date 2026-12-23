@@ -2009,6 +2009,15 @@ def verify(compiler, part=None):
                 (work / 'over.alc').write_text('defmodule Over do\n  import "under.alc"\n\n  def go() do\n    ' + body + '\n    :ok\n  end\nend\n')
                 done = subprocess.run([str(alchem), 'check', 'over_test.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
                 assert done.returncode == 1 and place in done.stderr, (body, place, done)
+            # So within one file: a function before the one whose call of it
+            # is wrong, of a value nothing gives, had been said to have no
+            # call that gives it a type.
+            for body, place in [('IO.inspect(small(String.nothing("a")))', 'one.alc:4:22: undefined function String.nothing'),
+                                ('x = five\n    IO.inspect(small(x))', 'one.alc:4:9: undefined binding five'),
+                                ('IO.inspect(&small/1)', 'one.alc:2:13: cannot infer the type of parameter 1 of small: no call gives it one; write it, name: type')]:
+                (work / 'one.alc').write_text('defmodule One do\n  def small(n), do: if(n < 5, do: n)\n  def main() do\n    ' + body + '\n  end\nend\n')
+                done = subprocess.run([str(alchem), 'check', 'one.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
+                assert done.returncode == 1 and place in done.stderr, (body, place, done)
 
         def doctests():
             # The examples of a module's documentation are checked and

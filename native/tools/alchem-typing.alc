@@ -353,6 +353,13 @@ defmodule AlchemTyping do
     # the value is typed and given back after (quietly): one for the walk,
     # not one started and stopped for every value so typed.
     scratch: agent[list[Note]]
+    # The expressions typed so far of the function being walked, by where
+    # each stands and what is wanted of it (ex, quietly).
+    walks: agent[map[string, list[Walked]]]
+    # What the functions called so far in this walk were found to give, by
+    # result_key, "" while one is walked; and what their walks learned
+    # (result_here).
+    called: agent[Called]
     # The types of the registries and agents a program names (named notes
     # of a walk before), by kind:name, which a call given the name takes.
     names: map[string, list[string]]
@@ -561,6 +568,21 @@ defmodule AlchemTyping do
   # with, by its place and name, the only one that adds to the hint.
   # thrown is the type of the value of each throw typed so far, by the
   # place of the throw.
+  # An expression typed, with all that what it gives depends on besides the
+  # function it is in; what it gave and what the walk noted, or none where
+  # it was typed once and not asked for again.
+  struct Walked do
+    e: AlchemJson.J
+    scope: map[string, string]
+    flow: Flow
+    vars: list[string]
+    gave: option[tuple[result[tuple[string, Flow], tuple[string, string]], list[Note]]]
+  end
+  struct Called do
+    results: map[string, string]
+    depth: integer
+    learned: list[Note]
+  end
   struct Flow do
     yielding: boolean
     yield: string
@@ -2102,8 +2124,59 @@ defmodule AlchemTyping do
         typed("string", next)
     end
   end
-  # Typing an expression: the checks every kind ends with.
+  # Typing an expression. What it gives is asked more than once, quietly to
+  # choose a form and then where it stands, and of a + of a + of a + each
+  # asks it of its own sides: what a walk of it gave and noted is given
+  # again to the next that asks the same of it, so that each is walked once
+  # and not once for each way down to it. (One first typed aloud is marked,
+  # and kept the second time: most are typed once.)
   def ex(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    if not nesting?(e) do ex_walked(c, e, scope, want, st, f) else
+      key = walk_key(c, e, want, st)
+      case walked_before(c, key, e, scope, f) do
+        none ->
+          walk_kept(c, key, e, scope, f, none)
+          ex_walked(c, e, scope, want, st, f)
+        some(%Walked{gave: some({done, made})}) ->
+          Agent.update(c.notes, fn held -> made ++ held end)
+          done
+        some(_) ->
+          nothing: list[Note] = []
+          saved = Agent.get_and_update(c.notes, fn held -> {held, nothing} end)
+          done = ex_walked(c, e, scope, want, st, f)
+          made = Agent.get(c.notes, fn held -> held end)
+          Agent.update(c.notes, fn _ -> made ++ saved end)
+          walk_kept(c, key, e, scope, f, some({done, made}))
+          done
+      end
+    end
+  end
+  # Whether an expression may hold others: a name and a literal do not.
+  def nesting?(e: AlchemJson.J): boolean do not (tx(e, "Kind") in ["name", "literal", "funcref"]) end
+  def walk_key(c: Ctx, e: AlchemJson.J, want: string, st: boolean): string do
+    mode = (if c.gathering do "g" else "" end) <> (if c.guarding do "w" else "" end) <> (if c.unspelled do "u" else "" end) <> (if c.late do "l" else "" end) <> (if st do "s" else "" end)
+    Enum.join([spot(e), tx(e, "Kind"), tx(e, "Name"), mode, want, c.current], "\u{1F}")
+  end
+  def walked_before(c: Ctx, key: string, e: AlchemJson.J, scope: map[string, string], f: Flow): option[Walked] do
+    nothing: list[Walked] = []
+    Enum.find(Agent.get(c.walks, fn held -> Map.get(held, key, nothing) end), fn w -> w.scope == scope and w.flow == f and w.vars == c.vars and w.e == e end)
+  end
+  # (What was only marked is put aside by what the walk gave.)
+  def walk_kept(c: Ctx, key: string, e: AlchemJson.J, scope: map[string, string], f: Flow, gave: option[tuple[result[tuple[string, Flow], tuple[string, string]], list[Note]]]): boolean do
+    nothing: list[Walked] = []
+    made = %Walked{e: e, scope: scope, flow: f, vars: c.vars, gave: gave}
+    Agent.update(c.walks, fn held -> Map.put(held, key, [made | Map.get(held, key, nothing)]) end)
+    true
+  end
+  def no_walks(): map[string, list[Walked]] do %{} end
+  def held_walks(started: GenServer.On_start__tagged[agent[map[string, list[Walked]]]]): agent[map[string, list[Walked]]] do
+    case started do
+      GenServer.On_start__tagged.ok__1(a) -> a
+      _ -> raise("the checker's walks have no agent")
+    end
+  end
+  # Its walk: the checks every kind ends with.
+  def ex_walked(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     # A call written without brackets: the compiler is given them (-26).
     if tx(e, "Op") == "bare" and tx(e, "Kind") == "call" do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -26)) end
     # x y, x a binding: not a call, two expressions side by side.
@@ -3985,6 +4058,7 @@ defmodule AlchemTyping do
   end
   def list_items(c: Ctx, e: AlchemJson.J, scope: map[string, string], given: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     args = its(e, "Args")
+    if args == [] and truth(e, "Asked") do note(c, Note.tagged("", num(e, "Line"), num(e, "Column"), "list[" <> given <> "]", -117)) end
     if args == [] and given == "" do fail(e, "empty list requires an expected list type") else
       start: result[tuple[string, Flow], tuple[string, string]] = ok({given, f})
       elems = Enum.reduce(Enum.drop(args, led(c, e, args, given)), start, fn arg, sofar ->
@@ -4265,6 +4339,7 @@ defmodule AlchemTyping do
       none -> {"", ""}
     end
     keys = its(e, "Keys")
+    if keys == [] and truth(e, "Asked") do note(c, Note.tagged("", num(e, "Line"), num(e, "Column"), "map[" <> key0 <> "," <> value0 <> "]", -117)) end
     if keys == [] and key0 == "" do fail(e, "empty map requires an expected map type") else
       # Keys of several plain types, %{1 => :a, "b" => :c}: one of them each
       # (Binary.switch, spec/alchem-mixed-keys.md), and so the values.
@@ -15974,12 +16049,77 @@ defmodule AlchemTyping do
           if failed != "" and not ("" in ts) do note(c, Note.named(result_key(AlchemJson.put(fun, "Params", AlchemJson.J.list(Enum.map(Enum.zip(params, ts), fn {p, t} -> AlchemJson.put(p, "Type", AlchemJson.str(t)) end)))), [failed])) end
           if own != "" do typed(own, next) else
             # (One learned to give nothing, a loop of receive: it has no result.)
-            if tx(fun, "Type") == "void" and not truth(fun, "Settled") do fail(e, "cannot infer the result of " <> local_name(fun) <> " here yet") else typed(tx(fun, "Type"), next) end
+            if tx(fun, "Type") == "void" and not truth(fun, "Settled") do
+              here = if Map.has_key?(c.names, "learn-here") do result_here(c, fun, ts) else "" end
+              if here != "" do typed(here, next) else fail(e, "cannot infer the result of " <> local_name(fun) <> " here yet") end
+            else typed(tx(fun, "Type"), next) end
           end
       end
     end
   end
 
+  # What a function called with values of the types ts gives, where no walk
+  # has learned it: it is walked here, as it will be in its turn, so that a
+  # value passed through many functions, a |> f() |> g() |> h(), is known to
+  # the end in one walk and not a function further with each. "" where that
+  # walk learns nothing, and of a function being walked. (Once the walks
+  # have gone on for a while, learn-here: gathered_on.)
+  def result_here(c: Ctx, fun: AlchemJson.J, ts: list[string]): string do
+    params = its(fun, "Params")
+    other = Enum.any?(Enum.zip(params, ts), fn {p, t} -> not concrete?(t) or (tx(p, "Type") != "" and tx(p, "Type") != t) end)
+    if other or not inferable?(fun) or tx(fun, "Name") == c.current do "" else
+      taken = AlchemJson.put(fun, "Params", AlchemJson.J.list(Enum.map(Enum.zip(params, ts), fn {p, t} -> with_field(AlchemJson.put(p, "Type", AlchemJson.str(t)), "Inferred", AlchemJson.bool(true)) end)))
+      key = result_key(taken)
+      before = Agent.get(c.called, fn held -> held end)
+      case Map.get(before.results, key) do
+        some(t) -> t
+        none ->
+          if before.depth >= 60 do "" else
+            Agent.update(c.called, fn held -> %Called{held | results: Map.put(held.results, key, ""), depth: held.depth + 1} end)
+            nothing: list[Note] = []
+            notes = held(Agent.start(fn -> nothing end))
+            walks = held_walks(Agent.start(fn -> no_walks() end))
+            function(%Ctx{c | notes: notes, walks: walks, gathering: true, late: false, guarding: false, unspelled: false, functions: Map.put(c.functions, tx(taken, "Name"), taken)}, taken)
+            made = Enum.filter(Agent.get(notes, fn held -> held end), fn n -> named_note?(n) end)
+            Agent.stop(notes)
+            Agent.stop(walks)
+            gives = hd(Enum.flat_map(made, fn n ->
+              case n do
+                Note.named(k, [t]) when k == key -> [t]
+                _ -> []
+              end
+            end) ++ [""])
+            Agent.update(c.called, fn held -> %Called{results: Map.put(held.results, key, gives), depth: held.depth - 1, learned: made ++ held.learned} end)
+            gives
+          end
+      end
+    end
+  end
+  def named_note?(n: Note): boolean do
+    case n do
+      Note.named(_, _) -> true
+      _ -> false
+    end
+  end
+  # What the functions walked where they were called learned, noted as if
+  # each had been walked in its turn.
+  def called_noted(c: Ctx): boolean do
+    nothing: list[Note] = []
+    made = Agent.get_and_update(c.called, fn held -> {held.learned, %Called{held | learned: nothing}} end)
+    if made != [] do Agent.update(c.notes, fn held -> made ++ held end) end
+    true
+  end
+  def none_called(): Called do
+    nothing: list[Note] = []
+    unknown: map[string, string] = %{}
+    %Called{results: unknown, depth: 0, learned: nothing}
+  end
+  def held_called(started: GenServer.On_start__tagged[agent[Called]]): agent[Called] do
+    case started do
+      GenServer.On_start__tagged.ok__1(a) -> a
+      _ -> raise("the functions called have no agent")
+    end
+  end
   # Whether an argument is of the type an empty list or map was taken for
   # where the function walked was given one, and no call has typed that
   # function's parameters since.
@@ -17976,13 +18116,23 @@ defmodule AlchemTyping do
     end
   end
   # A value's type with want, what the walk notes of it kept apart: it is
-  # typed again where it stands.
+  # typed again where it stands, and then given what this walk gave and
+  # noted (ex).
   def quietly(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): option[string] do
-    nothing: list[Note] = []
-    saved = Agent.get_and_update(c.scratch, fn held -> {held, nothing} end)
-    typed = one(%Ctx{c | notes: c.scratch}, e, scope, want, f)
-    Agent.update(c.scratch, fn _ -> saved end)
-    case typed do
+    plain = not nesting?(e)
+    key = if plain do "" else walk_key(c, e, want, false) end
+    before = if plain do none else walked_before(c, key, e, scope, f) end
+    gave = case before do
+      some(%Walked{gave: some({done, _})}) -> done
+      _ ->
+        nothing: list[Note] = []
+        saved = Agent.get_and_update(c.scratch, fn held -> {held, nothing} end)
+        done = ex_walked(%Ctx{c | notes: c.scratch}, e, scope, want, false, f)
+        made = Agent.get_and_update(c.scratch, fn held -> {held, saved} end)
+        if not plain do walk_kept(c, key, e, scope, f, some({done, made})) end
+        done
+    end
+    case gave do
       ok({t, _}) -> some(t)
       error(_) -> none
     end
@@ -19387,6 +19537,7 @@ defmodule AlchemTyping do
   def function(c0: Ctx, fun: AlchemJson.J): result[integer, tuple[string, string]] do
     vars = generic(fun)
     c = %Ctx{c0 | vars: vars, current: tx(fun, "Name")}
+    Agent.update(c.walks, fn _ -> no_walks() end)
     path = tx(fun, "Source")
     rtype = tx(fun, "Type")
     untaken = Enum.find(its(fun, "Params"), fn p -> tx(p, "Type") == "" end)
@@ -20513,7 +20664,7 @@ defmodule AlchemTyping do
   # functions, or none when it finds none or the walk stops at what is not
   # followed here.
   def problem(program: AlchemJson.J): option[string] do
-    case elem(outcome_noted(program), 0) do
+    case elem(outcome_noted(program, none), 0) do
       {"clean", _} -> none
       {_, message} -> some(message)
     end
@@ -20521,8 +20672,8 @@ defmodule AlchemTyping do
 
   # The problem, as problem, and where an atom or tagged tuple was made a
   # variant: what the compiler is to be given in their place.
-  def problem_tagged(program: AlchemJson.J): tuple[option[string], list[Note]] do
-    {said, notes} = outcome_noted(program)
+  def problem_tagged(program: AlchemJson.J, given: option[Tables]): tuple[option[string], list[Note]] do
+    {said, notes} = outcome_noted(program, given)
     case said do
       {"clean", _} -> {none, notes}
       {_, message} -> {some(message), notes}
@@ -20585,12 +20736,12 @@ defmodule AlchemTyping do
   # (One that starts agents is read with what they say from the start: what
   # an agent holds is found by its name, where a guess at the type of its
   # %{} would stand against what the functions that read it say.)
-  def outcome_noted(written: AlchemJson.J): tuple[tuple[string, string], list[Note]] do
+  def outcome_noted(written: AlchemJson.J, given: option[Tables]): tuple[tuple[string, string], list[Note]] do
     told = not truth(written, "SpecsFirst") and names_in?(g(written, "Functions"), ["Agent.start_link", "Agent.start"]) and Enum.any?(its(written, "Functions"), fn fun -> spec_said(fun) != [] end)
-    specced = if told do outcome_inferred(specs_used(written)) else {{"found", ""}, []} end
+    specced = if told do outcome_inferred(specs_used(written), given) else {{"found", ""}, []} end
     if elem(elem(specced, 0), 0) == "clean" do specced else
-    if not truth(written, "SpecsFirst") do outcome_inferred(written) else
-      {said, notes} = outcome_inferred(specs_used(written))
+    if not truth(written, "SpecsFirst") do outcome_inferred(written, given) else
+      {said, notes} = outcome_inferred(specs_used(written), given)
       unions = if elem(said, 0) != "found" do [] else spec_unions(written) end
       {said, if unions != [] do unions else notes end}
     end
@@ -20626,10 +20777,14 @@ defmodule AlchemTyping do
       if String.starts_with?(result, "|") and tx(fun, "Type") == "void" do [Note.tagged(tx(fun, "Source"), num(fun, "Line"), num(fun, "Column"), "result\u{1F}" <> name <> "\u{1F}" <> union.(result), -54)] else [] end
     end)
   end
-  def outcome_inferred(written: AlchemJson.J): tuple[tuple[string, string], list[Note]] do
+  def outcome_inferred(written: AlchemJson.J, given: option[Tables]): tuple[tuple[string, string], list[Note]] do
     AlchemJson.mark("tables<")
-    # (The library's tables are read once for all the walks.)
-    t0 = tables()
+    # (The library's tables are read once for all the walks, and once for
+    # all the rounds of a program: AlchemCheck.program_probed.)
+    t0 = case given do
+      some(read) -> read
+      none -> tables()
+    end
     program = imported_program(t0, struct_aliased(written))
     t = %Tables{t0 | ends: unread_results(its(program, "Functions"))}
     AlchemJson.mark("tables>")
@@ -20641,7 +20796,11 @@ defmodule AlchemTyping do
     learned = learned_names(made, none_named)
     settled = map_size(learned) == 0 and not (elem(first, 0) == "found" and String.contains?(elem(first, 1), "cannot infer"))
     known0 = if settled do learned else gathered(t, program, learned, 24) end
-    {again0, notes0} = if settled do {first, made} else walked(t, program, known0, false, false) end
+    # (Of a program that has nothing to learn the first walk is the last,
+    # but for its empty values, which the walks after it look for: empties.)
+    {again0, notes0} = if settled do
+      if empty_noted(first) == [] do {first, made} else walked(t, program, Map.put(none_named, "empties", none_strings()), false, false) end
+    else walked(t, program, known0, false, false) end
     # A program that sends nothing, as one whose process only waits: its
     # messages are of one shape no send makes, so each arm of a receive
     # takes none, and the walks are made again knowing it.
@@ -20665,6 +20824,8 @@ defmodule AlchemTyping do
     again = if elem(again4, 0) != "found" do again4 else {"found", types_said(program, known, elem(again4, 1))} end
     {again, Enum.filter(notes, fn n ->
       case n do
+        # (The further empty values, where one is what the round ends in.)
+        Note.tagged(_, _, _, _, -115) -> empty_noted(again) != []
         Note.tagged(_, _, _, _, _) -> true
         Note.served(_, _, _, _, _) -> true
         _ -> false
@@ -20672,6 +20833,24 @@ defmodule AlchemTyping do
     end) ++ imported_notes(program, notes) ++ probe_noted(program, known) ++ unions_settled(program, known, settled_shapes(shapes_noted(program, known, elem(t.ends, 2)), empty_noted(again), known), items_noted(program, known)) ++ heads_noted(program, known) ++ empty_noted(again)}
   end
 
+  # Whether a function was refused for want of a call that gives it a type,
+  # and one walked after it for something that is no want of a type.
+  def caller_wrong?(first: string, other: tuple[string, string]): boolean do
+    message = elem(other, 1)
+    wanting = Enum.any?(["cannot infer", " yet", "requires an expected", "each call gives"], fn part -> String.contains?(message, part) end)
+    String.ends_with?(first, ": no call gives it one; write it, name: type") and elem(other, 0) == "found" and not wanting
+  end
+  # A parameter no walk learned the type of, said to have no call that gives
+  # it one: where one is, what that call gives is what is not known.
+  def called_said(program: AlchemJson.J, message: string): string do
+    case Regex.run(~r/^(.*):\d+:\d+: cannot infer the type of parameter \d+ of (\S+): no call gives it one; write it, name: type$/, message) do
+      some([_, source, name]) ->
+        own = Enum.flat_map(its(program, "Functions"), fn fun -> if tx(fun, "Source") == source and local_name(fun) == name do [tx(fun, "Name")] else [] end end)
+        called = Enum.any?(its(program, "Functions"), fn fun -> not (tx(fun, "Name") in own) and Enum.any?(calls_within(g(fun, "Body")), fn e -> tx(e, "Name") in own end) end)
+        if called do String.replace(message, ": no call gives it one; write it, name: type", ": what its calls give it is not known here; write it, name: type") else message end
+      _ -> message
+    end
+  end
   # What to write where no walk learns what a function gives.
   def unlearned_said(message: string): string do
     case Regex.run(~r/: cannot infer the result of (\S+) (here )?yet$/, message) do
@@ -20980,7 +21159,9 @@ defmodule AlchemTyping do
       Map.new(Enum.filter(Map.to_list(all_learned), fn {k, types} -> Map.has_key?(names, k) or not (String.contains?(k, "map[atom,integer]") or Enum.any?(types, fn t -> String.contains?(t, "map[atom,integer]") end)) end))
     end
     if left <= 1 do learned else
-      if map_size(learned) != map_size(names) do gathered_on(lib, program, learned, left - 1) else
+      # (Eight walks that each learned more: from here what a function gives
+      # is learned where it is called, result_here.)
+      if map_size(learned) != map_size(names) do gathered_on(lib, program, if left == 17 do Map.put(learned, "learn-here", none_strings()) else learned end, left - 1) else
         # (A function that waits for what a call it ends in gives, which no
         # walk learns, a function that needs its own result: of what its
         # other ways out give.)
@@ -21013,6 +21194,101 @@ defmodule AlchemTyping do
     {%Ctx{w | names: names, functions: Map.put(w.functions, tx(now, "Name"), now)}, count}
   end
 
+  # The empty values of a program that nothing types ([] or %{},
+  # empty_noted) are found in one round: where a function's walk ends at
+  # one, it is given the type it would be given, as the text is
+  # (AlchemTagged.value_typed), and the function alone is walked again, for
+  # the next. Whether the functions after it are asked too, not once one
+  # fails for another reason, and the values found, the first of them the one
+  # that ends the round. What was settled so together is looked at again
+  # when all is known, guesses_checked.
+  def empties_of(w: Ctx, fun: AlchemJson.J, walked: result[integer, tuple[string, string]], found: list[Note], tries: integer): tuple[boolean, list[Note]] do
+    case walked do
+      ok(_) -> {true, found}
+      error(stop) ->
+        case empty_noted({"found", elem(stop, 1)}) do
+          [Note.tagged(source, line, column, told, k)] when tries < 200 ->
+            made = typed_value(fun, line, column, List.last(String.split(told, "="), ""))
+            if made == none do {false, found} else
+              given = case made do
+                some(g) -> g
+                none -> {fun, fun}
+              end
+              {taking, helper} = given
+              nothing: list[Note] = []
+              scratch = held(Agent.start(fn -> nothing end))
+              again = function(%Ctx{w | notes: scratch, functions: Map.put(w.functions, tx(helper, "Name"), helper)}, taking)
+              Agent.stop(scratch)
+              empties_of(%Ctx{w | functions: Map.put(w.functions, tx(helper, "Name"), helper)}, taking, again, found ++ [Note.tagged(source, line, column, told, k)], tries + 1)
+            end
+          # (One that fails otherwise once its values have a type is left to
+          # the next round, which learns what they say.)
+          _ -> {found != [], found}
+        end
+    end
+  end
+  # The function with the empty value at a place given its type by a
+  # function of the module, and that function; none where it is not there.
+  def typed_value(fun: AlchemJson.J, line: integer, column: integer, typ0: string): option[tuple[AlchemJson.J, AlchemJson.J]] do
+    typ = String.replace(typ0, " ", "")
+    name = tx(fun, "Module") <> ".__typed_" <> Integer.to_string(line) <> "_" <> Integer.to_string(column)
+    body = value_replaced(g(fun, "Body"), fn e -> empty_literal?(e) and num(e, "Line") == line and num(e, "Column") == column end, fn e -> expression("call", e, [{"Name", AlchemJson.str(name)}, {"Args", AlchemJson.J.list([e])}]) end)
+    if typ == "" or AlchemJson.encode(body) == AlchemJson.encode(g(fun, "Body")) do none else
+      param = object([{"Name", AlchemJson.str("value")}, {"Type", AlchemJson.str(typ)}, {"Pattern", nojson()}, {"Line", g(fun, "Line")}, {"Column", g(fun, "Column")}])
+      helper = AlchemJson.put_all(fun, [{"Name", AlchemJson.str(name)}, {"LocalName", AlchemJson.str(List.last(String.split(name, "."), ""))}, {"Params", AlchemJson.J.list([param])}, {"Type", AlchemJson.str(typ)}, {"Body", AlchemJson.J.list([])}, {"Test", AlchemJson.str("")}])
+      some({AlchemJson.put(fun, "Body", body), helper})
+    end
+  end
+  # A tree with each expression that is so made anew.
+  def value_replaced(j: AlchemJson.J, so: fn[AlchemJson.J, boolean], anew: fn[AlchemJson.J, AlchemJson.J]): AlchemJson.J do
+    case j do
+      AlchemJson.J.list(items) -> AlchemJson.J.list(Enum.map(items, fn i -> value_replaced(i, so, anew) end))
+      AlchemJson.J.object(fields) -> if so.(j) do anew.(j) else AlchemJson.J.object(Enum.map(fields, fn {k, v} -> {k, value_replaced(v, so, anew)} end)) end
+      _ -> j
+    end
+  end
+  # The values given a type together with others (Guesses, their functions'
+  # names), once the program is right: each is left without its type in
+  # turn, all else known. One that has a type then was told it by another:
+  # noted (-116), and the caller settles them one at a time.
+  def guesses_checked(w: Ctx, program: AlchemJson.J, functions: list[AlchemJson.J]): boolean do
+    guesses = its(program, "Guesses")
+    if guesses == [] do false else
+      names = Enum.map(guesses, fn j -> AlchemJson.text_of(j) end)
+      Enum.each(functions, fn fun ->
+        Enum.each(Enum.filter(calls_within(g(fun, "Body")), fn call -> tx(call, "Name") in names end), fn call ->
+          value = with_field(hd(its(call, "Args") ++ [nojson()]), "Asked", AlchemJson.bool(true))
+          plain = AlchemJson.put(fun, "Body", value_replaced(g(fun, "Body"), fn e -> tx(e, "Kind") == "call" and tx(e, "Name") == tx(call, "Name") end, fn _ -> value end))
+          nothing: list[Note] = []
+          scratch = held(Agent.start(fn -> nothing end))
+          said = case function(%Ctx{w | notes: scratch}, plain) do
+            ok(_) -> ""
+            error(stop) -> elem(stop, 1)
+          end
+          # (Or it is told the type it was given, which what it was given
+          # taught the function that takes it.)
+          guess = case Map.get(w.functions, tx(call, "Name")) do
+            some(helper) -> tx(helper, "Type")
+            none -> ""
+          end
+          told = Enum.uniq(Enum.flat_map(Agent.get(scratch, fn held -> held end), fn n ->
+            case n do
+              Note.tagged(_, _, _, t, -117) -> [t]
+              _ -> []
+            end
+          end))
+          Agent.stop(scratch)
+          same = case empty_noted({"found", said}) do
+            [Note.tagged(_, line, column, _, _)] -> line == num(value, "Line") and column == num(value, "Column")
+            _ -> said == "" and guess != "" and Enum.member?(told, guess) and Enum.all?(told, fn t -> t == guess or t in ["list[]", "map[,]"] end)
+          end
+          if not same do note(w, Note.tagged(tx(fun, "Source"), num(value, "Line"), num(value, "Column"), said, -116)) end
+        end)
+      end)
+      true
+    end
+  end
+
   def extern_stop(fun: AlchemJson.J): tuple[string, string] do located(tx(fun, "Source"), at(fun, "extern is no longer in the language")) end
 
   def outcome(t: Tables, program: AlchemJson.J, holder: agent[list[Note]], names: map[string, list[string]], gathering: boolean, backward: boolean): tuple[string, string] do
@@ -21036,8 +21312,10 @@ defmodule AlchemTyping do
               nothing: list[Note] = []
               notes = held(Agent.start(fn -> nothing end))
               scratch = held(Agent.start(fn -> nothing end))
+              walks = held_walks(Agent.start(fn -> no_walks() end))
+              called = held_called(Agent.start(fn -> none_called() end))
               {unread, nils, turns} = t.ends
-              c = messages_compared(%Ctx{t: t, functions: Map.new(Enum.map(functions, fn fun -> {tx(fun, "Name"), fun} end)), types: types, variants: variants, vars: none_strings(), current: "", declared: declared, implementations: implementations, notes: notes, scratch: scratch, names: names, gathering: gathering, unread: unread, nils: nils, turns: turns, errors_named: errors_named(functions), referring: names_referring(functions)})
+              c = messages_compared(%Ctx{t: t, functions: Map.new(Enum.map(functions, fn fun -> {tx(fun, "Name"), fun} end)), types: types, variants: variants, vars: none_strings(), current: "", declared: declared, implementations: implementations, notes: notes, scratch: scratch, walks: walks, called: called, names: names, gathering: gathering, unread: unread, nils: nils, turns: turns, errors_named: errors_named(functions), referring: names_referring(functions)})
               messages_noted(c)
               records_noted(c)
               protocol_noted(c, program)
@@ -21049,6 +21327,8 @@ defmodule AlchemTyping do
                 error(stop) ->
                   Agent.stop(notes)
                   Agent.stop(scratch)
+                  Agent.stop(walks)
+                  Agent.stop(called)
                   stop
                 ok(made) ->
                   walking = %Ctx{c | functions: Map.new(Enum.map(made, fn fun -> {tx(fun, "Name"), fun} end))}
@@ -21058,26 +21338,49 @@ defmodule AlchemTyping do
                   # A walk that gathers knows, for each function, what the
                   # ones walked before it in this walk learned.
                   order = if backward do Enum.reverse(made) else made end
-                  {walked, _, _} = Enum.reduce(order, {start, walking, 0}, fn fun0, {sofar, w0, seen} ->
+                  # (The empty values nothing types, after the first: empties.
+                  # Not on the first walk, which knows no name.)
+                  collecting = not gathering and map_size(names) > 0
+                  none_later: list[Note] = []
+                  {walked, _, _, _, later} = Enum.reduce(order, {start, walking, 0, collecting, none_later}, fn fun0, {sofar, w0, seen, open, found} ->
                     # (Its parameters as the walk knows them now.)
                     fun = if gathering do inferred(fun0, arg_unions(program, fun0, w0.names)) else fun0 end
                     w = if gathering do %Ctx{w0 | functions: Map.put(w0.functions, tx(fun, "Name"), fun)} else w0 end
+                    own = function(w, fun)
                     r = case sofar do
                       # (A call of a function that gives [] and nothing else
                       # comes before it: what the value holds is asked,
                       # empty_noted.)
                       error(stop) ->
-                        case function(w, fun) do
-                          error(other) -> if String.ends_with?(elem(stop, 1), " here yet") and empty_noted(other) != [] do error(other) else error(stop) end
+                        case own do
+                          # (And a function no call gives a type, before the
+                          # one whose call of it is wrong: that is what is
+                          # said, as between files, AlchemCheck.callers_first.)
+                          error(other) -> if caller_wrong?(elem(stop, 1), other) or (String.ends_with?(elem(stop, 1), " here yet") and empty_noted(other) != []) do error(other) else error(stop) end
                           ok(_) -> error(stop)
                         end
-                      ok(_) -> function(w, fun)
+                      ok(_) -> own
                     end
                     if gathering do
+                      called_noted(w)
                       {w1, count} = walk_learned(w, program, fun0, seen)
-                      {r, w1, count}
-                    else {r, w, seen} end
+                      {r, w1, count, false, found}
+                    else
+                      {going, more} = if open do empties_of(w, fun, own, none_later, 0) else {false, none_later} end
+                      {r, w, seen, going, found ++ more}
+                    end
                   end)
+                  Enum.each(Enum.with_index(if later == [] do later else tl(later) end), fn {n, i} ->
+                    case n do
+                      Note.tagged(source, line, column, told, _) -> note(c, Note.tagged(source, line, column, Integer.to_string(i) <> "\u{1F}" <> told, -115))
+                      _ -> false
+                    end
+                  end)
+                  clean = case walked do
+                    ok(_) -> true
+                    error(_) -> false
+                  end
+                  if clean and not gathering do guesses_checked(walking, program, made) end
                   # What was made a variant, kept for the one that asked.
                   kept = Enum.filter(Agent.get(notes, fn held -> held end), fn n ->
                     case n do
@@ -21094,6 +21397,8 @@ defmodule AlchemTyping do
                   end
                   Agent.stop(notes)
                   Agent.stop(scratch)
+                  Agent.stop(walks)
+                  Agent.stop(called)
                   wrong
               end
           end

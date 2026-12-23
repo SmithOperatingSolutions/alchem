@@ -483,8 +483,33 @@ under emulation:
 in less than twenty-four times the processor's time and under 4 GiB, and
 the formatter finding nothing to change (the gate `check_growth`, run
 where the front end or the compiler changed and in the nightly and
-requested runs; the gate `check_scaling` checks, formats and runs the
-4,000 on every pull request).
+requested runs; the gate `check_scaling` formats and runs the 4,000 on
+every pull request).
+
+An expression is typed more than once: quietly, to choose how an operator,
+a call or a list types it, and again where it stands. An operand is itself
+such an expression, so every level of `f(0) + f(1) + f(2)` or `f(f(f(0)))`
+took twice the time of the one within it: 14 terms ten seconds, 17 most of a
+minute. What a walk of an expression gave and noted is kept while its
+function is walked (`AlchemTyping.ex`, `Walked`), and given again to the next
+that asks the same of it: the same expression, names in scope, type wanted
+and flow. `check_scaling` checks 18 forms of 10 and of 16 terms (`terms`):
+0.3 s and 0.6 s, where 8 terms took 17.5 s.
+
+A program whose text leaves out a type the checker has to write in (the
+union a function gives, an empty list nothing types) is read in rounds
+(`AlchemCheck.program_probed`): what a round learns is written into the
+texts, and the program is read again. A round settles all that is known at
+its end. An empty list or map nothing types ends the walk of its function;
+each was given its type on a round of its own, and a test file of 174 lines
+was read 18 times. Its function is walked again with the type and the next
+one looked for (`AlchemTyping.empties_of`), so all of them are settled on
+one round. Whether another of them would have told the type is asked once
+the program is right: each is left without its type in turn, all else known
+(`guesses_checked`). Where one then has another type, or the program is
+refused, they are settled one a round from there, as before. The library's
+tables, and the tree of a file whose text did not change, are kept from
+round to round.
 
 A pass of `AlchemLower.lowered` goes through every statement and
 expression of a module and makes each again, an object of some thirty
