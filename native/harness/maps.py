@@ -6,6 +6,7 @@ import random
 import sys
 import tempfile
 from self_hosted_components import verify_program
+from checks_together import together
 
 
 def verify(compiler):
@@ -37,14 +38,17 @@ def verify(compiler):
         ('', 'm=%{"é" => 7,"a" => 9,"" => 42,"ab" => 8}\nSystem.halt(Enum.at(Map.values(m),0,0))',42),
         ('', 'm=%{"a" => 7,"a\\x00" => 9,"\\x00" => 42}\nSystem.halt(elem(Enum.at(Map.to_list(m),0,{"",0}),1))',42),
     ]
-    rng=random.Random(171125)
+    rng=random.Random(171125);cases=[]
     for _ in range(48):
         pairs=[(rng.randrange(-5,6),rng.randrange(-(1<<63),(1<<63))) for _ in range(rng.randrange(12))]
         mapping=dict(pairs)
         literal='['+','.join('{'+str(k)+','+str(v)+'}' for k,v in pairs)+']'
         for key in [-7,-1,0,1,7]:
             expected=mapping.get(key,99)
-            valid.append(('',f'm: map[integer, integer] = Map.new({literal})\nif Map.get(m,{key},99) == {expected} and Enum.count(m) == {len(mapping)} do System.halt(0) else System.halt(1) end',0))
+            cases.append(f'm: map[integer, integer] = Map.new({literal})\nMap.get(m,{key},99) == {expected} and Enum.count(m) == {len(mapping)}')
+    count=len(valid)+len(cases)
+    # 40 of the 240 to a program (self_hosted_components.together).
+    valid += [(*together(cases[i:i+40]),0) for i in range(0,len(cases),40)]
     with tempfile.TemporaryDirectory(prefix='alchem-maps-') as d:
         root=Path(d)
         for i,(helpers,body,status) in enumerate(valid):
@@ -66,7 +70,7 @@ def verify(compiler):
         for body in bad:
             r=subprocess.run([str(compiler)],input=('defmodule M do def main() do '+body+' end end').encode(),capture_output=True,env={'PATH':''},timeout=120)
             assert (r.returncode,r.stdout)==(65,b''),(body,r.returncode,r.stderr)
-    print(f'PASS {len(valid)} typed map programs and {len(bad)} rejections')
+    print(f'PASS {count} typed map cases in {len(valid)} programs and {len(bad)} rejections')
 
 
 if __name__=='__main__':verify(Path(sys.argv[1]).resolve())

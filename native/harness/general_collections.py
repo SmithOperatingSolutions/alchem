@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 from self_hosted_components import verify_program
+from checks_together import together
 
 
 def integer_list(values):return '['+','.join(map(str,values))+']'
@@ -58,9 +59,7 @@ def verify(compiler):
             for i in set([0,len(expected)//2,len(expected)-1]):
                 if i>=0 and i<len(expected):checks.append(f'Enum.at(value,{i},0) == {expected[i]}')
             cases.append(f'value: list[integer] = {expression}\n'+' and '.join(checks))
-        helpers=''.join(f'def check{i}(): boolean do {case} end\n' for i,case in enumerate(cases,1))
-        body=''.join(f'if not check{i}() do System.halt({i}) end\n' for i in range(1,len(cases)+1))
-        valid.append((helpers,body+'System.halt(0)',0))
+        valid.append((*together(cases),0))
     with tempfile.TemporaryDirectory(prefix='alchem-collections-') as d:
         root=Path(d)
         for number,(helpers,body,status) in enumerate(valid):
