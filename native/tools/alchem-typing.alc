@@ -8833,6 +8833,22 @@ defmodule AlchemTyping do
     end
   end
 
+  # Whether a call is of a function: by its module too, as Conf.limit() is
+  # of another than limit() (def limit(), do: Conf.limit() calls no function
+  # of its own), and by how many arguments it is given. What asks this of a
+  # call, or of a name in code (of_function?), asks it here.
+  def calls_function?(call: AlchemJson.J, fun: AlchemJson.J): boolean do
+    count = length(its(call, "Args"))
+    params = its(fun, "Params")
+    of_function?(tx(call, "Name"), fun) and count <= length(params) and count >= length(Enum.filter(params, fn p -> AlchemJson.null?(g(p, "Default")) end))
+  end
+  # Whether a name is a function's, with its module or, where it is written
+  # without one, as the function's own module writes it.
+  def of_function?(name: string, fun: AlchemJson.J): boolean do
+    parts = String.split(name, ".")
+    (length(parts) == 1 or Enum.join(Enum.drop(parts, -1), ".") == tx(fun, "Module")) and AlchemLower.plain_name(List.last(parts, "")) == local_name(fun)
+  end
+
   # builtinReference: &name/arity of what the program does not define, as
   # the capture &name(&1, ..., &arity).
   def builtin_reference(c: Ctx, e: AlchemJson.J): AlchemJson.J do
@@ -15785,7 +15801,6 @@ defmodule AlchemTyping do
   # gave holds integers.
   def selfed(fun: AlchemJson.J, i: integer, tag: string, count: integer, shape: string): string do
     if count == 0 do shape else
-      own = List.last(String.split(tx(fun, "Name"), "."), "")
       forms = Enum.filter(started_forms(fun), fn {patterns, _} ->
         p = Enum.at(patterns, i, nojson())
         tx(p, "Kind") == "tuple" and literal_atom(hd(its(p, "Children") ++ [nojson()])) == tag
@@ -15793,7 +15808,7 @@ defmodule AlchemTyping do
       recursive = Enum.flat_map(forms, fn {patterns, body} ->
         p = Enum.at(patterns, i, nojson())
         Enum.flat_map(Enum.with_index(tl(its(p, "Children"))), fn {child, j} ->
-          given_back = tx(child, "Kind") == "name" and Enum.any?(calls_within(body), fn call -> List.last(String.split(tx(call, "Name"), "."), "") == own and named_use?(Enum.at(its(call, "Args"), i, nojson()), tx(child, "Name")) end)
+          given_back = tx(child, "Kind") == "name" and Enum.any?(calls_within(body), fn call -> calls_function?(call, fun) and named_use?(Enum.at(its(call, "Args"), i, nojson()), tx(child, "Name")) end)
           if given_back do [j] else [] end
         end)
       end)
@@ -19482,9 +19497,17 @@ defmodule AlchemTyping do
   # Whether a function that is called names fun in its body, in a call or
   # as &name/arity.
   def named_somewhere?(c: Ctx, fun: AlchemJson.J): boolean do
-    names = [tx(fun, "Name"), local_name(fun)]
     # (One no call types is not called itself: what it names does not count.)
-    Enum.any?(Map.values(c.functions), fn other -> typed_params?(other) and names_in?(g(other, "Body"), names) end)
+    Enum.any?(Map.values(c.functions), fn other -> typed_params?(other) and names_function?(g(other, "Body"), fun) end)
+  end
+  # Whether some code calls a function, or names it as &f/1: by its module,
+  # and not a variable or another module's function of its name.
+  def names_function?(j: AlchemJson.J, fun: AlchemJson.J): boolean do
+    case j do
+      AlchemJson.J.list(items) -> Enum.any?(items, fn i -> names_function?(i, fun) end)
+      AlchemJson.J.object(fields) -> (tx(j, "Kind") == "call" and calls_function?(j, fun)) or (tx(j, "Kind") == "funcref" and of_function?(tx(j, "Name"), fun) and tx(j, "Op") in ["", Integer.to_string(length(its(fun, "Params")))]) or Enum.any?(fields, fn {_, v} -> names_function?(v, fun) end)
+      _ -> false
+    end
   end
   # What Elixir refuses even in a function nothing calls: a call of a
   # function that is not defined, or with a number of arguments none of
@@ -20366,7 +20389,7 @@ defmodule AlchemTyping do
         # (Its own result, not that of a function of its name and another
         # number of arguments, def encode(n), do: encode(n, ""): that one's
         # is learned on a later walk.)
-        own = Enum.any?(calls_within(AlchemJson.J.list(body)), fn call -> List.last(String.split(tx(call, "Name"), "."), "") == local_name(fun) and length(its(call, "Args")) == length(its(fun, "Params")) end)
+        own = Enum.any?(calls_within(AlchemJson.J.list(body)), fn call -> calls_function?(call, fun) end)
         if not own or not String.contains?(message, "cannot infer the result of " <> local_name(fun) <> " here yet") do error({kind, message}) else
           # (Of one that gives [] or %{} and nothing else: that is what no
           # type is known of, empty_noted.)
@@ -20947,6 +20970,9 @@ defmodule AlchemTyping do
   # an empty list typed (params-empty), while an empty value is still to
   # be typed: what types it may give the function a call that types its
   # parameter, and its shapes are learned then.
+  # (Told by the last part of its name: another module's function of that
+  # name waits with it for the next walk, and learns its shapes there. No
+  # program is known where that shows.)
   def settled_shapes(shapes: list[Note], pending: list[Note], names: map[string, list[string]]): list[Note] do
     if pending == [] do shapes else
       guessed = Enum.flat_map(Map.keys(names), fn k -> if String.starts_with?(k, "params-empty:") and not Map.has_key?(names, "params:" <> String.slice(k, 13, String.length(k))) do [List.last(String.split(k, "."), "")] else [] end end)
