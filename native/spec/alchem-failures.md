@@ -229,6 +229,13 @@ compiler rejects.
 - **A discarded list or tuple** can contain a call made for its effect
   (`nx_discarded`). `Agent.update` gives `:ok` even when its result goes
   into a list or tuple, as it does when bound or inspected.
+- **A function called where it is written** is a call, and a statement
+  wherever a call is one: `(fn x -> IO.puts(x) end).("a")`,
+  `(&IO.puts/1).("a")`, `(f).()`, `(if c do f else g end).()`, and what
+  such a call gives called in its turn, `(f).(x).(y)` (`nx_called`). Only
+  `( call )` was read as a call, and these were refused with no reason
+  said. `tests/elixir/called_where_written` holds 33 places, recorded from
+  Elixir.
 - **A call that gives no value** may only be a statement: `refute`,
   `flunk`, `on_exit`, `assert_raise`, `File.rm!`,
   `File.write!`, `Gen.check`, `IO.puts(:stderr, text)`, `Logger.debug`,
