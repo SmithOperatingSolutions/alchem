@@ -292,6 +292,14 @@ defmodule AlchemModules do
     Regex.match?(~r/^((test|describe)\s+"|doctest\s+[A-Z])/, trimmed) or String.starts_with?(trimmed, "use ExUnit.Case")
   end
 
+  # Whether module name of a file holds tests.
+  def tests_held?(all: list[tuple[string, integer, integer]], lines: list[string], name: string): boolean do
+    case Enum.find(all, fn {n, _, _} -> n == name end) do
+      some({_, a, b}) -> Enum.any?(Enum.slice(lines, a - 1, b - a + 1), fn l -> test_line?(String.trim(l)) end)
+      none -> false
+    end
+  end
+
   # The text of module name of a file of several, at path (the file's own,
   # or dir/file.alc/Name.alc), and none where the file has no such module.
   def unit(text: string, name: string, own: boolean, base: string): option[string] do
@@ -320,8 +328,10 @@ defmodule AlchemModules do
         end
         imports = Enum.flat_map(all, fn {other, _, _} ->
           seen = written_name(other)
-          # The file's own module takes in each protocol and implementation.
-          taken = name == main_name and wrapped?(other)
+          # The file's own module takes in each protocol and implementation,
+          # and one that holds tests each other that does: ExUnit runs the
+          # tests of every module of a file, and none names another.
+          taken = name == main_name and (wrapped?(other) or (tests_held?(all, lines, name) and tests_held?(all, lines, other)))
           if other == name or (not taken and (seen == "" or not code_mentions?(body, words, seen))) do [] else
             # The file's own module is the file; the others within it.
             target = if other == main_name do (if own do base else "../" <> base end) else (if own do base <> "/" else "" end) <> other <> ".alc" end

@@ -30,6 +30,7 @@ import tempfile
 from importlib.util import module_from_spec,spec_from_file_location
 from elixir_forms import bound, matched, rebundled
 import run_ends
+import test_modules
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -151,11 +152,12 @@ def verify(compiler):
         assert seen==[0,FUNCTIONS_OUT,''],('-cover-functions',seen)
         root=base/'projects'/'draws';root.mkdir(parents=True);lay(DRAWS,root)
         seeded(compiler,made,root,temporary)
+        shapes=test_modules.verify(made['alchem'],temporary)
         left=[p.name for p in temporary.iterdir() if p.name.startswith('alchem-')]
         assert not left,('the driver left its work behind',left)
         # What becomes of a program when its alchem is ended.
         ends=run_ends.ended(made['alchem'])
-    print(f"PASS test_driver: {len(held['runs'])} runs of alchem test, run, build, check and new in {len(held['projects'])} projects as recorded, {len(held['covers'])} cover files line for line, -cover-functions, what a seed draws, and {ends}")
+    print(f"PASS test_driver: {len(held['runs'])} runs of alchem test, run, build, check and new in {len(held['projects'])} projects as recorded, {len(held['covers'])} cover files line for line, -cover-functions, what a seed draws, {shapes}, and {ends}")
 
 
 if __name__=='__main__':verify(Path(sys.argv[1]).resolve())
