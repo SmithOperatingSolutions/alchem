@@ -1036,7 +1036,7 @@ end
 Each clause matches a pattern against an expression; bindings are visible to later clauses and the body. When every clause matches, the body runs. The first value that does not match its pattern ends the `with`:
 
 - **With `else`**, that value is matched against the else arms. The clauses may produce different types; for each clause only the arms whose pattern fits its type apply, in order, and it is a compile error if none can. A value that no applicable arm matches fails at run time with `no with clause matching:` and the value, as Elixir's `WithClauseError`.
-- **Without `else`**, that value becomes the result, as in Elixir: `with {:ok, a} <- Map.fetch(m, key) do a + 1 end` is `:error` for a missing key. Where the body is a `result`, an `error(reason)` of another `result` with the same reason type fits it, which is what lets `with ok(a) <- f(), ok(b) <- g(a) do ok(a + b) end` chain functions returning different `result` types.
+- **Without `else`**, that value becomes the result, as in Elixir: `with {:ok, a} <- Map.fetch(m, key) do a + 1 end` is `:error` for a missing key. The `with` gives either value wherever it stands when both are a number, a string, a boolean or an atom, and any shapes as the result of a function; elsewhere values of no one type, such as a list and `:error`, are a compile error, and an `else` says what to give. Where the body is a `result`, an `error(reason)` of another `result` with the same reason type fits it, which is what lets `with ok(a) <- f(), ok(b) <- g(a) do ok(a + b) end` chain functions returning different `result` types.
 
 `with` is a statement or a value, like `case`.
 
