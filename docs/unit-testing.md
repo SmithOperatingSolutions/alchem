@@ -61,7 +61,8 @@ alchem test --seed 230331 --cover --cover-min 80 examples/testing
 - `describe "name" do ... end` groups tests, and describes nest up to 16 deep. A test is reported under every describe around it: `test discount at the limits rejects a percentage out of range`.
 - `setup_all do ... end` runs once before the module's tests; see Context below.
 - `setup do ... end` runs before each test it applies to: every test of the module when written at the top level, and every test inside the describe that contains it, however deeply nested. Setups run outermost first, then in the order written. A setup that fails fails the test.
-- A test file may also define ordinary functions, as helpers. It cannot define `main` (`a module with tests cannot define main; the test runner is the entry point`).
+- A test file may also define ordinary functions, as helpers, in the module of the tests or in modules beside it. None of them can define `main`: the test runner is where the program starts (`a module with tests cannot define main; the test runner is the entry point`, or `a file with tests cannot define main` for a module beside it).
+- A file with no test in it is checked and counts none: `0 tests, 0 failures`.
 
 Each test runs in its own process, so a failure in one cannot affect the next, and a test that runs longer than `--timeout` (30 seconds by default) is stopped and reported. Tests in a file run one after another.
 

@@ -232,6 +232,23 @@ and the next module is run. (Upstream's program ended there, and the file
 counted as not run.) `harness/test_modules.py` holds all this to ExUnit's
 answers, for files of many shapes.
 
+A file with no test, no doctest and no `main` has no program to make: it is
+checked as what a program imports, and counts no test, as ExUnit has it
+(`0 tests, 0 failures`, status 0). It was refused with a message that had no
+place. A file of blank lines and comments alone is not checked either.
+
+`main` is where a program starts, and a file with tests has none. Where a
+module without tests defines it beside one with tests, the file is refused
+at the name: `FILE:LINE:COLUMN: a file with tests cannot define main; the
+test runner is the entry point` (`AlchemModules.main_beside_tests`), by
+`check`, `build` and `run` too. The module with `main` was taken for the
+program, the tests were no part of it, and all that was said was that the
+file stopped before finishing its tests.
+
+`harness/test_modules.py` names the shapes that are refused (`REFUSED`): a
+shape outside the list that is refused fails the gate, and one in it that is
+run is to be taken out.
+
 `Testing._spawn` names the type `Process.Exit` so that the process
 library's types come with it into a program that mentions no process
 (`assert_raise` or `Gen.check` alone).

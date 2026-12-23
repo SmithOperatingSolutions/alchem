@@ -41,7 +41,7 @@ REFUSED = {
     # Tests made when the module is compiled: by an if, a for, a macro.
     'if_around', 'for_around', 'describe_if', 'describe_for', 'macro_makes_test', 'using_makes_test', 'second_in_if',
     # A file that is not modules each on lines of its own.
-    'module_one_line', 'same_line_modules', 'indented_second', 'alias_between', 'module_in_if', 'second_module_in_if', 'empty_file',
+    'module_one_line', 'same_line_modules', 'indented_second', 'alias_between', 'module_in_if', 'second_module_in_if',
     # A test outside a module, which ExUnit refuses too.
     'outside_module', 'outside_beside',
     # main is where a program starts: a file of tests has none.
