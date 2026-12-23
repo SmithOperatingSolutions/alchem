@@ -65,7 +65,20 @@ def assemble_sites(asm):
         return raw,windows_sites.sites(raw,Path(str(binary)+'.win').read_bytes())
 
 
-def module_text(module,prefix,raw,comment,smoke,found=()):
+def cuts(asm):
+    """Where the head of the tables stands, and where the ranges of printable
+    characters behind it end and the identifiers begin: a program that needs
+    neither, or not these, has the routine up to there (native-library.alc,
+    na_printing)."""
+    with tempfile.TemporaryDirectory(prefix='alchem-runtime-generation-') as d:
+        root=Path(d);(root/'runtime.s').write_text(asm)
+        subprocess.run(['as','--64','-o',str(root/'runtime.o'),str(root/'runtime.s')],check=True)
+        listing=subprocess.run(['nm',str(root/'runtime.o')],check=True,capture_output=True,text=True).stdout
+    where={line.split()[2]:int(line.split()[0],16) for line in listing.splitlines() if len(line.split())==3}
+    return where['ip_tables'],where['ip_identifiers']
+
+
+def module_text(module,prefix,raw,comment,smoke,found=(),words=''):
     """Checked literals in grouped functions; PREFIX_blob() returns the whole routine."""
     pieces=[];names=[]
     for i in range(0,len(raw),384):
@@ -82,7 +95,7 @@ def module_text(module,prefix,raw,comment,smoke,found=()):
             pieces.append(f'  def {name}(): bytes do nc_join('+','.join(args)+') end\n')
         names=merged;level+=1
     return (f'defmodule {module} do\n  # {comment}\n'+''.join(pieces)+
-            f'  def {prefix}_blob(): bytes do '+windows_sites.wrap(names[0]+'()',found)+' end\n'
+            f'  def {prefix}_blob(): bytes do '+windows_sites.wrap(names[0]+'()',found)+' end\n'+words+
             f'  # Native smoke test; {smoke}.\n  def main() do System.halt(0) end\nend\n')
 
 
@@ -93,7 +106,9 @@ def generate():
     asm=asm.replace('PRINT_RANGE_COUNT',str(count)).replace('# PRINT_DATA','\n'.join(' .byte '+','.join(map(str,packed[i:i+32])) for i in range(0,len(packed),32)))
     asm=atom_tables(asm)
     raw,found=assemble_sites(asm)
-    return module_text('NativeParseData','ip',raw,'Generated from spec/integer-parse-x86_64.s, spec/print-ranges.json and spec/atom-ranges.json.','generated Integer.parse runtime',found),len(raw)
+    head,ranges=cuts(asm)
+    words=''.join(f'  def {name}(): integer do {value} end\n' for name,value in (('ip_head',head),('ip_ranges_end',ranges)))
+    return module_text('NativeParseData','ip',raw,'Generated from spec/integer-parse-x86_64.s, spec/print-ranges.json and spec/atom-ranges.json.','generated Integer.parse runtime',found,words),len(raw)
 
 
 if __name__=='__main__':

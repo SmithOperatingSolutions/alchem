@@ -3935,7 +3935,7 @@ RUNS=[({'main.alc': 'defmodule T do\n'
                'end\n'},
   2,
   b'',
-  b'@/main.alc:116:5: pattern match failed\n  at T.main (@/main.alc:116)\n'),
+  b'@/main.alc:116:5: no match of right hand side value:\n\n    nil\n\n  at T.main (@/main.alc:116)\n'),
  ({'main.alc': 'defmodule T do\n'
                '  defmacro square(value) do\n'
                '    quote do\n'

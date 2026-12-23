@@ -1310,6 +1310,11 @@ def target(items, index, name):
     return next((i for i, item in enumerate(items) if item == ('label', name)), None)
 
 
+# The label of tables that stand last in a runtime so that a copy of it can
+# end before them (spec/integer-parse-x86_64.s, native-library.alc).
+TABLES_LAST = 'ip_tables'
+
+
 def translate(text, defines=()):
     t = Translator()
     for name in defines:
@@ -1388,7 +1393,11 @@ def translate(text, defines=()):
     # its head both ways).
     carried = {i for i, item in enumerate(items) if item[0] == 'label' and reader_after(items, i) in CARRY_USERS}
     flip = [' mrs x22,nzcv', ' eor x22,x22,#0x20000000', ' msr nzcv,x22']
+    system = ['.text', '.balign 4'] + ((darwin_syscall() if 'DARWIN_ROUTINE' in t.symbols else DARWIN_STUB) if 'DARWIN' in t.symbols else SYSCALL).split('\n')
     for index, item in enumerate(items):
+        if item == ('label', TABLES_LAST):
+            out.extend(system + ['.balign 8'])
+            system = []
         if item[0] == 'label':
             if index in carried:
                 if t.carry == 'add':
@@ -1437,10 +1446,8 @@ def translate(text, defines=()):
             out.append(' udf #0')
     # The system call routine goes before labels that end the routine: a
     # label at the end names what the compiler appends (tr_data, the trace
-    # runtime's tables).
-    out.append('.text')
-    out.append('.balign 4')
-    out.extend(((darwin_syscall() if 'DARWIN_ROUTINE' in t.symbols else DARWIN_STUB) if 'DARWIN' in t.symbols else SYSCALL).split('\n'))
+    # runtime's tables), and before tables a program may go without.
+    out.extend(system)
     out.extend(f'{p}:' for p in pending)
     return '\n'.join(out) + '\n'
 

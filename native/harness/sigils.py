@@ -336,15 +336,15 @@ RUNS=[('defmodule M do\n'
  ('defmodule M do\n  def main() do\n    x = 2\n    1 = x\n    IO.puts("ok")\n  end\nend\n',
   2,
   b'',
-  b'<stdin>:4:5: pattern match failed\n  at M.main (<stdin>:4)\n'),
- ('defmodule M do\n  def main() do\n    x = "b"\n    "a" = x\n  end\nend\n', 2, b'', b'<stdin>:4:5: pattern match failed\n  at M.main (<stdin>:4)\n'),
- ('defmodule M do\n  def main() do\n    x = :b\n    :a = x\n  end\nend\n', 2, b'', b'<stdin>:4:5: pattern match failed\n  at M.main (<stdin>:4)\n'),
- ('defmodule M do\n  def main() do\n    x = 1\n    -1 = x\n  end\nend\n', 2, b'', b'<stdin>:4:5: pattern match failed\n  at M.main (<stdin>:4)\n'),
+  b'<stdin>:4:5: no match of right hand side value:\n\n    2\n\n  at M.main (<stdin>:4)\n'),
+ ('defmodule M do\n  def main() do\n    x = "b"\n    "a" = x\n  end\nend\n', 2, b'', b'<stdin>:4:5: no match of right hand side value:\n\n    "b"\n\n  at M.main (<stdin>:4)\n'),
+ ('defmodule M do\n  def main() do\n    x = :b\n    :a = x\n  end\nend\n', 2, b'', b'<stdin>:4:5: no match of right hand side value:\n\n    :b\n\n  at M.main (<stdin>:4)\n'),
+ ('defmodule M do\n  def main() do\n    x = 1\n    -1 = x\n  end\nend\n', 2, b'', b'<stdin>:4:5: no match of right hand side value:\n\n    1\n\n  at M.main (<stdin>:4)\n'),
  ('defmodule M do\n  def main() do\n    x = 2\n    true = x == 3\n    IO.puts("y")\n  end\nend\n',
   2,
   b'',
-  b'<stdin>:4:5: pattern match failed\n  at M.main (<stdin>:4)\n'),
- ('defmodule M do\n  def main() do\n    x = 1\n    ^x = 2\n  end\nend\n', 2, b'', b'<stdin>:4:5: pattern match failed\n  at M.main (<stdin>:4)\n'),
+  b'<stdin>:4:5: no match of right hand side value:\n\n    false\n\n  at M.main (<stdin>:4)\n'),
+ ('defmodule M do\n  def main() do\n    x = 1\n    ^x = 2\n  end\nend\n', 2, b'', b'<stdin>:4:5: no match of right hand side value:\n\n    2\n\n  at M.main (<stdin>:4)\n'),
  ('defmodule M do\n'
   '  def f(n: integer): atom do\n'
   '    :ok = if n > 0 do :ok else :bad end\n'
@@ -358,7 +358,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b':done\n',
-  b'<stdin>:4:5: pattern match failed\n  at M.f (<stdin>:4)\n  at M.main (<stdin>:9)\n'),
+  b'<stdin>:4:5: no match of right hand side value:\n\n    2\n\n  at M.f (<stdin>:4)\n  at M.main (<stdin>:9)\n'),
  ('defmodule M do\n'
   '  def main() do\n'
   '    {1, :a, "s", true, x} = {1, :a, "s", true, 5}\n'
@@ -371,7 +371,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'7\n',
-  b'<stdin>:8:5: pattern match failed\n  at M.main (<stdin>:8)\n'),
+  b'<stdin>:8:5: no match of right hand side value:\n\n    {1, 3}\n\n  at M.main (<stdin>:8)\n'),
  ('defmodule M do\n'
   '  def main() do\n'
   '    IO.puts(inspect(Enum.map([[1, 2], [3]], &Enum.count/1)))\n'
