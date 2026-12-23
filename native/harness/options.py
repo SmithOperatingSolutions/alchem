@@ -7,7 +7,7 @@ import random
 from native_memory import profile,TraceUnavailable
 import sys
 import tempfile
-from self_hosted_components import verify_legacy_program as verify_program
+from self_hosted_components import together,verify_legacy_program as verify_program
 
 
 def verify(compiler):
@@ -29,13 +29,15 @@ def verify(compiler):
             valid.append(('',f'System.halt(case List.{name}({data}) do some(value) -> value none -> 42 end)',expected))
             valid.append(('',f'System.halt(List.{name}({data},42))',expected))
     valid.append(('', 'System.halt(case Enum.fetch([7],0) do some(value) -> value none -> 42 end)',7))
-    rng=random.Random(171121)
+    rng=random.Random(171121);cases=[]
     for value in [0,-(1<<63),(1<<63)-1]+[rng.randrange(-(1<<63),(1<<63)) for _ in range(48)]:
-        valid.append(('',f'System.halt(case some({value}) do some(x) -> if x == {value} do 0 else 1 end none -> 2 end)',0))
+        cases.append(f'case some({value}) do some(x) -> x == {value} none -> false end')
     for _ in range(48):
         data=[rng.randrange(256) for _ in range(rng.randrange(12))];index=rng.randrange(-15,15);normal=index+len(data) if index<0 else index
         expected=data[normal] if 0<=normal<len(data) else 99
-        valid.append(('',f'System.halt(case Enum.at({data},{index}) do some(x) -> x none -> 99 end)',expected))
+        cases.append(f'case Enum.at({data},{index}) do some(x) -> x none -> 99 end == {expected}')
+    count=len(valid)+len(cases)
+    valid += [(*together(cases[i:i+50]),0) for i in range(0,len(cases),50)]
     with tempfile.TemporaryDirectory(prefix='alchem-options-') as d:
         root=Path(d)
         for number,(helpers,body,status) in enumerate(valid):verify_program('defmodule M do '+helpers+'def main() do '+body+' end end',compiler,root,('option',number),status)
@@ -67,7 +69,7 @@ def verify(compiler):
             except TraceUnavailable:print('SKIP option/grapheme arena: ptrace unavailable')
         assert not wrong,wrong
     print(f'Option/grapheme arena measurements: {measured}/11')
-    print(f'PASS {len(valid)} typed option programs and {len(bad)} rejections')
+    print(f'PASS {count} typed option cases in {len(valid)} programs and {len(bad)} rejections')
 
 
 if __name__=='__main__':verify(Path(sys.argv[1]).resolve())
