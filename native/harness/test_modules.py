@@ -31,10 +31,22 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 SHAPES = HERE / 'test-modules.txt'
 ANSWERS = HERE / 'test-modules.json'
-# Files refused with no place in them, and a file whose main is run in place
-# of its tests, which says that it stopped before them.
-PLACELESS = {'no_tests'}
-STOPPED = {'helper_with_main'}
+# The shapes alchem refuses, each with its place. Any other is run as ExUnit
+# runs it: a shape that was run and is refused fails here, and one of these
+# that is run is taken out of the list, which only gets shorter.
+REFUSED = {
+    # A test written another way than test "name" do ... end.
+    'one_line', 'brackets_do', 'joined_name', 'interpolated_name', 'sigil_name', 'no_body', 'do_on_next_line', 'describe_joined',
+    'second_bracketed', 'two_one_line', 'tag_list',
+    # Tests made when the module is compiled: by an if, a for, a macro.
+    'if_around', 'for_around', 'describe_if', 'describe_for', 'macro_makes_test', 'using_makes_test', 'second_in_if',
+    # A file that is not modules each on lines of its own.
+    'module_one_line', 'same_line_modules', 'indented_second', 'alias_between', 'module_in_if', 'second_module_in_if', 'empty_file',
+    # A test outside a module, which ExUnit refuses too.
+    'outside_module', 'outside_beside',
+    # main is where a program starts: a file of tests has none.
+    'helper_with_main', 'test_module_with_main',
+}
 MIX = 'defmodule Shapes.MixProject do\n  use Mix.Project\n  def project, do: [app: :shapes, version: "0.1.0", deps: []]\nend\n'
 
 
@@ -125,12 +137,16 @@ def wrong(name, answer, status, said):
     """What is wrong with what alchem said, "" for nothing."""
     seen = read(said)
     refused = re.search(r'did not compile:\n  (.*)\n', said)
+    if refused and name not in REFUSED:
+        return f'refused, where ExUnit {"refuses it too" if answer["refused"] else "runs it"}: {refused[1]}'
+    if name in REFUSED and not refused and 'stopped before finishing its tests' not in said:
+        return 'is run now: take it out of REFUSED'
     if refused:
         if status != 1:
             return f'refused, and the status is {status}'
-        return '' if re.search(r'_test\.alc:\d+:\d+: \S', refused[1]) or name in PLACELESS else f'refused with no place: {refused[1]}'
-    if name in STOPPED:
-        return '' if status == 1 and 'stopped before finishing its tests' in said else f'status {status}: {said}'
+        return '' if re.search(r'_test\.alc:\d+:\d+: \S', refused[1]) else f'refused with no place: {refused[1]}'
+    if 'stopped before finishing its tests' in said:
+        return f'its tests were not run, and no place says why: {said}'
     if answer['refused']:
         # (Two tests of one name, which ExUnit refuses, are both run here.)
         return ''
@@ -163,8 +179,8 @@ def verify(alchem, temporary=None, only=()):
     problems = [(shape[0], wrong(shape[0], held[shape[0]], status, said)) for shape, (status, said) in zip(given, runs)]
     problems = [f'{name}: {why}' for name, why in problems if why]
     assert not problems, '\n' + '\n'.join(problems)
-    refused = sum(1 for _, said in runs if re.search(r'did not compile:|stopped before finishing', said))
-    return f'{len(given)} shapes of test files run as ExUnit runs them, or refused aloud ({refused})'
+    refused = sum(1 for _, said in runs if 'did not compile:' in said)
+    return f'{len(given) - refused} shapes of test files run as ExUnit runs them, and {refused} are refused with their place'
 
 
 
