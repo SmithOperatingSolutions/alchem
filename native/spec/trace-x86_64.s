@@ -42,8 +42,20 @@
 # Reason 9 is a throw (RDX the value, RCX its type) and 10 an exception (the
 # same, R8 its message). 11 raises the record in RDX again from where the
 # handler stands, and 12 passes it on as it was once an after block is over.
+# With BLAME defined, the routine of a program that names the arguments no
+# clause of a function takes (Kernel._unclaused), 14 is a failure of two
+# texts: a handler is given R8, and where there is none RDX is printed. There
+# R8 is at tr_raise the message a handler is given, 0 where the reason says
+# it.
  xor eax,eax
  xor r9d,r9d
+.ifdef BLAME
+ cmp rsi,14
+ jne 29f
+ mov rsi,rdx
+ jmp 28f
+29:
+.endif
  cmp rsi,9
  jb 30f
  cmp rsi,12
@@ -55,6 +67,10 @@
  jne 30f
  mov rsi,r8
 30:
+.ifdef BLAME
+ xor r8d,r8d
+28:
+.endif
  xor r10d,r10d
  mov r11,rbp
 tr_raise:
@@ -64,6 +80,11 @@ tr_raise:
  push r11
  push rdi
  push rsi
+.ifdef BLAME
+ mov rdx,r8
+ test r8,r8
+ jnz 32f
+.endif
  mov rdx,rsi
  cmp rsi,4096
  jae 32f
@@ -97,6 +118,9 @@ tr_again:
  mov r9,[rdx+48]
  mov edi,[rdx+72]
  mov r11,rbp
+.ifdef BLAME
+ mov r8,[rdx+56]
+.endif
  cmp rsi,12
  mov rsi,[rdx+64]
  jne tr_raise
@@ -105,6 +129,9 @@ tr_again:
  mov [rcx-144],r8
  mov r8,[rdx+8]
  mov [rcx-136],r8
+.ifdef BLAME
+ mov r8,[rdx+56]
+.endif
  mov r11,[rdx+88]
  mov [rsp],r11
  mov r11,[rdx+80]

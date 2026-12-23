@@ -59,11 +59,14 @@ Elsewhere it is rejected, as upstream (`cannot infer the result type`). A type w
 stream, a regular expression or a map whose keys are tuples is rejected,
 as upstream.
 
-For writing values by a description the library alone has four
+For writing values by a description the library alone has five
 operations, in any module (`jn_intrinsic`): `M.__word(value)` the word a
 value is held in, `M.__kind(value)` where the description of its type
 stands, `M.__cast(word)` a word as a value of the type its binding is
-annotated with, `M.__show(word, description)` what `inspect` writes.
+annotated with, `M.__show(word, description)` what `inspect` writes, and
+`M.__laid(text, width, indent)` such a text broken into lines at a width as
+Elixir's `inspect` breaks it (`lay` in `spec/integer-parse-x86_64.s`), which
+`IO.inspect` and the messages that say a value use.
 
 Description node 34 is an option that a type variable of a generic
 struct stands for, written for `decode_as` and in the descriptions a

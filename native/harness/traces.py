@@ -79,16 +79,16 @@ end
 '''}
 # mode -> (standard output, standard error with {a} for app.alc and {u} for lib/util.alc)
 EXPECTED={
-    'a':(b'','{a}:23:7: pattern match failed\n  at App.main ({a}:23)\n'),
-    'b':(b'','{u}:3:5: pattern match failed\n  at Util.unwrap ({u}:3)\n  at App.deep ({a}:7)\n'+'  at App.deep ({a}:9)\n'*3+'  at App.main ({a}:26)\n'),
-    'c':(b'','{u}:8:33: pattern match failed\n  at Util.each <closure> ({u}:8)\n  at Util.each ({u}:8)\n  at App.main ({a}:27)\n'),
-    'd':(b'','{u}:3:5: pattern match failed\n  at Util.unwrap ({u}:3)\n  at App.main <closure> ({a}:30)\n  at App.main <closure> ({a}:31)\n  at App.main ({a}:29)\n'),
-    'e':(b'','{a}:35:41: pattern match failed\n  at App.main <closure> ({a}:35)\n  at App.main ({a}:35)\n'),
-    'f':(b'','{a}:41:11: pattern match failed\n  at App.main <closure> ({a}:41)\n  at App.main ({a}:39)\n'),
-    'g':(b'','{u}:3:5: pattern match failed\n  at Util.unwrap ({u}:3)\n  at App.deep ({a}:7)\n'+'  at App.deep ({a}:9)\n'*61),
+    'a':(b'','{a}:23:7: no match of right hand side value:\n\n    {{2, 5}}\n\n  at App.main ({a}:23)\n'),
+    'b':(b'','{u}:3:5: no match of right hand side value:\n\n    nil\n\n  at Util.unwrap ({u}:3)\n  at App.deep ({a}:7)\n'+'  at App.deep ({a}:9)\n'*3+'  at App.main ({a}:26)\n'),
+    'c':(b'','{u}:8:33: no match of right hand side value:\n\n    nil\n\n  at Util.each <closure> ({u}:8)\n  at Util.each ({u}:8)\n  at App.main ({a}:27)\n'),
+    'd':(b'','{u}:3:5: no match of right hand side value:\n\n    nil\n\n  at Util.unwrap ({u}:3)\n  at App.main <closure> ({a}:30)\n  at App.main <closure> ({a}:31)\n  at App.main ({a}:29)\n'),
+    'e':(b'','{a}:35:41: no match of right hand side value:\n\n    2\n\n  at App.main <closure> ({a}:35)\n  at App.main ({a}:35)\n'),
+    'f':(b'','{a}:41:11: no match of right hand side value:\n\n    []\n\n  at App.main <closure> ({a}:41)\n  at App.main ({a}:39)\n'),
+    'g':(b'','{u}:3:5: no match of right hand side value:\n\n    nil\n\n  at Util.unwrap ({u}:3)\n  at App.deep ({a}:7)\n'+'  at App.deep ({a}:9)\n'*61),
     'h':(b'4999950000\nend\n',''),
     'i':(b'','{a}:12:7: call depth exceeded\n'+'  at App.sum ({a}:13)\n'*61),
-    'j':(b'','{u}:3:5: pattern match failed\n  at Util.unwrap ({u}:3)\n  at App.main ({a}:50)\n'),
+    'j':(b'','{u}:3:5: no match of right hand side value:\n\n    nil\n\n  at Util.unwrap ({u}:3)\n  at App.main ({a}:50)\n'),
 }
 
 
@@ -117,7 +117,7 @@ def verify(compiler):
         # by a process of theirs that has not quite ended (ETXTBSY).
         second=root/'plain';second.write_bytes(plain.stdout);second.chmod(0o700)
         run=subprocess.run([str(second)],capture_output=True,cwd=root,env={'PATH':''},timeout=120)
-        assert (run.returncode,run.stdout,run.stderr)==(1,str(root).encode()+b'\n',b'<stdin>:4:5: pattern match failed\n  at M.main (<stdin>:4)\n'),run
+        assert (run.returncode,run.stdout,run.stderr)==(1,str(root).encode()+b'\n',b'<stdin>:4:5: no match of right hand side value:\n\n    [1, 2]\n\n  at M.main (<stdin>:4)\n'),run
     print(f'PASS traces: {len(EXPECTED)} runs across two bundled files with the file, line, column and calls of each failure; closures, the 63-call limit of a trace, the call depth limit, System.cwd!')
 
 

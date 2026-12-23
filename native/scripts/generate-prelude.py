@@ -354,10 +354,12 @@ def generate():
                 if not o.get('struct') and o['module']!=e['module'] and typed(o,e['name']):o['after'].add(e['id'])
             continue
         # A Sys function that needs only Sys functions and that many
-        # functions of one module need comes with any mention of that module.
+        # functions of one module need comes with any mention of that module;
+        # not of Kernel, which the front end mentions in most programs for a
+        # function that needs none of them (_unmatched), nor of IO.
         if e['module']=='Sys' and all(k[0]=='Sys' for k in closure(e,set())):
             wanted={u for u in users[key(e)] if u[0]!='Sys'}
-            e['extras']={flag(u[0]) for u in sorted(wanted) if u[0]!='IO' and sum(1 for other in wanted if other[0]==u[0])>3}
+            e['extras']={flag(u[0]) for u in sorted(wanted) if u[0] not in ('IO','Kernel') and sum(1 for other in wanted if other[0]==u[0])>3}
         # Only IO has forms told apart by another module's type (IO.puts of
         # a file needs File); elsewhere a function that names a type of
         # another file (Time's are in Date) is wanted on its own mention alone.
