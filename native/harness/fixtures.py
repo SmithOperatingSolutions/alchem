@@ -1695,6 +1695,41 @@ def verify(compiler, part=None):
             _, done = program('differing', 'defmodule M do\n  def main() do\n    a = {1, 2}\n    b = {1, "x"}\n    c = 5\n    IO.inspect({a == b, a != b, c == "five"})\n  end\nend\n', ['run'], None)
             assert (done.returncode, done.stdout) == (0, '{false, true, false}\n'), done
 
+        def refused_both_empty():
+            # == and != of two values whose types are their own, but which
+            # may be equal all the same: a list of integers and a list of
+            # strings are equal where both are empty, and so two maps, two
+            # sets, and tuples or lists that hold them. Two names of such
+            # types were compared as never equal, false where Elixir gives
+            # true. What they give is not known when compiling: refused
+            # where the comparison stands, with what to write
+            # (tests/elixir/shared_values runs what it says).
+            head = 'defmodule M do\n  def ints(n), do: Enum.filter([1, 2, 3], fn x -> x > n end)\n  def texts(n), do: Enum.filter(["a", "b"], fn x -> String.length(x) > n end)\n  def same(a, b), do: a == b\n  def main() do\n    '
+            said = ': values of these two types are equal only where the lists, maps or sets in which they differ are empty; test that, each compared with its own empty value'
+            lists = 'list[integer] and list[string]'
+            for name, body, text in [
+                    ('names', 'a = ints(9)\n    b = texts(9)\n    IO.inspect(a == b)', 'm.alc:8:18: == of ' + lists),
+                    ('names_not', 'a = ints(9)\n    b = texts(9)\n    IO.inspect(a != b)', 'm.alc:8:18: != of ' + lists),
+                    ('names_if', 'a = ints(9)\n    b = texts(9)\n    IO.puts(if a == b, do: "yes", else: "no")', 'm.alc:8:18: == of ' + lists),
+                    ('calls', 'IO.inspect(ints(9) == texts(9))', 'm.alc:6:24: == of ' + lists),
+                    ('name_call', 'a = ints(9)\n    IO.inspect(a != texts(9))', 'm.alc:7:18: != of ' + lists),
+                    ('given', 'IO.inspect(same(ints(9), texts(9)))', 'm.alc:4:25: == of ' + lists),
+                    ('maps_keys', 'a = Map.new(ints(9), fn x -> {x, 1} end)\n    b = Map.new(texts(9), fn x -> {x, 1} end)\n    IO.inspect(a == b)', 'm.alc:8:18: == of map[integer,integer] and map[string,integer]'),
+                    ('maps_values', 'a = Map.new(ints(9), fn x -> {x, x} end)\n    b = Map.new(ints(9), fn x -> {x, "v"} end)\n    IO.inspect(a == b)', 'm.alc:8:18: == of map[integer,integer] and map[integer,string]'),
+                    ('sets', 'a = MapSet.new(ints(9))\n    b = MapSet.new(texts(9))\n    IO.inspect(a == b)', 'm.alc:8:18: == of set[integer] and set[string]'),
+                    ('tuples', 'a = {ints(9), 1}\n    b = {texts(9), 1}\n    IO.inspect(a == b)', 'm.alc:8:18: == of tuple[list[integer],integer] and tuple[list[string],integer]'),
+                    ('tuples_numbers', 'IO.inspect({ints(9), 1} == {texts(9), 1.0})', 'm.alc:6:29: == of tuple[list[integer],integer] and tuple[list[string],float]'),
+                    ('tuples_deep', 'a = {:a, {ints(9), "x"}}\n    b = {:a, {texts(9), "x"}}\n    IO.inspect(a == b)', 'm.alc:8:18: == of tuple[atom,tuple[list[integer],string]] and tuple[atom,tuple[list[string],string]]'),
+                    ('lists_of_lists', 'a = [ints(9)]\n    b = [texts(9)]\n    IO.inspect(a != b)', 'm.alc:8:18: != of list[list[integer]] and list[list[string]]'),
+                    ('keywords', 'IO.inspect(Enum.map(ints(9), fn x -> {:a, x} end) == Enum.map(texts(9), fn x -> {:a, x} end))', 'm.alc:6:55: == of list[tuple[atom,integer]] and list[tuple[atom,string]]')]:
+                _, done = program('refused-both_empty_' + name, head + body + '\n  end\nend\n', ['check'], None)
+                assert done.returncode != 0 and text + said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+            # Two that are never equal, whatever they hold, still are false:
+            # tuples of other sizes or with a part of another type, and a
+            # list beside a set, a map, a string, a tuple or a number.
+            _, done = program('both_empty_never', head + 'a = ints(9)\n    b = texts(9)\n    IO.inspect({{a, 1} == {b, "one"}, {a, 1} == {b, 1, 2}, a == MapSet.new(a), a == Map.new(a, fn x -> {x, x} end), a == Enum.join(b), a == {a, 1}, a != length(a)})\n  end\nend\n', ['run'], None)
+            assert (done.returncode, done.stdout) == (0, '{false, false, false, false, false, false, true}\n'), done
+
         def refused_defaults():
             # A default that is no constant is given by a clause of fewer
             # parameters (default_arguments_test); it sees no parameter, as
@@ -2237,7 +2272,7 @@ def verify(compiler, part=None):
         checked = [(lambda path=path: check(path)) for path in alone]
         checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_docs, kept_texts, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_dotted, refused_silent, refused_not_lists, refused_indexed, refused_big, kept_nil, refused_atom_names, refused_shared, refused_builtins, refused_raised, refused_fetch_mixed, refused_fetch_apart, together, regexes, flunk_marks, fetched, kv, written_keys]
         checked += [refused_tuples]
-        checked += [refused_apart, refused_defaults, refused_calendar]
+        checked += [refused_apart, refused_both_empty, refused_defaults, refused_calendar]
         checked += [refused_unwritten, refused_signed, refused_asked, refused_scripts, refused_doctested, refused_unnamed, imports_within, refused_requires, said_as_json, checked_directories, refused_callers, doctests, placed_modules]
 
         # alchem fmt over the repository's own programs
