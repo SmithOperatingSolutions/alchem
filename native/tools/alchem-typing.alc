@@ -2221,6 +2221,15 @@ defmodule AlchemTyping do
           typed(if want != "" and switch_given(c, e, "Binary.switch", want) != "" do want else "Binary.switch" end, next)
       end
     else
+    # (round and trunc of one: the integer it is, or the float's.)
+    if tx(e, "Kind") == "call" and tx(e, "Name") in ["round", "trunc", "Kernel.round", "Kernel.trunc"] and length(its(e, "Args")) == 1 and quietly(c, hd(its(e, "Args")), scope, "", f) == some("Binary.switch") do
+      case ex(c, hd(its(e, "Args")), scope, "", false, f) do
+        error(s) -> error(s)
+        ok({_, next}) ->
+          note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Kernel._number_" <> String.replace_prefix(tx(e, "Name"), "Kernel.", ""), -4))
+          typed("integer", next)
+      end
+    else
     if tx(e, "Kind") == "call" and tx(e, "Name") == "Enum.join" and length(its(e, "Args")) in [1, 2] and quietly(c, hd(its(e, "Args")), scope, "", f) == some("list[Binary.switch]") do switches_joined(c, e, scope, f) else
     if tx(e, "Kind") == "call" and tx(e, "Name") in ["Enum.max", "Enum.min"] and length(its(e, "Args")) == 1 and quietly(c, hd(its(e, "Args")), scope, "", f) == some("list[option[Binary.switch]]") do
       case ex(c, hd(its(e, "Args")), scope, "", false, f) do
@@ -2271,6 +2280,7 @@ defmodule AlchemTyping do
         end) do
           ex_typed(c, e, scope, "list[Supervisor.child_spec]", st, f)
         else ex_typed(c, e, scope, want, st, f) end
+    end
     end
     end
     end
@@ -2686,7 +2696,12 @@ defmodule AlchemTyping do
       ok({t0, next}) ->
         t = nil_forced(c, e, scope, t0)
         if t == "void" and not st do voided(c, e, next) else
-          given = if want == "" or t == want do "" else if t == "Binary.switch" and switch_used(c, e, want, nil_use(scope, e)) do want else fetch_given(c, e, t, want) end end
+          # (A key or a member looked for that is one of several plain
+          # types: of another than the collection's it is none of them,
+          # as nil is, Kernel._switch_held_ and the function's own that
+          # takes nil so, nil_keyed.)
+          looked = t == "Binary.switch" and want in ["string", "integer", "float", "boolean"] and String.starts_with?(nil_use(scope, e), "K") and present(c, e, "Kernel._switch_held_" <> want) and nil_keyed(c, nil_use(scope, e))
+          given = if want == "" or t == want do "" else if looked do want else if t == "Binary.switch" and switch_used(c, e, want, nil_use(scope, e)) do want else fetch_given(c, e, t, want) end end end
           # (A function that may be nil, called, List.first(fs).(x), where
           # the call's arguments tell what it takes: the function, and for
           # nil Elixir's BadFunctionError, Kernel._present_fn.)
@@ -5157,7 +5172,9 @@ defmodule AlchemTyping do
         numbers = [some("Binary.switch"), some("integer"), some("float")]
         # (With a float on the other side: a float, as Elixir's, the number
         # made one, Kernel._number_float.)
-        floated = (a == some("float") or b == some("float")) and (a == some("Binary.switch") or b == some("Binary.switch"))
+        # (Compared, it is no number where it is :error, and no failure:
+        # Kernel._switch_compare below.)
+        floated = op in ["+", "-", "*", "/"] and (a == some("float") or b == some("float")) and (a == some("Binary.switch") or b == some("Binary.switch"))
         if floated do
           switched = if a == some("Binary.switch") do left else right end
           case ex(c, left, scope, if a == some("Binary.switch") do "" else "float" end, false, f) do
@@ -6265,6 +6282,10 @@ defmodule AlchemTyping do
         case element(collection) do
           none -> fail(e, "in requires a list, map, set or stream on the right, found " <> collection)
           some(member) ->
+            # (A value of several plain types, a with's that may be :error:
+            # in a collection of one of them it is where it is of that
+            # type and is in it, in_switch.)
+            if member in ["integer", "float", "string", "boolean"] and quietly(c, g(e, "Left"), scope, "", next) == some("Binary.switch") do in_switch(c, e, scope, member, collection, next) else
             # (A number of the other kind is in none of them, as Elixir's:
             # false, never_found.)
             sought = if plain_side?(g(e, "Left")) and still?(g(e, "Right")) and member in ["integer", "float"] do quietly(c, g(e, "Left"), scope, "", next) else none end
@@ -6280,6 +6301,7 @@ defmodule AlchemTyping do
             case ex(c, g(e, "Left"), nil_used(scope, g(e, "Left"), "C"), member, false, next) do
               error(s) -> error(s)
               ok({found, after}) -> if not compare?(c, member) do fail(e, "in requires elements that support equality") else (if found == "option[" <> member <> "]" do in_maybe(c, e, found, collection, after) else (if collection == "Range" and found == "integer" and not counted_up?(g(e, "Right")) do in_range(c, e, after) else typed("boolean", after) end) end) end
+            end
             end
             end
             end
@@ -6307,6 +6329,20 @@ defmodule AlchemTyping do
     tx(r, "Kind") == "range" and its(r, "Args") == [] and written_integer?(first) and written_integer?(last) and num(g(first, "Value"), "Integer") <= num(g(last, "Value"), "Integer")
   end
   def written_integer?(b: AlchemJson.J): boolean do tx(b, "Kind") == "literal" and tx(g(b, "Value"), "Kind") == "integer" end
+  # x in collection where x is of several plain types and the collection
+  # holds values of one of them: whether x is of that type and in it, as
+  # Elixir finds no value of another type there (Kernel._switch_held_). A
+  # function of the two, as in_maybe's.
+  def in_switch(c: Ctx, e: AlchemJson.J, scope: map[string, string], member: string, collection: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case ex(c, g(e, "Left"), scope, "", false, f) do
+      error(s) -> error(s)
+      ok({_, after}) ->
+        held = "Kernel._switch_held_" <> member <> "(l0__)"
+        present(c, e, "\u{1B}Binary.switch\u{1B}" <> collection <> "\u{1B}if Kernel._absent(" <> held <> ") do " <> (if tx(e, "Op") == "not" do "true else not " else "false else " end) <> "Enum.member?(r0__, Kernel._present(" <> held <> ")) end end).")
+        note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "in", -77))
+        typed("boolean", after)
+    end
+  end
   def in_maybe(c: Ctx, e: AlchemJson.J, found: string, collection: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     # (x not in list: nil is in none, and the value is asked.)
     # (An atom that may be nil: nil is the atom, which a list of atoms
