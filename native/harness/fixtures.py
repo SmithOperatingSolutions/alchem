@@ -1485,15 +1485,43 @@ def verify(compiler, part=None):
                      ('apart_member', both + 'IO.inspect(Enum.member?([y], x))', 'm.alc:5:34: an argument of Enum.member?' + said),
                      ('apart_member_call', 'IO.inspect(Enum.member?([Enum.at([1], 5)], Map.fetch(%{"a" => 1}, "zz")))', 'm.alc:3:48: an argument of Enum.member?' + said),
                      ('apart_deleted', both + 'IO.inspect(List.delete([x], y))', 'm.alc:5:33: an argument of List.delete' + said),
-                     ('apart_pinned', both + 'IO.inspect(case x do\n      ^y -> 1\n      _ -> 2\n    end)', 'm.alc:6:7: pinned binding "y" has type option[integer], pattern requires Binary.fetched[integer]'),
+                     ('apart_pinned', both + 'IO.inspect(case x do\n      ^y -> 1\n      _ -> 2\n    end)', 'm.alc:6:7: pinned binding "y" has type option[integer], pattern requires ({:ok, integer} | :error)'),
                      # (An atom or a tuple a name holds and a fetch's, a
                      # parse's or a file function's result have one answer,
                      # which tests/elixir/shapes_compared holds to Elixir's;
                      # not where the types leave it open: a number here an
                      # integer and there a float, a list that may be empty.)
-                     ('apart_numbers', 'x = {:ok, 1}\n    y = Map.fetch(%{a: 1.0}, :a)\n    IO.inspect(x == y)', 'm.alc:5:21: expected tuple[atom,integer], found Binary.fetched[float]'),
+                     ('apart_numbers', 'x = {:ok, 1}\n    y = Map.fetch(%{a: 1.0}, :a)\n    IO.inspect(x == y)', 'm.alc:5:21: expected tuple[atom,integer], found ({:ok, float} | :error)'),
                      ('apart_lists', 'x = {:ok, []}\n    y = File.rm_rf("/nonexistent/zz")\n    IO.inspect(x == y)', 'm.alc:5:21: expected tuple[atom,list[integer]], found Binary.file_tree'),
                      ('apart_nested_boolean', 'x = {true, 1}\n    y = {:true, 1}\n    IO.inspect(y == x)', 'm.alc:5:21: expected tuple[atom,integer], found tuple[boolean,integer]')]
+            for name, body, text in cases:
+                _, done = program('refused-' + name, 'defmodule M do\n  def main() do\n    ' + body + '\n  end\nend\n', ['check'], None)
+                assert done.returncode != 0 and text in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+
+        def refused_with_left():
+            # A with without an else gives what its clause does not take as
+            # it is. A fetch's :error was given as nil, and {:ok, 1} as 1;
+            # of a value that may be nil, nil as :error. Where the value it
+            # gives and what is left over are of no one type it is refused
+            # (where they are, tests/elixir/with_left_over).
+            left = ' that does not match its with clause cannot become the '
+            add = ' this with produces; add an else'
+            fetched = 'a ({:ok, integer} | :error)' + left
+            of_fetch = ' is what a fetch gives, Map.fetch(map, key), and this value is one of type integer or nil: match the value itself, and nil'
+            cases = [('left_list', 'l = with {:ok, l} <- Map.fetch(%{a: [1]}, :b), do: l\n    IO.inspect(l)', 'm.alc:3:26: a ({:ok, list[integer]} | :error)' + left + 'list[integer]' + add),
+                     ('left_guard', 'v = with {:ok, v} when v > 1 <- Map.fetch(%{a: 1}, :a), do: v\n    IO.inspect(v)', 'm.alc:3:37: ' + fetched + 'integer' + add),
+                     ('left_tagged', 'v = with {:ok, v} <- Map.fetch(%{a: 1}, :a), do: {:ok, v}\n    IO.inspect(v)', 'm.alc:3:26: ' + fetched + 'tuple[atom,integer]' + add),
+                     ('left_maybe', 'v = with %{a: v} <- List.first([%{b: 1}]), do: v\n    IO.inspect(v)', 'm.alc:3:25: a option[map[atom,integer]]' + left + 'integer' + add),
+                     ('left_read', 'v = with {:ok, _} <- File.read("/nope"), do: 1\n    IO.inspect(v)', left + 'integer' + add),
+                     # (A case, a with, a function or a binding that takes a
+                     # value that may be nil for a fetch's: {:ok, v} took 1,
+                     # and :error took nil.)
+                     ('get_ok', 'IO.inspect(case Map.get(%{a: 1}, :a) do\n      {:ok, v} -> v\n      _ -> 0\n    end)', 'm.alc:4:7: {:ok, value}' + of_fetch),
+                     ('get_error', 'IO.inspect(case Enum.find([1, 2], fn x -> x > 2 end) do\n      :error -> 0\n      v -> v\n    end)', 'm.alc:4:7: :error' + of_fetch),
+                     ('get_with', 'IO.inspect(with {:ok, v} <- Map.get(%{a: 1}, :a) do v else _ -> 0 end)', 'm.alc:3:21: {:ok, value}' + of_fetch),
+                     ('get_else', 'IO.inspect(with 2 <- Map.get(%{a: 1}, :a) do 5 else :error -> 0; _ -> 1 end)', 'm.alc:3:57: :error' + of_fetch),
+                     ('get_bound', '{:ok, v} = Map.get(%{a: 1}, :a)\n    IO.inspect(v)', 'm.alc:3:5: {:ok, value}' + of_fetch),
+                     ('fetch_nil', 'IO.inspect(case Map.fetch(%{a: 1}, :a) do\n      nil -> 0\n      _ -> 1\n    end)', 'm.alc:4:7: pattern type does not match ({:ok, integer} | :error)')]
             for name, body, text in cases:
                 _, done = program('refused-' + name, 'defmodule M do\n  def main() do\n    ' + body + '\n  end\nend\n', ['check'], None)
                 assert done.returncode != 0 and text in done.stdout + done.stderr, (name, done.stdout, done.stderr)
@@ -2270,7 +2298,7 @@ def verify(compiler, part=None):
         ran += [(lambda i=i: tests(i, True)) for i in range(len(parts) if counts and every else 0)]
         ran += [lambda: elixir(True)] if compares and counts and every else []
         checked = [(lambda path=path: check(path)) for path in alone]
-        checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_docs, kept_texts, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_dotted, refused_silent, refused_not_lists, refused_indexed, refused_big, kept_nil, refused_atom_names, refused_shared, refused_builtins, refused_raised, refused_fetch_mixed, refused_fetch_apart, together, regexes, flunk_marks, fetched, kv, written_keys]
+        checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_docs, kept_texts, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_dotted, refused_silent, refused_not_lists, refused_indexed, refused_big, kept_nil, refused_atom_names, refused_shared, refused_builtins, refused_raised, refused_fetch_mixed, refused_with_left, refused_fetch_apart, together, regexes, flunk_marks, fetched, kv, written_keys]
         checked += [refused_tuples]
         checked += [refused_apart, refused_both_empty, refused_defaults, refused_calendar]
         checked += [refused_unwritten, refused_signed, refused_asked, refused_scripts, refused_doctested, refused_unnamed, imports_within, refused_requires, said_as_json, checked_directories, refused_callers, doctests, placed_modules]
