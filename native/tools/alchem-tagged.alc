@@ -2229,7 +2229,7 @@ defmodule AlchemTagged do
           {from, to} = unbracketed_whole(text, kind, from0, to0)
           bracket = bracket_before(text, to - 2, 0)
           if bracket < 0 or AlchemLexer.byte(text, to - 1) != 93 do [] else
-            if fields == -60 do [%Edit{start: from, stop: from, text: "Kernel._keyed_read("}, %Edit{start: bracket, stop: bracket + 1, text: ", "}, %Edit{start: to - 1, stop: to, text: ", " <> typed_template(Enum.at(String.split(held, "\u{1F}"), 1, ""), module, tables) <> ")"}] else keyed_made(text, from, bracket, to, fields) end
+            if fields == -60 do [%Edit{start: from, stop: from, text: "Kernel._keyed_read("}, %Edit{start: bracket, stop: bracket + 1, text: ", "}, %Edit{start: to - 1, stop: to, text: ", " <> typed_template(Enum.at(String.split(held, "\u{1F}"), 1, ""), module, tables) <> ")"}] else keyed_made(text, from, bracket, to, fields, Enum.at(String.split(held, "\u{1F}"), 1, "")) end
           end
         none -> []
       end
@@ -2307,11 +2307,14 @@ defmodule AlchemTagged do
       Enum.join(Enum.map(Enum.with_index(String.split(made, "\u{18}")), fn {part, i} -> if rem(i, 2) == 1 do compiled_type(part, module, tables) else part end end), "")
     end
   end
-  def keyed_made(text: string, from: integer, bracket: integer, to: integer, fields: integer): list[Edit] do
+  # (found: the function that makes a nil that is held nil, where the
+  # values are atoms or of several plain types, AlchemTyping.nil_read.)
+  def keyed_made(text: string, from: integer, bracket: integer, to: integer, fields: integer, found: string): list[Edit] do
     if fields == -71 do [%Edit{start: from, stop: from, text: "Kernel._nothing("}, %Edit{start: bracket, stop: to, text: ")"}] else
       if fields == -70 do [%Edit{start: bracket, stop: to, text: "." <> record_field(written_atom(String.trim(AlchemLexer.part(text, bracket + 1, to - 1))))}] else
         name = if fields == -112 do "Kernel._nil_get(" else if fields == -67 do "Keyword.get(" else if fields == -68 do "Map.get(" else "Kernel._maybe_get(" end end end
-        [%Edit{start: from, stop: from, text: name, closes: to}, %Edit{start: bracket, stop: bracket + 1, text: ", "}, %Edit{start: to - 1, stop: to, text: ")"}]
+        within = found != "" and (fields == -67 or fields == -68)
+        [%Edit{start: from, stop: from, text: if within do found <> "(" <> name else name end, closes: to}, %Edit{start: bracket, stop: bracket + 1, text: ", "}, %Edit{start: to - 1, stop: to, text: if within do "))" else ")" end}]
       end
     end
   end
@@ -2432,6 +2435,16 @@ defmodule AlchemTagged do
   # A wrap of the whole of x || default, which logic_edits writes.
   def around_or?(here: list[tuple[string, integer, integer, string, integer]], line: integer, column: integer): boolean do
     Enum.any?(here, fn {_, l, c, _, fields} -> (fields == -51 or fields == -92) and l == line and c == column end)
+  end
+  # What makes a nil that is held nil (Kernel._switch_nil_none,
+  # AlchemTyping.library_called) around a value that is used as Elixir
+  # fails for nil, n + 1 of it (Kernel._nil_in(x, "...")): left out. What
+  # says how it fails is given a thing more, which is written within every
+  # wrap of the value, and the nil that is held fails there as a value that
+  # is not of the type used.
+  def nil_given?(here: list[tuple[string, integer, integer, string, integer]], line: integer, column: integer, constructor: string): boolean do
+    of = fn(made: string): string do Enum.at(String.split(made, "\u{1E}"), 1, "") end
+    String.starts_with?(constructor, "Kernel._switch_nil_none\u{1E}") and Enum.any?(here, fn {_, l, c, other, fields} -> fields == -2 and l == line and c == column and String.starts_with?(other, "Kernel._nil_in\u{1D}") and of.(other) == of.(constructor) end)
   end
   # A read of a name given as another (-93, AlchemTyping.renamed).
   def renamed_edits(text: string, starts: map[integer, integer], noted: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
@@ -3617,7 +3630,7 @@ defmodule AlchemTagged do
     # is listed later, so its constructor stands first; of two that reach
     # as far, the one noted later, which is the outer.)
     wrapped = Enum.map(Enum.uniq(here), fn {_, line, column, constructor, fields} ->
-      if fields == -2 do (if around_or?(here, line, column) do [] else wrap_edits(text, starts, exprs, line, column, typed_template(alike_written(constructor, module, tables), module, tables)) end) else
+      if fields == -2 do (if around_or?(here, line, column) or nil_given?(here, line, column, constructor) do [] else wrap_edits(text, starts, exprs, line, column, typed_template(alike_written(constructor, module, tables), module, tables)) end) else
         if fields == -3 do narrowed_edits(text, offset(text, starts, line, column), constructor) else [] end
       end
     end)
