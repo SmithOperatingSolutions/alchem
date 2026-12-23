@@ -5844,7 +5844,25 @@ defmodule AlchemTyping do
               if differing?(c, op0, left, right, a1, scope, next) do
                 note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), tx(e, "Kind") <> "\u{1F}" <> (if op0 == "==" do "false" else "true" end) <> "\u{1F}" <> Integer.to_string(num(right, "Line")) <> "\u{1F}" <> Integer.to_string(num(right, "Column")), -56))
                 ok({"?differ", "?differ", next})
-              else error(s) end
+              else
+              # (Of two that are not both names, user.name == nil or
+              # String.trim(s) != :none: each is made, as Elixir makes both,
+              # and the two are never equal, Kernel._apart of the one false
+              # and Kernel._beside of the other true.)
+              if (op0 == "==" or op0 == "!=") and never_equal?(c, right, a1, scope, next) do
+                case ex(c, right, right_scope, "", false, next) do
+                  error(told) -> error(told)
+                  ok({_, after}) ->
+                    present(c, left, "Kernel._apart")
+                    present(c, right, "Kernel._beside")
+                    ok({"?differ", "?differ", after})
+                end
+              else
+              # (Two lists, maps or sets of types of their own, or tuples
+              # that hold them: equal where they are empty, may_share?.)
+              if (op0 == "==" or op0 == "!=") and shared_said(c, right, a1, scope, next) != "" do error(at(e, op0 <> " of " <> shared_said(c, right, a1, scope, next))) else error(s) end
+              end
+              end
               end
               end
               end
@@ -6137,12 +6155,58 @@ defmodule AlchemTyping do
   # == or != of a name or a literal and another of a type of its own, both
   # of types that compare.
   def differing?(c: Ctx, op: string, left: AlchemJson.J, right: AlchemJson.J, a: string, scope: map[string, string], f: Flow): boolean do
-    if not (op == "==" or op == "!=") or not plain_side?(left) or not plain_side?(right) or not compare?(c, a) do false else
+    if not (op == "==" or op == "!=") or not plain_side?(left) or not plain_side?(right) do false else differing_types?(c, right, a, scope, f) end
+  end
+  # Whether a value of type a and the value right are of types of their
+  # own, both of types that compare.
+  def differing_types?(c: Ctx, right: AlchemJson.J, a: string, scope: map[string, string], f: Flow): boolean do
+    if not compare?(c, a) do false else
       case quietly(c, right, scope, "", f) do
         # (Not of a type each call gives, nor one that holds such a type:
         # list[a1] and a list of integers are the same where a call gives
         # a1 as an integer.)
-        some(b) -> b != a and not holed?(b) and compare?(c, b) and held_type(a) == none and held_type(b) == none and tvars(a, []) == [] and tvars(b, []) == [] and written_one_way?(c, a) and written_one_way?(c, b) and (a in ["boolean", "atom"] or String.replace(a, "boolean", "atom") != String.replace(b, "boolean", "atom"))
+        some(b) -> b != a and not holed?(b) and compare?(c, b) and held_type(a) == none and held_type(b) == none and tvars(a, []) == [] and tvars(b, []) == [] and written_one_way?(c, a) and written_one_way?(c, b) and (a in ["boolean", "atom"] or String.replace(a, "boolean", "atom") != String.replace(b, "boolean", "atom")) and not may_share?(a, b)
+        none -> false
+      end
+    end
+  end
+  # Two types of their own whose values may be equal all the same: a list
+  # of integers and a list of strings are equal where both are empty, and
+  # so two maps or two sets, and two tuples that hold such in one place,
+  # {[], 1} == {[], 1}. Their comparison is no value known when compiling.
+  # (Types that differ only in which of their numbers are integers and
+  # which floats are not these: apart.)
+  def may_share?(a: string, b: string): boolean do
+    numbered = fn(t: string): string do Regex.replace(~r/\b(integer|float)\b/, t, "number") end
+    numbered.(a) != numbered.(b) and emptied(numbered.(a)) == emptied(numbered.(b))
+  end
+  # What is said of == or != of a value of type a and the value right,
+  # where the two may be equal though their types are their own; "" of any
+  # other two.
+  def shared_said(c: Ctx, right: AlchemJson.J, a: string, scope: map[string, string], f: Flow): string do
+    case quietly(c, right, scope, "", f) do
+      some(b) ->
+        if compare?(c, a) and compare?(c, b) and not holed?(b) and tvars(a, []) == [] and tvars(b, []) == [] and written_one_way?(c, a) and written_one_way?(c, b) and may_share?(a, b) do
+          a <> " and " <> b <> ": values of these two types are equal only where the lists, maps or sets in which they differ are empty; test that, each compared with its own empty value"
+        else "" end
+      none -> ""
+    end
+  end
+  # A type without what its lists, maps and sets are of, its tuples kept:
+  # tuple[list[integer],string] is tuple[list,string].
+  def emptied(t: string): string do
+    case tuple_elems(t) do
+      some(parts) -> "tuple[" <> Enum.join(Enum.map(parts, fn part -> emptied(part) end), ",") <> "]"
+      none -> elem(split(t), 0)
+    end
+  end
+  # So of two values that are not both names, where their types differ in
+  # more than which of their numbers are integers and which floats:
+  # {length(l), 1} == {1.0, 1.0} is Elixir's comparison by value.
+  def never_equal?(c: Ctx, right: AlchemJson.J, a: string, scope: map[string, string], f: Flow): boolean do
+    if not differing_types?(c, right, a, scope, f) do false else
+      case quietly(c, right, scope, "", f) do
+        some(b) -> Regex.replace(~r/\b(integer|float)\b/, a, "number") != Regex.replace(~r/\b(integer|float)\b/, b, "number")
         none -> false
       end
     end
