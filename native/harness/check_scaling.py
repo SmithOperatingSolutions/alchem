@@ -46,6 +46,15 @@ lists of strings on one line, ASCII and not. The place of each part was
 counted from the start of its line or its string: alchem check of 4,000 such
 lines took over a minute, and alchem fmt of 4,000 strings in a list 15 s.
 
+Forms within forms (within_forms): a call given a call, a text joined to
+what an fn or an if gives, a case in an arm or in its subject, a cond, a
+receive, an fn of several lines, options within options and ten more, 12
+deep and each too long for its line, are formatted in a few times what 6
+take, and what is written is what alchem fmt leaves alone. What a form holds
+was written on one line to see whether it fits, and again broken, at every
+level it stands within: ten calls within each other were written a million
+times, and alchem fmt of thirteen of these eighteen did not end.
+
 growth (the gate check_growth, harness/check_growth.py, which runs where
 the front end or the compiler changed and in the nightly and requested
 runs) takes the module of 4,000 functions and one of 32,000: eight times
@@ -206,6 +215,15 @@ def measured(compiler, counts, nested=False, deeply=False, walked=()):
                     assert status == 0 and (said == b'' or command == 'fmt'), (command + ' of long texts', count, status, said[:200])
                     taken[command + ' of long texts'].append(seconds)
         if walked:
+            taken['fmt of forms within forms'] = []
+            for count in (6, 12):
+                (Path(top) / 'within.alc').write_text(within_forms(count))
+                status, said, seconds, _ = run('fmt', 'within.alc', spent=TERMS_SECONDS)
+                assert status == 0, (f'fmt of forms {count} within each other, ended after {TERMS_SECONDS} s of the processor', status, said[:200])
+                status, said, _, _ = run('fmt', '--check', 'within.alc', spent=TERMS_SECONDS)
+                assert (status, said) == (0, b''), (f'fmt --check of what fmt wrote of forms {count} within each other', status, said[:200])
+                taken['fmt of forms within forms'].append(seconds)
+        if walked:
             # The least of three runs of the small one, and of two of the
             # large one where the first looks too long: the gates beside
             # this one take from the processor's caches.
@@ -267,6 +285,39 @@ def terms(count):
             + '  def main() do\n' + ''.join(f'    IO.inspect({name}())\n' for name in held) + '  end\nend\n')
 
 
+def within_forms(count):
+    """A module with a function for each form that holds one of its own kind
+    count deep, each level too long for a line: thirteen alchem fmt did not end
+    on at 12 deep, and five it did."""
+    words = lambda i: f'"some words that are long enough to make a line too long for it, {i}"'
+    numbers = ', '.join(str(i) for i in range(40))
+
+    def within(form, first):
+        for i in range(1, count + 1):
+            first = form(first, i)
+        return first
+    held = {
+        'joined': ('x', within(lambda x, i: f'Enum.concat({x}, [{numbers}])', '[x]')),
+        'mapped': (f'x{count}', within(lambda x, i: f'"text {i} " <> Enum.join(Enum.map(x{i}, fn x{i - 1} -> "more " <> {x} end), "\\n")', 'x0')),
+        'asked': ('x', within(lambda x, i: f'"text {i} " <> (if x == {i} do {x} else "b" end)', '"z"')),
+        'cased': ('x', within(lambda x, i: f'case x do\n{i} -> {x}\n_ -> {words(i)}\nend', words(0))),
+        'optioned': ('x', within(lambda x, i: f'f({words(i)}, a: {x})', words(0))),
+        'bound': ('x', within(lambda x, i: f'(\ny{i} = case x do\n{i} -> {x}\n_ -> {words(i)}\nend\ny{i} <> {words(i)}\n)', words(0))),
+        'chosen': ('x', within(lambda x, i: f'cond do\nx == {i} -> {x}\ntrue -> {words(i)}\nend', words(0))),
+        'stepped': ('x', within(lambda x, i: f'Enum.map(x, fn a{i} ->\nb{i} = {x}\nc{i} = b{i} <> {words(i)}\nc{i}\nend)', words(0))),
+        'reduced': ('x', within(lambda x, i: f'Enum.reduce([{numbers}], {x}, fn a{i}, b{i} -> a{i} <> b{i} <> {words(i)} end)', words(0))),
+        'received': ('x', within(lambda x, i: f'receive do\n{{:a, {i}}} -> {x}\nafter\n1000 -> {words(i)}\nend', words(0))),
+        'handed': ('x', within(lambda x, i: f'f(x, {words(i)}, then: fn a{i} -> {x} end, other: {words(i)})', words(0))),
+        'subject': ('x', within(lambda x, i: f'case {x} do\n{words(i)} -> {words(i + 1)}\nother -> other\nend', words(0))),
+        'condition': ('x', within(lambda x, i: f'if ({x}) == {words(i)} do {words(i)} else {words(i + 1)} end', words(0))),
+        'paired': ('x', within(lambda x, i: f'f({{:ok, {words(i)}, {x}}}, {words(i)})', words(0))),
+        'valued': ('x', within(lambda x, i: f'(\nv{i} = if x == {i} do {x} else {words(i)} end\nv{i}\n)', words(0))),
+        'tried': ('x', within(lambda x, i: f'try do\n{x}\nrescue\ne -> g(e, {words(i)})\nend', words(0))),
+        'listed': ('x', within(lambda x, i: f'[[{numbers}], {x}, [{numbers}]]', words(0))),
+        'keyed': ('x', within(lambda x, i: f'%{{first: {words(i)}, second: {x}, third: [{numbers}]}}', words(0)))}
+    return 'defmodule Within do\n' + ''.join(f'  def {name}({given}) do\n    {body}\n  end\n\n' for name, (given, body) in held.items()) + 'end\n'
+
+
 def branches(count):
     """A module of count ifs, ten in a function."""
     held = ''.join(f'    x{j} = if n == {j} do 1 else n end\n' for j in range(10))
@@ -291,6 +342,8 @@ def verify(compiler):
     for command in ('check', 'fmt'):
         small, large = taken.pop(command + ' of long texts')
         assert large < 8 * small + 1, f'alchem {command} of 2,000 long lines and strings took {large:.1f} s of the processor and of 500 {small:.1f} s: more than eight times'
+    small, large = taken.pop('fmt of forms within forms')
+    assert large < 8 * small + 1, f'alchem fmt of forms 12 within each other took {large:.1f} s of the processor and of 6 {small:.1f} s: what a form holds is written more than once'
     small, large = taken.pop('branches')
     assert large < BRANCHES_TIMES * small, f'1,000 ifs took {large:.2f} s of the processor and 100 {small:.2f} s: more than {BRANCHES_TIMES} times'
     small, large = taken.pop('rounds of empties')
