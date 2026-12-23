@@ -5,7 +5,8 @@ import subprocess
 import random
 import sys
 import tempfile
-from self_hosted_components import together,verify_program
+from self_hosted_components import verify_program
+from checks_together import together
 
 
 def verify(compiler):

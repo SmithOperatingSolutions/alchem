@@ -44,17 +44,6 @@ def verify_program(source,compiler,root,label,status=0):
     assert (run.returncode,run.stdout)==(ended(status),b'') and stopped,(label,'self-host execution',run.returncode,run.stderr[:200])
 
 
-def together(cases):
-    """(helpers, main's body) of one program for many checks, each the body
-    of a function of its own that gives a boolean: it ends with 0, or with
-    the number, from 1, of the first check that fails. A check of its own
-    scope loses nothing by it, and a gate compiles one program and not one
-    for each."""
-    assert 0<len(cases)<71,len(cases)  # 71 and 72 are the runtime's
-    helpers=''.join(f'def check{i}(): boolean do {case} end\n' for i,case in enumerate(cases,1))
-    return helpers,''.join(f'if not check{i}() do System.halt({i}) end\n' for i in range(1,len(cases)+1))+'System.halt(0)'
-
-
 def _one(item):
     source,compiler,label,status=item
     with tempfile.TemporaryDirectory(prefix='alchem-many-') as directory:

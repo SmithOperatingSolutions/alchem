@@ -7,7 +7,8 @@ import random
 from native_memory import profile,TraceUnavailable
 import sys
 import tempfile
-from self_hosted_components import together,verify_legacy_program as verify_program
+from self_hosted_components import verify_legacy_program as verify_program
+from checks_together import together
 
 
 def verify(compiler):
