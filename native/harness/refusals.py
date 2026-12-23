@@ -11,7 +11,9 @@ function whose result follows Elixir where the pinned one's did not
 (elixir_forms.started), which the pinned reason may no longer fit; one the
 pinned command refused for an integer met by a float is taken, as Elixir's
 arithmetic takes it, and so is one that compares values of different types
-with == or !=, as Elixir does, and one whose arms give plain values of
+with == or !=, as Elixir does (of two lists, maps or sets of types of
+their own, equal where both are empty, it is refused at the comparison,
+with what to write), and one whose arms give plain values of
 several types, one with a ~c that interpolates or a ~W, one that reads
 the value of a call that gives nothing, which is Elixir's :ok, one that
 binds an if or case whose branch ends in IO.puts (Elixir's :ok) or an if
@@ -269,6 +271,11 @@ def verify(compiler):
             departed += 1
             line = next(i for i, written in enumerate(text.split('\n'), 1) if written.strip().startswith('doctest '))
             assert seen[key] == held[key].replace(':1:1: ', f':{line}:3: '), (text, seen[key], held[key])
+        elif held[key] and re.search(r'[=!]= ', text) and re.match(r'm\.alc:\d+:\d+: [=!]= of .*: values of these two types are equal only where the lists, maps or sets in which they differ are empty; test that, each compared with its own empty value$', seen[key]):
+            # == or != of two lists, maps or sets of types of their own,
+            # which Elixir finds equal where both are empty: refused where
+            # the comparison stands, with what to write.
+            departed += 1
         elif held[key]:
             assert seen[key] == held[key], (text, seen[key], held[key])
         else:
