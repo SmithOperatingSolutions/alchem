@@ -4042,7 +4042,7 @@ defmodule AlchemTagged do
                 # (for x <- xs, do: x stands in brackets of its own: its comma
                 # is none of the call's.)
                 one_line = kind == "for" and AlchemLexer.starts?(text, from, "for ")
-                lined_with = AlchemLexer.starts?(text, from, "with ") and top_word(text, from, ", do:", 0) > from and top_word(text, from, ", do:", 0) < to
+                lined_with = AlchemLexer.starts?(text, from, "with ") and top_keyword_do(text, from, 0) > from and top_keyword_do(text, from, 0) < to
                 if to > from do [%Edit{start: from, stop: from, text: constructor <> (if one_line do "((" else "(" end), inner: named, closes: to}, %Edit{start: to, stop: to, text: if one_line do "))" else ")" end, opened: from, outside: lined_with}] else [] end
               end
           end
@@ -5868,7 +5868,7 @@ defmodule AlchemTagged do
     arms = AlchemJson.items_of(AlchemJson.get(Enum.at(AlchemJson.items_of(AlchemJson.get(n, "Else")), 0, AlchemJson.J.null), "Arms"))
     heads = Enum.map(arms, fn a -> offset(text, starts, number(AlchemJson.get(a, "Pattern"), "Line"), number(AlchemJson.get(a, "Pattern"), "Column")) end)
     opened = if places == [] do -1 else with_do(text, List.last(places, 0), 0) end
-    keyword = opened >= 0 and AlchemLexer.starts?(text, opened, ", do:")
+    keyword = opened >= 0 and keyword_do?(text, opened)
     tokens = case AlchemLexer.scan(text) do
       ok({found, _}) -> Enum.filter(tokens_at(text, Enum.map(found, fn k -> {offset(text, starts, k.line, k.column), k} end), opened), fn {o, _} -> o > opened end)
       error(_) -> []
@@ -6042,9 +6042,26 @@ defmodule AlchemTagged do
     b = AlchemLexer.byte(text, at)
     if b == 32 or b == 9 or b == 10 or b == 13 do blank_end(text, at + 1) else at end
   end
+  # Where the comma of a do: stands outside brackets and strings from at,
+  # the do: on its line or on a line of its own after it, or -1.
+  def top_keyword_do(text: string, at: integer, depth: integer): integer do
+    b = AlchemLexer.byte(text, at)
+    if b < 0 do -1 else
+      if b == 34 do top_keyword_do(text, string_end(text, at), depth) else
+        if depth == 0 and keyword_do?(text, at) do at else
+          if b == 40 or b == 91 or b == 123 do top_keyword_do(text, at + 1, depth + 1) else
+            if b == 41 or b == 93 or b == 125 do top_keyword_do(text, at + 1, depth - 1) else top_keyword_do(text, at + 1, depth) end
+          end
+        end
+      end
+    end
+  end
+  def keyword_do?(text: string, at: integer): boolean do
+    AlchemLexer.byte(text, at) == 44 and AlchemLexer.starts?(text, blank_end(text, at + 1), "do:")
+  end
   # Where a with's last value ends: before its do, or the comma of do:.
   def with_do(text: string, at: integer, depth: integer): integer do
-    keyword = top_word(text, at, ", do:", 0)
+    keyword = top_keyword_do(text, at, 0)
     block = top_word(text, at, " do\n", 0)
     spaced = top_word(text, at, "\ndo\n", 0)
     # (Its value on the line of its do: with x when x > 1 <- y do x end.)
