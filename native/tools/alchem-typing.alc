@@ -7399,7 +7399,7 @@ defmodule AlchemTyping do
   # Elixir's exceptions of the runtime's failures, which a program rescues
   # by name without declaring them.
   def runtime_error?(kind: string): boolean do
-    kind in ["ArithmeticError", "ArgumentError", "BadBooleanError", "BadFunctionError", "BadMapError", "KeyError", "MatchError", "CaseClauseError", "WithClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError", "OptionParser.ParseError", "FunctionClauseError", "Protocol.UndefinedError", "RuntimeError", "ExUnit.AssertionError", "ErlangError", "URI.Error", "JSON.DecodeError", "File.Error", "File.CopyError", "File.RenameError", "File.LinkError", "Version.InvalidVersionError", "Version.InvalidRequirementError", "Regex.CompileError", "UnicodeConversionError", "SystemLimitError", "UndefinedFunctionError", "CondClauseError", "System.EnvError"]
+    kind in ["ArithmeticError", "ArgumentError", "BadBooleanError", "BadFunctionError", "BadMapError", "KeyError", "MatchError", "CaseClauseError", "WithClauseError", "TryClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError", "OptionParser.ParseError", "FunctionClauseError", "Protocol.UndefinedError", "RuntimeError", "ExUnit.AssertionError", "ErlangError", "URI.Error", "JSON.DecodeError", "File.Error", "File.CopyError", "File.RenameError", "File.LinkError", "Version.InvalidVersionError", "Version.InvalidRequirementError", "Regex.CompileError", "UnicodeConversionError", "SystemLimitError", "UndefinedFunctionError", "CondClauseError", "System.EnvError"]
   end
   # Whether the program raises one of Elixir's exceptions itself: one of
   # those it is given a module of where it names it (AlchemParse.
@@ -18141,6 +18141,10 @@ defmodule AlchemTyping do
                   if tx(pin, "Kind") == "pin" and kinds_apart?(Map.get(scope, tx(pin, "Name"), ""), typ) do
                     note(c, Note.tagged(current_source(c), num(pin, "Line"), num(pin, "Column"), "binding", -109))
                   end
+                  # (A map whose keys are of several types is given to the
+                  # compiler with keys that inspect does not write so: a
+                  # match of one fails without saying it, ni_unsaid.)
+                  if keyed_within?(typ) and not (tx(pin, "Kind") in ["name", "wildcard", ""]) do present(c, e, "Kernel._unsaid") end
                   case pattern(c, bound_option(c, s, typ), typ, scope, scope) do
                     error(stop) -> error(mark(stop, next))
                     ok({_, bound}) ->
@@ -18165,7 +18169,7 @@ defmodule AlchemTyping do
                   if result == "?" do ok({true, scope, %Flow{next | infer: if expected != "" and expected != f.infer do expected else typ end}}) else
                     if result == "void" or typ != result do error(at(s, "return type " <> typ <> " does not match " <> result)) else ok({true, scope, next}) end
                   end
-                "case" -> case_statement(c, s, typ, scope, result, next)
+                "case" -> case_statement(c, s, typ, clause_gave(s, typ0, typ, scope), result, next)
                 _ -> if_statement(c, s, typ, scope, result, next)
               end
           end
@@ -19396,7 +19400,7 @@ defmodule AlchemTyping do
                     uncovered(c, tx(s, "Name"))
                     ok({all, scope, flow})
                   end
-                else unmatched(c, s, all, scope, flow) end
+                else unmatched_case(c, s, typ, all, scope, flow) end
               else
                 # (The else of a with that leaves values of its clause's
                 # out: a value no arm takes fails as Elixir's
@@ -19413,7 +19417,7 @@ defmodule AlchemTyping do
   # no arm takes fails where it is, as Elixir's CaseClauseError and
   # FunctionClauseError do (-22; the compiler is given an arm that takes it
   # and fails). Another case made of what was written must take all.
-  def unmatched(c: Ctx, s: AlchemJson.J, all: boolean, scope: map[string, string], flow: Flow): result[tuple[boolean, map[string, string], Flow], tuple[string, string]] do
+  def unmatched_case(c: Ctx, s: AlchemJson.J, typ: string, all: boolean, scope: map[string, string], flow: Flow): result[tuple[boolean, map[string, string], Flow], tuple[string, string]] do
     subject = tx(g(s, "Expr"), "Name")
     written = tx(s, "Name") == "" and (not String.contains?(subject, "$") or String.starts_with?(subject, "fn$"))
     opener = if String.starts_with?(subject, "fn$") do "fn" else "case" end
@@ -19423,18 +19427,42 @@ defmodule AlchemTyping do
     taken = opener == "fn" and has_bits?(g(last, "Pattern")) and AlchemJson.null?(g(last, "Guard"))
     if written and taken do ok({all, scope, flow}) else
     if written do
-      note(c, Note.tagged(current_source(c), num(s, "Line"), num(s, "Column"), opener, -22))
+      note(c, Note.tagged(current_source(c), num(s, "Line"), num(s, "Column"), opener <> shows([typ | (if elem(split(typ), 0) == "tuple" do elem(split(typ), 1) else [] end)]), -22))
       ok({all, scope, flow})
     else error(mark(at(s, "non-exhaustive case: add a catch-all pattern"), flow)) end
+    end
+  end
+  # Behind each type that holds a map whose keys are of several types what
+  # writes a value of it (keyed_show), nothing behind any other: for the
+  # failure that names the value, which the checker does not read.
+  def shows(types: list[string]): string do
+    if not Enum.any?(types, fn t -> keyed_within?(t) end) do "" else Enum.map_join(types, "", fn t -> "\u{1E}" <> (if keyed_within?(t) do keyed_show(t, 0) else "" end) end) end
+  end
+  # A with's clause whose value is read as an option (unfetched): what it
+  # was, kept for what its else says of a value no arm takes (left_show).
+  def clause_gave(s: AlchemJson.J, gave: string, typ: string, scope: map[string, string]): map[string, string] do
+    missed = tx(g(List.last(its(s, "Arms"), nojson()), "Pattern"), "Name")
+    if gave == typ or not String.starts_with?(missed, "with$") do scope else Map.put(scope, missed <> "#gave", elem(split(gave), 0)) end
+  end
+  # What writes a value of a with's clause that no else arm takes, "" for
+  # inspect: of a fetch's, read as an option, {:ok, value} or :error; none
+  # for a value the option does not tell, such as what a read gives.
+  def left_show(typ: string, gave: string): option[string] do
+    {head, parts} = split(typ)
+    if head != "option" do some(if keyed_within?(typ) do keyed_show(typ, 0) else "" end) else
+      held = keyed_shown_of(hd(parts), "v__", 1)
+      if held == "" or not (gave in ["", "Binary.fetched"]) do none else
+        if gave == "" and not keyed_within?(typ) do some("") else
+          {value, nothing} = if gave == "" do {held, "\"nil\""} else {"\"{:ok, \" <> " <> held <> " <> \"}\"", "\":error\""} end
+          some("fn o__ -> case o__ do some(v__) -> " <> value <> "; none -> " <> nothing <> " end end")
+        end
+      end
     end
   end
   # The else arms of a with of one clause, which the compiler is given as
   # it stands: one more after the last, which takes a value none of them
   # takes and fails as Elixir's WithClauseError does, naming the value
-  # (-22 at the with, AlchemTagged.case_edits). Not of a clause whose value
-  # is a fetch's read as an option, which would name nil for :error, nor of
-  # a with of several clauses, whose else arms are written for each
-  # clause's type: those fail as they did.
+  # (-22 at the with, AlchemTagged.case_edits).
   def with_unmatched(c: Ctx, s: AlchemJson.J, typ: string, rows: list[tuple[Pat, boolean]], scope: map[string, string]): boolean do
     place = String.split(String.slice(tx(g(s, "Expr"), "Name"), 5, 64), "_")
     numbers = Enum.map(place, fn part ->
@@ -19445,16 +19473,29 @@ defmodule AlchemTyping do
     end)
     # (What the clause takes does not reach the else: its arms and the
     # clause's pattern together leave values out.)
-    taken = case pattern(c, g(s, "Pattern"), typ, scope, scope) do
+    taken = case pattern(c, bound_option(c, s, typ), typ, scope, scope) do
       ok({p, _}) -> some(p)
       error(_) -> none
     end
+    # (A clause with a guard, whose Else is there and empty, may refuse
+    # any value its pattern takes.)
     left = case taken do
-      some(p) -> AlchemJson.null?(g(s, "Else")) and not exhaustive?(c, rows ++ [{p, false}], typ)
-      none -> false
+      some(p) -> not AlchemJson.null?(g(s, "Else")) or not exhaustive?(c, rows ++ [{p, false}], typ)
+      none -> true
     end
-    if not left or length(numbers) != 3 or Enum.at(numbers, 2, -1) != 0 or String.starts_with?(typ, "option[") or holed?(typ) or not concrete?(typ) do false else
-      note(c, Note.tagged(current_source(c), Enum.at(numbers, 0, 0), Enum.at(numbers, 1, 0), "with", -22))
+    show = if taken == none do none else left_show(typ, Map.get(scope, tx(g(s, "Expr"), "Name") <> "#gave", "")) end
+    # (Of a with of several clauses the arm is one for the type of the
+    # clause's value, its number the third: AlchemTagged.with_node, -74.)
+    if not left or length(numbers) != 3 or holed?(typ) or not concrete?(typ) do false else
+      said = case show do
+        some(how) -> ["left", how]
+        none -> ["unsaid", ""]
+      end
+      note(c, Note.tagged(current_source(c), Enum.at(numbers, 0, 0), Enum.at(numbers, 1, 0), Enum.join([Integer.to_string(Enum.at(numbers, 2, 0)) | said] ++ [""], "\u{1F}"), -74))
+      case show do
+        some(how) -> if Enum.at(numbers, 2, -1) != 0 do false else note(c, Note.tagged(current_source(c), Enum.at(numbers, 0, 0), Enum.at(numbers, 1, 0), "with" <> (if how == "" do "" else "\u{1E}" <> how end), -22)) end
+        none -> false
+      end
     end
   end
   # A function whose clauses do not take every value: the compiler is given
@@ -19472,7 +19513,7 @@ defmodule AlchemTyping do
           {ok(l), ok(k)} -> {l, k}
           _ -> {0, 0}
         end
-        note(c, Note.tagged(current_source(c), elem(place, 0), elem(place, 1), Enum.join([kind, plain, Integer.to_string(arity), tx(fun, "Module")], "\u{1E}"), -15))
+        note(c, Note.tagged(current_source(c), elem(place, 0), elem(place, 1), Enum.join([kind, plain, Integer.to_string(arity), tx(fun, "Module")], "\u{1E}") <> shows(Enum.map(its(fun, "Params"), fn p -> tx(p, "Type") end)), -15))
       none -> false
     end
   end

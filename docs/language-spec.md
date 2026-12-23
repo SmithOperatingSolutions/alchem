@@ -127,7 +127,7 @@ _ = rest
 assert(first == 1 and rest == [2,3] and label == "ok")
 ```
 
-A name in a pattern is bound to what it matches, whether or not the name was bound before; a name written twice in the pattern of a `case` arm matches only when both places hold equal values. `_` discards without defining a name. Matching an existing variable uses a pin pattern, described below. Fixed lists match exact lengths. `[a,b | rest]` matches at least two elements, then matches `rest` against the remaining list. Patterns may nest, including in the tail position. Type/tuple-shape mismatches fail compilation. A binding whose literal or list-length pattern fails reports `pattern match failed` at runtime. The subject is evaluated once, and names are introduced only after the whole pattern succeeds. Optional binding type annotations apply to the subject and can type nested empty lists.
+A name in a pattern is bound to what it matches, whether or not the name was bound before; a name written twice in the pattern of a `case` arm matches only when both places hold equal values. `_` discards without defining a name. Matching an existing variable uses a pin pattern, described below. Fixed lists match exact lengths. `[a,b | rest]` matches at least two elements, then matches `rest` against the remaining list. Patterns may nest, including in the tail position. Type/tuple-shape mismatches fail compilation. A binding whose literal or list-length pattern fails at runtime with the value that did not match, `no match of right hand side value:` and the value as `inspect` writes it, as Elixir's `MatchError` does. The subject is evaluated once, and names are introduced only after the whole pattern succeeds. Optional binding type annotations apply to the subject and can type nested empty lists.
 
 ```elixir
 items = [4, 5, 6]
@@ -155,7 +155,7 @@ end
 assert(label == "one")
 ```
 
-The pinned binding must exist before the pattern begins (a name bound earlier in the same pattern cannot be pinned), must have exactly the type at that position, and that type must support equality. Pins work in bindings, `case` arms, and inside list and tuple patterns and the values of map patterns. A pin can fail to match, so it never makes a `case` complete; a repeated identical pin arm is reported as unreachable. A failed pinned binding reports `pattern match failed` at the pattern.
+The pinned binding must exist before the pattern begins (a name bound earlier in the same pattern cannot be pinned), must have exactly the type at that position, and that type must support equality. Pins work in bindings, `case` arms, and inside list and tuple patterns and the values of map patterns. A pin can fail to match, so it never makes a `case` complete; a repeated identical pin arm is reported as unreachable. A failed pinned binding fails as any other, naming the pattern's place.
 
 ## Pipes
 
@@ -318,7 +318,7 @@ Maps are persistent hash tries: `Map.put` copies only the few nodes on the path 
 
 ## Map patterns and guards
 
-Map patterns match a required subset of literal keys; extra subject keys are allowed. Values may contain any nested pattern. `%{}` is irrefutable for a map. Missing required keys or nonmatching values make a case arm fail; in a destructuring assignment they report `pattern match failed`. Pattern keys must be unique literals of the map key type (`duplicate map pattern key`). Map captures obey the same scope rules as other captures.
+Map patterns match a required subset of literal keys; extra subject keys are allowed. Values may contain any nested pattern. `%{}` is irrefutable for a map. Missing required keys or nonmatching values make a case arm fail; in a destructuring assignment they fail with the map, as any binding. Pattern keys must be unique literals of the map key type (`duplicate map pattern key`). Map captures obey the same scope rules as other captures.
 
 ```elixir
 changed = %{"count" => 4, "zero" => 0}
@@ -986,7 +986,7 @@ end
 
 `throw(value)` unwinds to the nearest enclosing `try` with a `catch` arm for the value's type, and is how a loop such as `Enum.each` is left early. The catch arms of one `try` take values of one type, unless each arm writes its own: the type of the values thrown in its body, or the type of the arm's pattern when it is a literal or struct, or a type written in the arm, as in `catch value: integer -> value`. A throw passes through `rescue` arms. One that no `catch` takes fails the process with `uncaught throw`.
 
-`else` arms, after `rescue` and `catch`, match the body's value when nothing was raised or thrown, and their value is the value of the `try`. A failure inside an `else` arm is not rescued by the same `try`; a value that no `else` arm matches fails with `no else clause of this try matched`.
+`else` arms, after `rescue` and `catch`, match the body's value when nothing was raised or thrown, and their value is the value of the `try`. A failure inside an `else` arm is not rescued by the same `try`; a value that no `else` arm matches fails with `no try clause matching:` and the value, as Elixir's `TryClauseError`.
 
 ```elixir
 text = "12 apples"
@@ -1035,7 +1035,7 @@ end
 
 Each clause matches a pattern against an expression; bindings are visible to later clauses and the body. When every clause matches, the body runs. The first value that does not match its pattern ends the `with`:
 
-- **With `else`**, that value is matched against the else arms. The clauses may produce different types; for each clause only the arms whose pattern fits its type apply, in order, and it is a compile error if none can. A value that no applicable arm matches fails at run time with `no case branch matched`.
+- **With `else`**, that value is matched against the else arms. The clauses may produce different types; for each clause only the arms whose pattern fits its type apply, in order, and it is a compile error if none can. A value that no applicable arm matches fails at run time with `no with clause matching:` and the value, as Elixir's `WithClauseError`.
 - **Without `else`**, that value becomes the result, as in Elixir: `with {:ok, a} <- Map.fetch(m, key) do a + 1 end` is `:error` for a missing key. Where the body is a `result`, an `error(reason)` of another `result` with the same reason type fits it, which is what lets `with ok(a) <- f(), ok(b) <- g(a) do ok(a + b) end` chain functions returning different `result` types.
 
 `with` is a statement or a value, like `case`.
