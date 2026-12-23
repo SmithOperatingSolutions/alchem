@@ -2266,6 +2266,18 @@ def verify(compiler, part=None):
             done = subprocess.run([str(runner), 'test', '-jobs', str(threads.count()), 'test'], capture_output=True, text=True, cwd=base / 'kv-tests', env=given, timeout=1800)
             assert done.returncode == 0 and re.search(r'^\d+ tests, 0 failures$', done.stdout, re.M), (done.returncode, done.stdout[-3000:], done.stderr[-1000:])
 
+        def failing():
+            # A test that fails, run with the alchem that counts: what is
+            # told of a failure is the library's work too (Testing._report,
+            # Testing._indented), and no test that passes runs it.
+            where = base / 'failing'
+            where.mkdir()
+            (where / 'failing_test.alc').write_text('defmodule FailingTest do\n  test "one fails" do\n    assert 1 + 1 == 3\n  end\n\n  test "one passes" do\n    assert 1 + 1 == 2\n  end\nend\n')
+            runner, given = suites()
+            done = subprocess.run([str(runner), 'test', 'failing_test.alc'], capture_output=True, text=True, cwd=where, env=given, timeout=600)
+            told = '\n  1) test one fails (FailingTest)\n     failing_test.alc:2\n     failing_test.alc:3:5: assertion failed\n          code:  1 + 1 == 3\n          left:  2\n          right: 3\n       at test one fails (failing_test.alc:3)\n\n'
+            assert done.returncode == 1 and told in done.stdout and re.search(r'^2 tests, 1 failure$', done.stdout, re.M), (done.returncode, done.stdout[-3000:], done.stderr[-1000:])
+
         def programs():
             shutil.copytree(ROOT / 'tests/programs', base / 'programs')
             runner, given = suites()
@@ -2296,7 +2308,7 @@ def verify(compiler, part=None):
         # suites (scripts/verify-quick.py), not in the macOS run of both;
         # so are the gates of library_coverage.gates run.
         compares = part == 'suites'
-        ran = [(lambda i=i: tests(i)) for i in range(len(parts))] + [programs, kv_tests] + ([elixir] if compares else [])
+        ran = [(lambda i=i: tests(i)) for i in range(len(parts))] + [programs, kv_tests, failing] + ([elixir] if compares else [])
         ran += [(lambda i=i: tests(i, True)) for i in range(len(parts) if counts and every else 0)]
         ran += [lambda: elixir(True)] if compares and counts and every else []
         checked = [(lambda path=path: check(path)) for path in alone]
