@@ -3102,7 +3102,17 @@ defmodule AlchemTagged do
       # (Piped into, value |> Map.get(:name): the value is the first
       # argument, from where the pipe starts to its bar.)
       piped = at >= 0 and String.ends_with?(String.trim_trailing(AlchemLexer.part(text, max(at - 80, 0), at)), "|>")
-      from = if piped do piped_from(text, at) else -1 end
+      # (Where the parser noted the pipeline to start, where it did: after
+      # an operator that takes its sides less closely than |> does, x ==
+      # m |> Map.get(:k), after a keyword, else: m |> Map.get(:k), and
+      # after if, the text alone does not say.)
+      # (Within the brackets the pipeline stands in, (m |> map_size()),
+      # which close after the call.)
+      noted_from = case Enum.find(exprs_at(exprs, line, column), fn {l, c, k, _, _, _, _} -> l == line and c == column and k == "call" end) do
+        some({_, _, _, l1, c1, _, _}) -> within_brackets(text, offset(text, starts, l1, c1), ended)
+        none -> -1
+      end
+      from = if piped do (if noted_from >= 0 and noted_from < at do noted_from else piped_from(text, at) end) else -1 end
       bar = if piped and from >= 0 do last_before(text, from, at, "|>", -1) else -1 end
       first = if piped do (if from < 0 or bar < from do {-1, -1} else {from, trimmed_end(text, from, bar)} end) else Enum.at(spans, 0, {-1, -1}) end
       span = fn(i: integer): tuple[integer, integer] do if i == 0 do first else Enum.at(spans, i, {-1, -1}) end end
@@ -3147,6 +3157,11 @@ defmodule AlchemTagged do
   # module's own name before it (as of %{s | x: 1}, struct_edits).
   def struct_written(typ: string, module: string): string do
     if String.starts_with?(typ, module <> ".") do String.slice(typ, byte_size(module) + 1, byte_size(typ) - byte_size(module) - 1) else typ end
+  end
+  # Where what starts at from starts within the brackets that open there
+  # and close after ended.
+  def within_brackets(text: string, from: integer, ended: integer): integer do
+    if from < 0 or from >= ended or AlchemLexer.byte(text, from) != 40 or closing(text, from + 1, 1) <= ended do from else within_brackets(text, blank_end(text, from + 1), ended) end
   end
   # A call written as texts around the spans of the arguments it keeps,
   # in their order: the first text before the first span (where the call
