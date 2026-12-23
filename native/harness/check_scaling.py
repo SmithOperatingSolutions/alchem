@@ -224,9 +224,11 @@ def measured(compiler, counts, nested=False, deeply=False, walked=()):
                 assert (status, said) == (0, b''), (f'fmt --check of what fmt wrote of forms {count} within each other', status, said[:200])
                 taken['fmt of forms within forms'].append(seconds)
         if walked:
-            # The least of three runs of the small one, and of two of the
-            # large one where the first looks too long: the gates beside
-            # this one take from the processor's caches.
+            # The least of three runs of the small one, and of up to three
+            # of the large one where one looks too long: the gates beside
+            # this one take from the processor's caches. (Of two, both
+            # were slowed on a busy runner: 22 times as long, where the
+            # same compiler alone takes 16.)
             def branched(count):
                 (Path(top) / 'branches.alc').write_text(branches(count))
                 status, said, seconds, _ = run('check', 'branches.alc')
@@ -234,7 +236,10 @@ def measured(compiler, counts, nested=False, deeply=False, walked=()):
                 return seconds
             small = min(branched(100) for _ in range(3))
             large = branched(1000)
-            taken['branches'] = (small, large if large < BRANCHES_TIMES * small else min(large, branched(1000)))
+            for _ in range(2):
+                if large >= BRANCHES_TIMES * small:
+                    large = min(large, branched(1000))
+            taken['branches'] = (small, large)
             # Each round reads the file once (AlchemJson.mark).
             taken['rounds of empties'] = []
             for count in (2, 6):
