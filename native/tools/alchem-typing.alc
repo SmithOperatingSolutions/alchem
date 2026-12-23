@@ -3160,7 +3160,9 @@ defmodule AlchemTyping do
   # an atom, which may be nil the atom, is none for it (Kernel._held_atom),
   # as Elixir has one nil.
   def held(c: Ctx, e: AlchemJson.J, t: string): boolean do
-    present(c, e, if t == "atom" and not (tx(e, "Kind") == "literal" and atom_written(e) != "nil") do "Kernel._held_atom" else "some" end)
+    # (One of several plain types that is the atom nil is nil,
+    # Kernel._switch_or_none, as an atom that is nil is.)
+    present(c, e, if t == "Binary.switch" do "Kernel._switch_or_none" else (if t == "atom" and not (tx(e, "Kind") == "literal" and atom_written(e) != "nil") do "Kernel._held_atom" else "some" end) end)
   end
   def present(c: Ctx, e: AlchemJson.J, f: string): boolean do
     # (A field read that starts where others do, x.l of x.l.v: how many
@@ -3460,7 +3462,9 @@ defmodule AlchemTyping do
   end
   def present_switch(c: Ctx, e: AlchemJson.J, t: string, want: string): boolean do
     case held_type(t) do
-      some(p) -> want == "Binary.switch" and p in ["string", "integer", "float", "boolean", "atom"] and present(c, e, "Kernel._present") and present(c, e, "Binary.Switch__tagged.__" <> p <> "__1")
+      # (nil is the atom it is in Elixir, one more of the several: in no
+      # list that does not hold it. It was refused when run, Kernel._present.)
+      some(p) -> want == "Binary.switch" and p in ["string", "integer", "float", "boolean", "atom"] and present(c, e, "Kernel._nil_switch_" <> p)
       none -> false
     end
   end
@@ -6512,9 +6516,19 @@ defmodule AlchemTyping do
   end
   def keyed_map(c: Ctx, e: AlchemJson.J, v: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     if String.starts_with?(v, "option[") do typed(v, f) else
-      note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), tx(e, "Kind"), -68))
+      note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), tx(e, "Kind") <> nil_read(v), -68))
       typed("option[" <> v <> "]", f)
     end
+  end
+  # opts[:key] and m[key] of atoms, or of values of several plain types,
+  # one of which is nil: the nil that is held is nil as where there is no
+  # such key, as Keyword.get's and Map.get's is (library_called), so that a
+  # nil pattern, == nil and is_nil find it. case opts[:mode] do nil -> ...
+  # of [level: :high, mode: nil] took the arm after it.
+  # (Said with the note, after U+001F: the function that makes it so stands
+  # within whatever else is written around the read, AlchemTagged.keyed_made.)
+  def nil_read(v: string): string do
+    if v == "atom" do "\u{1F}Kernel._nil_none" else (if v == "Binary.switch" do "\u{1F}Kernel._switch_nil_none" else "" end) end
   end
   def index(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     case ex(c, g(e, "Left"), scope, "", false, f) do
@@ -6536,7 +6550,7 @@ defmodule AlchemTyping do
           none -> ""
         end
         if keyed != "" do
-          note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), tx(e, "Kind"), -67))
+          note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), tx(e, "Kind") <> nil_read(keyed), -67))
           typed("option[" <> keyed <> "]", next)
         else
         # (m[k] of a record with a key not written: record_read.)
@@ -13096,7 +13110,16 @@ defmodule AlchemTyping do
           # atoms holds is the nil of a value that is not there, as Elixir
           # has one nil, Kernel._nil_none.)
           # (Not a fetch's, which is given as {:ok, value} or :error.)
-          if result == "option[atom]" and entry.result != result and String.starts_with?(entry.result, "option[") and tx(e, "Kind") == "call" and not String.starts_with?(entry.name, "Kernel._") and not fetch?(entry.name) and not calendar?(entry.name) do present(c, e, "Kernel._nil_none") end
+          # (And one of several plain types, Keyword.get(opts, :c) of
+          # [a: 1, b: "x", c: nil] and List.last of such a list: the nil
+          # held as the atom among the several is nil as where there is
+          # none, Kernel._switch_nil_none, so that == nil, is_nil and a
+          # nil pattern find it. They found none but a missing key, and
+          # opts[:c] == nil was false.)
+          if result in ["option[atom]", "option[Binary.switch]"] and entry.result != result and String.starts_with?(entry.result, "option[") and tx(e, "Kind") == "call" and not String.starts_with?(entry.name, "Kernel._") and not fetch?(entry.name) and not calendar?(entry.name) do present(c, e, if result == "option[atom]" do "Kernel._nil_none" else "Kernel._switch_nil_none" end) end
+          # (And the value Keyword.pop, Map.pop and List.pop_at give with
+          # what is left: {value, rest}.)
+          if (String.starts_with?(result, "tuple[option[atom],") or String.starts_with?(result, "tuple[option[Binary.switch],")) and String.starts_with?(entry.result, "tuple[option[") and tx(e, "Kind") == "call" and not String.starts_with?(entry.name, "Kernel._") do present(c, e, if String.starts_with?(result, "tuple[option[atom],") do "Kernel._popped_nil_none" else "Kernel._popped_switch_nil_none" end) end
           # A keyword list may be empty or hold a callback whose type
           # comes from the result. Write its KeyError once that type is known.
           if entry.name in ["Keyword.fetch!", "Keyword.validate!", "Keyword.pop!", "Keyword.replace!", "Keyword.update!", "Keyword.get_and_update!"] do fetch_typed(c, e, instantiate(hd(entry.params), vars, b), "atom") end
