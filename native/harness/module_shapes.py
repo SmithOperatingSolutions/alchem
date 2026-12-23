@@ -194,6 +194,11 @@ defmodule Shapes.CaseTest do
     @tag "second"
     test "of the other" do
       assert_raise ArgumentError, fn -> raise ArgumentError end
+      send(self(), {:done, 1})
+      IO.inspect(assert_receive({:done, _}, 100))
+      assert elem(assert_received({:done, _}), 1) == 1
+      n = {refute_receive({:gone, _}, 10), [refute_received(:gone)]}
+      assert n == {false, [false]}
     end
   end
 

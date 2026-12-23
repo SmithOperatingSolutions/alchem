@@ -289,6 +289,35 @@ def shapes(alchem, base):
     print(f'{len(texts)} modules stay as mix format writes them, declarations and comments in their order', flush=True)
 
 
+# How many of the repository's scripts alchem fmt writes as mix format does,
+# to the byte: only ever grows.
+SCRIPTS_AS_MIX = 562
+
+
+def scripts_as_mix(alchem, base):
+    """Each script of the repository, formatted, against what mix format makes
+    of it: what is written as mix format writes it stays so."""
+    listed = subprocess.run(['git', 'ls-files', '*.exs'], cwd=formatted.REPOSITORY, check=True, capture_output=True, text=True).stdout.split()
+    folders = {name: base / 'as_mix' / name for name in ('given', 'made')}
+    for name, folder in folders.items():
+        folder.mkdir(parents=True)
+        for path in listed:
+            shutil.copy(formatted.REPOSITORY / path, folder / path.replace('/', '__'))
+
+    def format_one(path):
+        done = subprocess.run([str(alchem), 'fmt', str(path)], capture_output=True, text=True, timeout=60)
+        if done.returncode:
+            path.write_text('refused')
+
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(format_one, sorted(folders['made'].iterdir())))
+    said = subprocess.run(['elixir', ROOT / 'scripts/nested-forms.exs', folders['given'], folders['made']], check=True, capture_output=True, text=True, timeout=600).stdout
+    told = dict(line.split() for line in said.splitlines())
+    others = sorted(case for case, one in told.items() if one != 'mix')
+    assert len(told) == len(listed) and len(told) - len(others) >= SCRIPTS_AS_MIX, (len(told) - len(others), others)
+    print(f'{len(told) - len(others)} of {len(told)} scripts are written as mix format writes them', flush=True)
+
+
 def nested(alchem, compiler, base):
     """Each form within each other: formatted, Elixir reads the same program,
     a second pass changes nothing, and what Elixir would read otherwise
@@ -368,6 +397,7 @@ def main():
         alchem_trees(alchem, args.compiler.resolve(), base)
         typed_functions(alchem, base)
         shapes(alchem, base)
+        scripts_as_mix(alchem, base)
         nested(alchem, args.compiler.resolve(), base)
         if not args.trees_and_elixir:
             paths = formatted.programs(True)
