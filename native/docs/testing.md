@@ -324,12 +324,10 @@ python3 harness/check_format.py build/dev/alchem --compiler build/dev/A2
   format to identical bytes it runs one independent second pass on those
   bytes, and compares every original tree with the resulting tree: for one
   in four of them on pull requests, and for all on nightly and manual runs.
-- The `fixtures` gate formats a sample of the repository programs on pull
-  requests, one in eight, and requires `alchem fmt --check` to accept the
-  first pass; it runs one in 54 of the paired programs formatted. On
-  nightly and manual runs it does so with all of them. The historical
-  exception list
-  in `harness/formatted-known.tsv` may only shrink.
+- The `fixtures` gate formats a sample of the repository programs, one in
+  eight, and requires `alchem fmt --check` to accept the first pass; it
+  runs one in 54 of the paired programs formatted. The historical exception
+  list in `harness/formatted-known.tsv` may only shrink.
 - The **Formatter round trips** job runs for changes to the front end,
   the programs of the corpus, formatter checks or native workflow, and on
   nightly and manual runs. It formats the whole corpus, requires
@@ -337,9 +335,8 @@ python3 harness/check_format.py build/dev/alchem --compiler build/dev/A2
   before and after, and uses Elixir's parser independently on every paired script.
   Position and spelling metadata and equivalent parser expansions are
   normalized. Keep operator spellings that change behaviour distinct.
-- On these pull requests the job also runs the full set of formatted
-  programs supported by Alchem against the recorded answers. On nightly
-  and manual runs `fixtures` performs that work. Elixir executes each
+- The job also runs the full set of formatted programs supported by Alchem
+  against the recorded answers. Elixir executes each
   changed script both ways on the same host. The separate Elixir job
   checks the originals against their recordings.
 

@@ -1,7 +1,7 @@
 """Full formatter checks for front-end changes and scheduled builds.
 
 Run from native with python3 harness/check_format.py build/dev/alchem.
-The nightly fixtures gate already runs all the formatted Alchem programs.
+The gate fixtures checks a sample of the same (harness/formatted.py).
 """
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
