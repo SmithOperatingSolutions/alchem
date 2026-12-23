@@ -1695,6 +1695,36 @@ def verify(compiler, part=None):
             _, done = program('differing', 'defmodule M do\n  def main() do\n    a = {1, 2}\n    b = {1, "x"}\n    c = 5\n    IO.inspect({a == b, a != b, c == "five"})\n  end\nend\n', ['run'], None)
             assert (done.returncode, done.stdout) == (0, '{false, true, false}\n'), done
 
+        def refused_option_atoms():
+            # :none and {:some, x} where a value that may be nil is expected
+            # or matched: an atom and a tuple like any other. They were
+            # taken for the two ways a value that may be nil is held, so
+            # :none was written as nil and {:some, 5} as 5, and a pattern
+            # of them took nil and the value: a wrong answer and no message.
+            # Where they stand beside the value in a list, a tuple or an
+            # arm they are themselves now (tests/elixir/option_atoms);
+            # where a name is bound to the value or to them, or the value
+            # is compared or matched with them, it is refused as it is for
+            # any other atom or tuple.
+            head = 'defmodule Main do\n  def text(n), do: Map.get(%{1 => "x"}, n)\n  def count(n), do: Map.get(%{1 => 5}, n)\n  def shown(v), do: if(v == nil, do: "nil", else: inspect(v))\n'
+            for name, extra, body, said in [
+                    ('text_case_named_none', '', 'r =\n      case n do\n        1 -> "x"\n        2 -> nil\n        _ -> :none\n      end\n\n    r', 'm.alc:11:14: expected option[string], found atom'),
+                    ('text_with_named_none', '', 'r = with v when is_binary(v) <- text(n), do: v, else: (_ -> :none)\n    r', 'm.alc:7:65: expected option[string], found atom'),
+                    ('text_equal_none', '', 'text(n) == :none', 'm.alc:7:16: expected option[string], found atom'),
+                    ('text_not_equal_none', '', 'text(n) != :none', 'm.alc:7:16: expected option[string], found atom'),
+                    ('count_case_named_some_t', '', 'r =\n      case n do\n        1 -> 5\n        2 -> nil\n        _ -> {:some, 5}\n      end\n\n    r', 'm.alc:11:14: expected option[integer], found tuple[atom,integer]'),
+                    ('count_with_named_some_t', '', 'r = with v when is_integer(v) <- count(n), do: v, else: (_ -> {:some, 5})\n    r', 'm.alc:7:67: expected option[integer], found tuple[atom,integer]'),
+                    ('count_equal_some_t', '', 'count(n) == {:some, 5}', 'm.alc:7:17: expected option[integer], found tuple[atom,integer]'),
+                    ('pattern_with_clause_none', '', 'with :none <- text(n), do: "took it"', 'm.alc:7:10: pattern type does not match option[string]'),
+                    ('pattern_guard_none', '', 'case text(n) do\n      v when v == :none -> "took it"\n      _ -> "other"\n    end', 'm.alc:8:19: expected option[string], found atom'),
+                    ('pattern_match_some_p', '', 'try do\n      {:some, v} = text(n)\n      "took " <> inspect(v)\n    rescue\n      MatchError -> "no match"\n    end', 'm.alc:8:7: tuple pattern arity/type mismatch'),
+                    ('pattern_case_first_none', '', 'case text(n) do\n      :none -> "took it"\n      nil -> "nil"\n      v -> v\n    end', 'm.alc:8:7: pattern type does not match string'),
+                    ('pattern_clause_none', '  def pick(:none), do: "took it"\n  def pick(nil), do: "nil"\n  def pick(v), do: v\n', 'pick(text(n))', 'm.alc:7:20: expected string, found atom'),
+                    ('pattern_case_only_some_p', '', 'case text(n) do\n      {:some, v} -> "took " <> inspect(v)\n      _ -> "other"\n    end', 'm.alc:8:7: tuple pattern arity/type mismatch')]:
+                source = head + extra + '\n  def go(n) do\n    ' + body + '\n  end\n\n  def main() do\n    IO.inspect(go(1))\n    IO.inspect(go(2))\n    IO.inspect(go(3))\n  end\nend\n'
+                _, done = program('refused-option_atoms_' + name, source, ['check'], None)
+                assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+
         def refused_defaults():
             # A default that is no constant is given by a clause of fewer
             # parameters (default_arguments_test); it sees no parameter, as
@@ -2237,7 +2267,7 @@ def verify(compiler, part=None):
         checked = [(lambda path=path: check(path)) for path in alone]
         checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_docs, kept_texts, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_dotted, refused_silent, refused_not_lists, refused_indexed, refused_big, kept_nil, refused_atom_names, refused_shared, refused_builtins, refused_raised, refused_fetch_mixed, refused_fetch_apart, together, regexes, flunk_marks, fetched, kv, written_keys]
         checked += [refused_tuples]
-        checked += [refused_apart, refused_defaults, refused_calendar]
+        checked += [refused_apart, refused_option_atoms, refused_defaults, refused_calendar]
         checked += [refused_unwritten, refused_signed, refused_asked, refused_scripts, refused_doctested, refused_unnamed, imports_within, refused_requires, said_as_json, checked_directories, refused_callers, doctests, placed_modules]
 
         # alchem fmt over the repository's own programs
