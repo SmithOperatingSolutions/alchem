@@ -1,0 +1,97 @@
+defmodule CalledWhereWrittenTest do
+  @moduletag area: "Functions"
+
+  describe "a function called where it is written, its value not taken" do
+    test "with no argument, with two, and written over lines" do
+      {:ok, ag} = Agent.start(fn -> [] end)
+      (fn -> put(ag, 1) end).()
+      (fn x, y -> put(ag, x + y) end).(2, 3)
+      (fn x ->
+        put(ag, x)
+        put(ag, x * 2)
+      end).(4)
+      assert(held(ag) == [8, 4, 5, 1])
+    end
+
+    test "in an if of one line and of several, and in the arm of a case and of a cond" do
+      {:ok, ag} = Agent.start(fn -> [] end)
+      n = length(held(ag))
+      if n == 0 do (fn -> put(ag, 1) end).() end
+      if n == 0 do
+        (fn -> put(ag, 2) end).()
+      end
+      case n do
+        0 -> (fn -> put(ag, 3) end).()
+        _ -> :no
+      end
+      cond do
+        n == 5 -> (fn -> put(ag, 4) end).()
+        true -> (fn -> put(ag, 5) end).()
+      end
+      assert(held(ag) == [5, 3, 2, 1])
+    end
+
+    test "in an fn given to Enum.each, in a for and in a try" do
+      {:ok, ag} = Agent.start(fn -> [] end)
+      Enum.each([1, 2], fn x -> (fn y -> put(ag, y * 10) end).(x) end)
+      for x <- [3, 4] do
+        (fn y -> put(ag, y * 10) end).(x)
+      end
+      try do
+        (fn -> put(ag, 50) end).()
+      rescue
+        _ -> :no
+      end
+      assert(held(ag) == [50, 40, 30, 20, 10])
+    end
+
+    test "one held by a name in parentheses, and one an if chooses" do
+      {:ok, ag} = Agent.start(fn -> [] end)
+      n = length(held(ag))
+      first = fn -> put(ag, 1) end
+      second = fn -> put(ag, 2) end
+      (first).()
+      (if n == 0 do second else first end).()
+      (if n == 5 do second else first end).()
+      assert(held(ag) == [1, 2, 1])
+    end
+
+    test "one written with &, and what a function gives called in its turn" do
+      {:ok, ag} = Agent.start(fn -> [] end)
+      (&put(ag, &1)).(1)
+      (&put/2).(ag, 2)
+      (fn -> fn x -> put(ag, x) end end).().(3)
+      assert(held(ag) == [3, 2, 1])
+    end
+
+    test "twice on a line, and one that gives a value nothing takes" do
+      {:ok, ag} = Agent.start(fn -> [] end)
+      (fn -> put(ag, 1) end).(); (fn -> put(ag, 2) end).()
+      (fn -> length(held(ag)) + 5 end).()
+      assert(held(ag) == [2, 1])
+    end
+  end
+
+  describe "a function called where it is written, its value taken" do
+    test "bound, given to a function, in a list and in a text" do
+      r = (fn x -> x + 5 end).(1)
+      assert(r == 6)
+      assert(Integer.to_string((fn -> 7 end).()) == "7")
+      assert([(fn -> 8 end).(), 9] == [8, 9])
+      assert("#{(fn -> 10 end).()}" == "10")
+    end
+
+    test "written with &, and called twice" do
+      assert((&(&1 + 5)).(1) == 6)
+      assert((fn -> fn x -> x + 1 end end).().(5) == 6)
+    end
+  end
+
+  defp put(ag, x) do
+    Agent.update(ag, fn s -> [x | s] end)
+  end
+
+  defp held(ag) do
+    Agent.get(ag, fn s -> s end)
+  end
+end
