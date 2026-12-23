@@ -61,7 +61,8 @@ by `Process._close` as `main` returns or fails), 136 the monitors
 atoms the program has made (`Kernel._atom_made`), 192 what `Enum.random`
 and the like draw from (`Enum.o_draw`: 0 until the first, then the state of
 a xorshift generator, of `ALCHEM_SEED` or the system's source), 512 small
-results, 496 the table of the CRC-32 (`Sys.crc`), 1024 a stat record, 4096 a buffer of 12288 bytes.
+results, 448 and 456 the pipes to alchem's watcher, 464 whether its job stays, and 640 to 767 the words
+of its calls (`tools/alchem-runs.alc`; in no other program), 496 the table of the CRC-32 (`Sys.crc`), 1024 a stat record, 4096 a buffer of 12288 bytes.
 
 ### The environment
 

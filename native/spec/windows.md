@@ -179,6 +179,16 @@ The calls made so far:
   there; `kill` with SIGKILL is `TerminateProcess` (exit code 1, as Go's
   `Process.Kill`), and Windows has no other signal to send. `pipe2` is an
   anonymous pipe of 1 MiB.
+- **Ending with it.** `alchem.exe` puts itself in a job object with
+  `KILL_ON_JOB_CLOSE` before it starts a program (pseudo call 1000110,
+  `sys_join`): the job's one handle is this process's, so however it ends
+  Windows ends the programs, and theirs. A program may leave the job by
+  its own flag (`BREAKAWAY_OK`). At the end of a command the limit is taken
+  off, so what a program left to go on goes on, but not after Ctrl+C or
+  Ctrl+Break, which some programs (`ping`) do not end by. While a program runs
+  Ctrl+C, Ctrl+Break and the closing of the console are kept (1000111,
+  `sys_console`: `SetConsoleCtrlHandler`): each program of the console gets
+  them itself, and alchem ends after its own does (`0xC000013A`).
 - **Finding it** is Go's `exec.LookPath` for Windows (`Sys._wwhich`):
   `PATHEXT`, the working directory first and refused when it is what is
   found (`ErrDot`), `filepath.SplitList`'s quotes, and `executable file
