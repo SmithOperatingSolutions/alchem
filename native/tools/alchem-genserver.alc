@@ -415,17 +415,18 @@ defmodule AlchemGenServer do
       "      none -> raise(\"no process: " <> module <> " is not started under its name\")", "    end", "  end",
       # A server started with name: :name or {:global, :name}, found by it.
       "  def __named_as(n: atom): " <> server <> " do", "    found: option[" <> server <> "] = Server.whereis(n)", "    case found do", "      some(made) -> made",
-      "      none -> raise(\"no process: nothing is registered under \" <> inspect(n))", "    end", "  end",
+      "      none -> raise(Server.absent(n, \"" <> module <> "\"))", "    end", "  end",
       # A server started with name: {:via, Registry, {registry, key}}: under
       # a name made of the registry's and the key, and in the registry
-      # under the key; a call given the via tuple finds it so.
-      "  def __start_via(arg: " <> s.arg <> ", via: tuple[atom, atom, tuple[atom, k]], link: boolean): " <> library(classic, "on_start") <> "[" <> server <> "] do",
-      "    {_, _, {registry, key}} = via", "    holder: option[" <> server <> "] = Registry.via_server(registry, key)", "    case holder do",
+      # under the key, of the type kind says, as one of this module; a call
+      # given the via tuple finds it so.
+      "  def __start_via(arg: " <> s.arg <> ", via: tuple[atom, atom, tuple[atom, k]], kind: string, link: boolean): " <> library(classic, "on_start") <> "[" <> server <> "] do",
+      "    {_, _, {registry, key}} = via", "    holder: option[" <> server <> "] = Registry.via_server(registry, key, kind, \"" <> module <> "\")", "    case holder do",
       "      some(found) -> " <> start.("error", [failed.("already_started", ["found"])]), "      none ->", "        started = __start(arg, none, link)", "        case started do",
-      "          " <> start.("ok", ["made"]) <> " ->", "            Registry.via_register(registry, key, made)", "            started", "          _ -> started", "        end", "    end", "  end",
-      "  def __via(via: tuple[atom, atom, tuple[atom, k]]): " <> server <> " do", "    {_, _, {registry, key}} = via",
-      "    found: option[" <> server <> "] = Registry.via_server(registry, key)", "    case found do", "      some(made) -> made",
-      "      none -> raise(\"no process: nothing is registered under that key in \" <> Atom.to_string(registry))", "    end", "  end"] ++ child_spec(classic, module, s.start, ":worker") ++ (if classic do [] else ["end"] end)
+      "          " <> start.("ok", ["made"]) <> " ->", "            Registry.via_register(registry, key, made, kind, \"" <> module <> "\")", "            started", "          _ -> started", "        end", "    end", "  end",
+      "  def __where(via: tuple[atom, atom, tuple[atom, k]], kind: string): option[" <> server <> "] do", "    {_, _, {registry, key}} = via", "    Registry.via_server(registry, key, kind, \"" <> module <> "\")", "  end",
+      "  def __via(via: tuple[atom, atom, tuple[atom, k]], kind: string): " <> server <> " do", "    found: option[" <> server <> "] = __where(via, kind)", "    case found do", "      some(made) -> made",
+      "      none -> raise(\"no process: nothing is registered under that key in \" <> Atom.to_string(elem(elem(via, 2), 0)))", "    end", "  end"] ++ child_spec(classic, module, s.start, ":worker") ++ (if classic do [] else ["end"] end)
     Enum.join(types ++ handler ++ calling ++ running ++ client, "\n") <> "\n"
   end
   # The type start_link/1 takes, where the module defines it and no
@@ -761,12 +762,12 @@ defmodule AlchemGenServer do
       giving.("def __probe_none(): atom", ":ok") ++ giving.("def __probe_state(state)", ":ok") ++ giving.("def __probe_next(state, next)", ":ok") ++
       giving.("def __probe_reply(reply, state)", ":ok") ++ giving.("def __probe_reply_next(reply, state, next)", ":ok") ++
       ["  def __start(arg, name: option[atom], link: boolean): GenServer.on_start[server] do", "    init(arg)", "    raise(\"probe\")", "  end",
-       "  def __start_via(arg, via, link: boolean): GenServer.on_start[server] do", "    init(arg)", "    raise(\"probe\")", "  end"] ++
+       "  def __start_via(arg, via, kind: string, link: boolean): GenServer.on_start[server] do", "    init(arg)", "    raise(\"probe\")", "  end"] ++
       raising.("def __call(server: server, request: q, timeout: integer): " <> reply) ++ raising.("def __multi_call(server: server, request: q): tuple[list[tuple[atom, " <> reply <> "]], list[atom]]") ++
       giving.("def __cast(server: server, request: q): atom", ":ok") ++ giving.("def __abcast(server: server, request: q): atom", ":abcast") ++
       giving.("def __send(server: server, message: q): q", "message") ++ giving.("def __send_after(server: server, message: q, time: integer): integer", "time") ++
       giving.("def __stop(server: server, reason: GenServer.reason, timeout: integer): atom", ":ok") ++ raising.("def __whereis(): option[server]") ++ raising.("def __named(): server") ++
-      raising.("def __named_as(n: atom): server") ++ raising.("def __of(p: pid[tuple[]]): server") ++ raising.("def __via(via: tuple[atom, atom, tuple[atom, k]]): server") ++ raising.("defp self(): server") ++
+      raising.("def __named_as(n: atom): server") ++ raising.("def __of(p: pid[tuple[]]): server") ++ raising.("def __via(via: tuple[atom, atom, tuple[atom, k]], kind: string): server") ++ raising.("def __where(via: tuple[atom, atom, tuple[atom, k]], kind: string): option[server]") ++ raising.("defp self(): server") ++
       raising.("defp __probe_from(): " <> caller) ++ drivers ++ child ++ ["end"]
     Enum.join(lines, "\n") <> "\n"
   end

@@ -153,6 +153,20 @@ stores, just before the call, the address of the type as a string of its
 bytes at R14-48 (0 when the type is not settled there); the library
 compares such strings and builds zero values from them (`Process._zero`).
 
+**What a name stands for.** An agent, a registry and its metadata are
+found by a name, and what they hold is then of the type the reader says.
+Before the calls listed in `ac_agent_rows` and `ac_registry_rows` the same
+word gets the type as text (`ac_worded`: `map[string,integer]`, a registry's
+keys and values on a line each), which the library keeps with the state, or
+with each entry of a registry, and compares at each use (`Agent._used`,
+`Registry._value_as`; a registry's key of another type than the caller's is
+one it has not, `Registry._keyed`). An agent started
+with `[]` or `%{}` holds a value of many types: the first function that
+takes it settles which (`Process._fits` looks at the value). A type that is
+the calling function's variable is told by nothing at run time, so the
+checker refuses it there (`shared_problem`). An agent of no name is reached
+only by what its start gave, which has the type: it is not looked at.
+
 **Two things of function values came with this**, since examples of these
 modules need them: several parameters of a `fn` may be `_` (`fn key, _, _ ->
 ... end`), and a `fn` whose every way out raises has the result `tuple[]`,

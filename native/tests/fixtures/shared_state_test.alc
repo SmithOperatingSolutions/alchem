@@ -1,0 +1,253 @@
+defmodule SharedStateTest do
+  @moduletag area: "Agent"
+
+  # What an agent or a registry holds is found by its name, and each
+  # function that reads it says the type it takes it as. The type is kept
+  # with the state: a function that says another fails, naming both.
+  struct Seat do
+    row: integer = 0
+  end
+
+  struct Table do
+    row: integer = 0
+  end
+
+  def counter(name: atom): atom do
+    Agent.start_link(fn -> 12345 end, name: name)
+    :ok
+  end
+
+  def pair(name: atom): atom do
+    Agent.start_link(fn -> {[], 0} end, name: name)
+    :ok
+  end
+
+  def filled(name: atom): atom do
+    Agent.start_link(fn -> {[1], 0} end, name: name)
+    :ok
+  end
+
+  def seated(name: atom): atom do
+    Agent.start_link(fn -> %Seat{row: 3} end, name: name)
+    :ok
+  end
+
+  def as_text(name: atom): string do Agent.get(name, fn(s: string): string do s end) end
+  def as_count(name: atom): integer do Agent.get(name, fn(n: integer): integer do n end) end
+
+  def held(registry: atom, key: string): list[string] do
+    found: list[tuple[pid[tuple[]], string]] = Registry.lookup(registry, key)
+    Enum.map(found, fn {_, value} -> value end)
+  end
+
+  # Each of Registry's functions, taking the value under key as a string.
+  def as_texts(registry: atom, key: string, what: atom): integer do
+    case what do
+      :lookup -> length(held(registry, key))
+      :register ->
+        Registry.register(registry, key, "text")
+        1
+      :count_match -> Registry.count_match(registry, key, fn(v: string): boolean do v == "x" end)
+      :match -> length(Registry.match(registry, key, fn(v: string): boolean do v == "x" end))
+      :unregister_match ->
+        Registry.unregister_match(registry, key, fn(v: string): boolean do v == "x" end)
+        1
+      :update_value ->
+        Registry.update_value(registry, key, fn(v: string): string do v <> "x" end)
+        1
+      _ -> Registry.count_select(registry, fn(k: string, _: pid[tuple[]], v: string): boolean do k == v end)
+    end
+  end
+
+  def seats_of(registry: atom, key: string): list[integer] do
+    found: list[tuple[pid[tuple[]], integer]] = Registry.lookup(registry, key)
+    Enum.map(found, fn {_, value} -> value end)
+  end
+
+  def numbers_of(registry: atom): list[integer] do
+    keys: list[integer] = Registry.keys(registry, self())
+    keys
+  end
+
+  def seats(registry: atom): atom do
+    Registry.start_link(keys: :unique, name: registry)
+    :ok
+  end
+
+  def seat(registry: atom, key: string, value: integer): atom do
+    Registry.register(registry, key, value)
+    :ok
+  end
+
+  describe "an agent found by its name" do
+    test "each function takes the state as the type it was started with" do
+      counter(:shared_right)
+      assert(as_count(:shared_right) == 12345)
+      Agent.update(:shared_right, fn(n: integer): integer do n + 1 end)
+      Agent.cast(:shared_right, fn(n: integer): integer do n + 1 end)
+      assert(Agent.get_and_update(:shared_right, fn(n: integer): tuple[integer, integer] do {n, 0} end) == 12347)
+      assert(as_count(:shared_right) == 0)
+    end
+
+    test "a function that takes it as another type fails, and names both" do
+      counter(:shared_wrong)
+      wrong = "the agent :shared_wrong holds a state of type integer, and this call takes it as one of type string"
+      assert_raise(wrong, fn -> as_text(:shared_wrong) end)
+      assert_raise(wrong, fn -> Agent.update(:shared_wrong, fn(s: string): string do s <> "x" end) end)
+      assert_raise(wrong, fn -> Agent.cast(:shared_wrong, fn(s: string): string do s <> "x" end) end)
+      assert_raise(wrong, fn -> Agent.get_and_update(:shared_wrong, fn(s: string): tuple[string, string] do {s, s} end) end)
+      assert(as_count(:shared_wrong) == 12345)
+    end
+
+    test "an agent started again under a name is of its own type" do
+      {:ok, first} = Agent.start(fn -> 1 end, [name: :shared_again])
+      assert(as_count(:shared_again) == 1)
+      Agent.stop(first)
+      Agent.start(fn -> "one" end, [name: :shared_again])
+      assert(as_text(:shared_again) == "one")
+      assert_raise("holds a state of type string, and this call takes it as one of type integer", fn -> as_count(:shared_again) end)
+    end
+
+    test "an agent started with nothing in it is of the type its first use says" do
+      Agent.start_link(fn -> %{} end, [name: :shared_map])
+      Agent.update(:shared_map, fn(m: map[string, integer]): map[string, integer] do Map.put(m, "a", 1) end)
+      assert(Agent.get(:shared_map, fn(m: map[string, integer]): integer do Map.get(m, "a", 0) end) == 1)
+      assert_raise("of type map[string,integer], and this call takes it as one of type map[string,string]", fn ->
+        Agent.get(:shared_map, fn(m: map[string, string]): integer do map_size(m) end)
+      end)
+      pair(:shared_pair)
+      Agent.update(:shared_pair, fn(p: tuple[list[string], integer]): tuple[list[string], integer] do {["a" | elem(p, 0)], elem(p, 1) + 1} end)
+      assert(Agent.get(:shared_pair, fn(p: tuple[list[string], integer]): list[string] do elem(p, 0) end) == ["a"])
+      assert_raise("this call takes it as one of type tuple[list[integer],integer]", fn ->
+        Agent.get(:shared_pair, fn(p: tuple[list[integer], integer]): list[integer] do elem(p, 0) end)
+      end)
+    end
+
+    test "a state that holds something is of no other type, whatever part differs" do
+      filled(:shared_full)
+      assert_raise("of type tuple[list[integer],integer], and this call takes it as one of type tuple[list[string],integer]", fn ->
+        Agent.get(:shared_full, fn(p: tuple[list[string], integer]): integer do elem(p, 1) end)
+      end)
+    end
+
+    test "two structs of the same fields are two types" do
+      seated(:shared_seat)
+      assert(Agent.get(:shared_seat, fn(s: Seat): integer do s.row end) == 3)
+      assert_raise("of type SharedStateTest.Seat, and this call takes it as one of type SharedStateTest.Table", fn ->
+        Agent.get(:shared_seat, fn(t: Table): integer do t.row end)
+      end)
+    end
+
+    test "an agent of no name is reached by what start gave alone" do
+      {:ok, agent} = Agent.start_link(fn -> [] end)
+      Agent.update(agent, fn list -> [1 | list] end)
+      assert(Agent.get(agent, fn list -> list end) == [1])
+    end
+  end
+
+  describe "a registry found by its name" do
+    test "each function takes its entries as the types they were registered with" do
+      seats(:shared_seats)
+      seat(:shared_seats, "a", 42)
+      entries: list[tuple[pid[tuple[]], integer]] = Registry.lookup(:shared_seats, "a")
+      assert(Enum.map(entries, fn {_, value} -> value end) == [42])
+      assert(Registry.count_match(:shared_seats, "a", fn(v: integer): boolean do v > 41 end) == 1)
+    end
+
+    test "a function that takes a value as another type fails, and names both" do
+      seats(:shared_others)
+      seat(:shared_others, "a", 42)
+      wrong = "the registry holds a value of type integer under that key, and this call takes it as one of type string"
+      Enum.each([:lookup, :count_match, :match, :count_select], fn what ->
+        assert_raise(wrong, fn -> as_texts(:shared_others, "a", what) end)
+      end)
+      # (Those that take the caller's own entries alone, in the process
+      # assert_raise runs its function in.)
+      seats(:shared_own)
+      Enum.each([:unregister_match, :update_value], fn what ->
+        assert_raise(wrong, fn ->
+          seat(:shared_own, "mine", 42)
+          as_texts(:shared_own, "mine", what)
+        end)
+      end)
+      assert(Registry.count(:shared_others) == 1)
+    end
+
+    test "a key that is not there has no value to take" do
+      seats(:shared_absent)
+      seat(:shared_absent, "a", 42)
+      Enum.each([:lookup, :count_match, :match], fn what -> assert(as_texts(:shared_absent, "b", what) == 0) end)
+      assert(Registry.unregister(:shared_absent, 5) == :ok)
+      assert(Registry.count(:shared_absent) == 1)
+    end
+
+    test "values of two types stand under keys of their own" do
+      seats(:shared_both)
+      seat(:shared_both, "a", 1)
+      as_texts(:shared_both, "b", :register)
+      assert(held(:shared_both, "b") == ["text"])
+      entries: list[tuple[pid[tuple[]], integer]] = Registry.lookup(:shared_both, "a")
+      assert(Enum.map(entries, fn {_, value} -> value end) == [1])
+      assert_raise("holds a value of type string under that key", fn -> seats_of(:shared_both, "b") end)
+    end
+
+    test "keys given back as another type fail" do
+      seats(:shared_keys)
+      assert_raise("the registry holds a key of type string, and this call takes it as one of type integer", fn ->
+        seat(:shared_keys, "a", 1)
+        numbers_of(:shared_keys)
+      end)
+    end
+
+    test "metadata is of the type it was put with" do
+      seats(:shared_meta)
+      Registry.put_meta(:shared_meta, :limit, 10)
+      limit: Registry.found[integer] = Registry.meta(:shared_meta, :limit)
+      assert(limit == {:ok, 10})
+      assert_raise("the registry's metadata under :limit is of type integer, and this call takes it as of type string", fn ->
+        text: Registry.found[string] = Registry.meta(:shared_meta, :limit)
+        text
+      end)
+    end
+  end
+
+  describe "a message" do
+    test "of the type an arm does not take fails there, and is not left waiting" do
+      me = self()
+      send(me, {:shared_value, 5})
+      said = try do
+        receive do
+          {:shared_value, text} -> text <> "!"
+        after
+          1000 -> "none"
+        end
+      rescue
+        e -> Exception.message(e)
+      end
+      assert(String.starts_with?(said, "a message {:shared_value, integer} came to an arm that takes {:shared_value, string} alone"))
+      receive do
+        {:shared_value, n} when is_integer(n) -> assert(n == 5)
+      end
+      # (Nor is it left to an arm that takes any message, which stands after
+      # the one Elixir gives it to.)
+      send(me, {:shared_value, 6})
+      left = try do
+        receive do
+          {:shared_value, text} -> text <> "!"
+          _ -> "another"
+        end
+      rescue
+        e -> Exception.message(e)
+      end
+      assert(String.starts_with?(left, "a message {:shared_value, integer} came to an arm"))
+      receive do
+        {:shared_value, n} when is_integer(n) -> assert(n == 6)
+      end
+      send(me, {:shared_value, "text"})
+      got = receive do
+        {:shared_value, text} when is_binary(text) -> text
+      end
+      assert(got == "text")
+    end
+  end
+end

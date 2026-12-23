@@ -652,7 +652,21 @@ defmodule AlchemTagged do
       [{o, k} | rest] ->
         next_kind = token_kind(rest)
         ends = depth == 0 and ((k.kind == "identifier" and k.text == "end" and next_kind != ":") or k.kind == ";" or (not goes_on?(before, k, next_kind) and line_start?(text, o)))
-        if k.kind == "EOF" or ends do {o, tokens} else value_stop(text, rest, k, depth + token_depth(k, next_kind)) end
+                # (fn(x: string): string do ... end has one end, its do's.)
+        deeper_by = if next_kind == "(" and k.kind == "identifier" and k.text == "fn" and typed_fn?(tl(rest), 0) do 0 else token_depth(k, next_kind) end
+        if k.kind == "EOF" or ends do {o, tokens} else value_stop(text, rest, k, depth + deeper_by) end
+    end
+  end
+  # Whether the fn whose ( comes before tokens is one of a do block: what
+  # follows its ) is the result's type or do, not an arrow or a guard.
+  def typed_fn?(tokens: list[tuple[integer, AlchemLexer.Token]], depth: integer): boolean do
+    case tokens do
+      [] -> false
+      [{_, k} | rest] ->
+        if depth == 0 and k.kind == ")" do (case rest do
+          [{_, n} | _] -> n.kind == ":" or (n.kind == "identifier" and n.text == "do")
+          [] -> false
+        end) else if k.kind == "EOF" do false else typed_fn?(rest, depth + (if k.kind in ["(", "[", "{", "%{"] do 1 else if k.kind in [")", "]", "}"] do -1 else 0 end end)) end end
     end
   end
   # Whether an expression goes on over a new line between two tokens: after
@@ -942,12 +956,13 @@ defmodule AlchemTagged do
     spelled = Enum.filter(files, fn {_, text} -> elixir_spelled?(text) end) != []
     bare = Enum.any?(made, fn {_, _, _, _, fields} -> fields == -26 end)
     bitty = Enum.any?(files, fn {_, text} -> String.contains?(text, "<<") or String.contains?(text, "match?(") or escaped_sigil?(text) or guarded_with?(text) end)
+    owned = Enum.flat_map(files, fn {_, text} -> named_as_made(text) end)
     if made == [] and not declaring and not spelled and not bare and not bitty do files else
       # A program that sends messages: where a message is made a variant,
       # and what receives them (receive_edits).
       messaging = Enum.any?(made, fn {_, _, _, _, fields} -> fields == -14 end)
       parsed = Enum.map(files, fn {path, text} ->
-        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or escaped_sigil?(text) or guarded_with?(text) or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -2 or fields == -17 or fields == -61 or fields == -64 or fields == -66 or (fields <= -67 and fields >= -93) or fields == -65 or fields == -18 or fields == -19 or fields == -29 or fields == -30 or fields == -31 or fields == -35 or fields == -36 or fields == -37 or fields == -38 or fields == -33 or fields == -34 or fields == -39 or fields == -40 or fields == -41 or fields == -42 or fields == -43 or fields == -44 or fields == -46 or fields == -47 or fields == -48 or fields == -51 or fields == -56 or fields == -57 or fields == -58 or fields == -59 end) or String.contains?(text, "match?(") do
+        if declaring or elixir_spelled?(text) or messaging or bare or owned != [] or String.contains?(text, "<<") or escaped_sigil?(text) or guarded_with?(text) or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -2 or fields == -17 or fields == -61 or fields == -64 or fields == -66 or (fields <= -67 and fields >= -93) or fields == -65 or fields == -18 or fields == -19 or fields == -29 or fields == -30 or fields == -31 or fields == -35 or fields == -36 or fields == -37 or fields == -38 or fields == -33 or fields == -34 or fields == -39 or fields == -40 or fields == -41 or fields == -42 or fields == -43 or fields == -44 or fields == -46 or fields == -47 or fields == -48 or fields == -51 or fields == -56 or fields == -57 or fields == -58 or fields == -59 end) or String.contains?(text, "match?(") do
           case AlchemParse.parse_expressions(text) do
             ok({tree, spans, exprs}) -> {path, text, some(tree), spans, exprs}
             error(_) -> {path, text, none, [], []}
@@ -964,8 +979,13 @@ defmodule AlchemTagged do
       errors = Enum.filter(Enum.uniq(Enum.flat_map(files, fn {_, text} -> errors_named(text) end)), fn name -> not Enum.any?(own_tables, fn d -> d.module == name end) end)
       tables = library_declared() ++ Enum.map(errors, fn name -> %Declared{module: name, tagged: [], aliases: [], locals: [name]} end) ++ own_tables
       rewritten_files = Enum.map(parsed, fn {path, text, tree, spans, exprs} ->
-        here = Enum.filter(made, fn {source, _, _, _, _} -> same_path?(source, path) end)
-        {path, file_rewritten(text, tree, spans, exprs, tables, here)}
+        here = Enum.map(Enum.filter(made, fn {source, _, _, _, _} -> same_path?(source, path) end), fn {source, line, column, written, fields} ->
+          # (The checker's own text that calls one, &ok/1 written as a fn,
+          # and one it names.)
+          called = Enum.reduce(owned, written, fn name, sofar -> String.replace(sofar, name <> "(", name <> "__own(") end)
+          {source, line, column, if owned == [] do written else Enum.join(Enum.map(String.split(called, "\u{1E}"), fn part -> if part in owned do part <> "__own" else part end end), "\u{1E}") end, fields}
+        end)
+        {path, file_rewritten(text, tree, spans, exprs, tables, here, owned)}
       end)
       # The messages the program sends (AlchemTyping.messages_noted): a
       # module after the entry, which each module that uses it imports as
@@ -3470,7 +3490,46 @@ defmodule AlchemTagged do
     if args == [] and named != "tuple" do named else named <> "[" <> Enum.join(Enum.map(args, fn a -> owned(a, d) end), ", ") <> "]" end
   end
 
-  def file_rewritten(text: string, tree: option[AlchemJson.J], spans: list[tuple[integer, integer, integer, integer, string]], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], tables: list[Declared], noted: list[tuple[string, integer, integer, string, integer]]): string do
+  # The functions a module of the program names ok, error or some, MODULE.ok:
+  # the compiler is given {:ok, v} as ok(v), which within that module, or
+  # one that imports it, would be a call of the function (and one that ends
+  # in {:ok, v} would call itself without end). Each is given the compiler
+  # under a name of its own, ok__own, where it is defined and where it is
+  # called or referred to.
+  def named_as_made(text: string): list[string] do
+    if not Regex.match?(~r/\bdefp? (ok|error|some)\b/, text) do [] else
+      module = case Regex.run(~r/(?m)^[ ]*defmodule ([A-Za-z0-9_.]+)/, text) do
+        some([_, name]) -> name
+        _ -> ""
+      end
+      names = Enum.uniq(Enum.flat_map(Regex.scan(~r/(?m)^[^"#\n]*?\bdefp? (ok|error|some)\b[^:?!A-Za-z0-9_]/, text), fn found -> Enum.drop(found, 1) end))
+      Enum.map(names, fn name -> module <> "." <> name end)
+    end
+  end
+  def owned_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, module: string, owned: list[string]): list[Edit] do
+    if owned == [] do [] else
+      uses = Enum.flat_map(nodes_of(tree, "call") ++ nodes_of(tree, "funcref"), fn e ->
+        name = text(e, "Name")
+        local = List.last(String.split(name, "."), "")
+        full = if String.contains?(name, ".") do name else module <> "." <> name end
+        noted = offset(text, starts, number(e, "Line"), number(e, "Column"))
+        at = if AlchemLexer.byte(text, noted) == 38 do noted + 1 else noted end
+        stop = if at < 0 do -1 else name_end(text, at) end
+        if not (full in owned) or stop < at + byte_size(local) or AlchemLexer.part(text, stop - byte_size(local), stop) != local do [] else [{stop - byte_size(local), local}] end
+      end)
+      defined = if not Enum.any?(owned, fn name -> String.starts_with?(name, module <> ".") end) do [] else
+        case AlchemLexer.scan(text) do
+          error(_) -> []
+          ok({tokens, _}) -> Enum.flat_map(Enum.zip(tokens, tl(tokens)), fn {d, k} ->
+            if d.kind == "identifier" and d.text in ["def", "defp"] and k.kind == "identifier" and (module <> "." <> k.text) in owned do [{offset(text, starts, k.line, k.column), k.text}] else [] end
+          end)
+        end
+      end
+      Enum.map(Enum.uniq(uses ++ defined), fn {at, name} -> %Edit{start: at, stop: at + byte_size(name), text: name <> "__own"} end)
+    end
+  end
+
+  def file_rewritten(text: string, tree: option[AlchemJson.J], spans: list[tuple[integer, integer, integer, integer, string]], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], tables: list[Declared], noted: list[tuple[string, integer, integer, string, integer]], owned: list[string]): string do
     starts = line_starts(text)
     {module, attributes} = case tree do
       some(t) -> {text(t, "Module"), Enum.filter(AlchemJson.items_of(AlchemJson.get(t, "Types")), fn d -> (text(d, "Kind") == "alias" and not String.starts_with?(text(d, "Alias"), "%")) or AlchemJson.truth_of(AlchemJson.get(d, "Tagged")) end)}
@@ -3582,7 +3641,10 @@ defmodule AlchemTagged do
         end
       end
     end)
-    voided = void_edits(text, starts, Enum.uniq(here))
+    voided = void_edits(text, starts, Enum.uniq(here)) ++ (case tree do
+      some(t) -> owned_edits(text, starts, t, module, owned)
+      none -> []
+    end)
     gaps = Enum.filter(calls, fn e -> e.stop > e.start end)
     options = case tree do
       some(t) -> keyword_edits(text, starts, t, gaps)
@@ -3626,11 +3688,11 @@ defmodule AlchemTagged do
     end
     ending = trimmed_end(text, 0, byte_size(text)) - 3
     receiving = case tree do
-      some(t) -> receive_edits(text, starts, t, outside ++ structs ++ char_edits(text, starts) ++ record_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -44 end), module, tables) ++ bits_made, Enum.flat_map(Enum.uniq(here), fn {_, line, column, _, fields} -> if fields == -42 do [{line, column}] else [] end end)) ++ match_edits(text, starts, t, outside ++ bits_made) ++ uncalled_edits(text, starts, t, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -57 end))
+      some(t) -> receive_edits(text, starts, t, outside ++ structs ++ char_edits(text, starts) ++ record_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -44 end), module, tables) ++ bits_made, Enum.flat_map(Enum.uniq(here), fn {_, line, column, _, fields} -> if fields == -42 do [{line, column}] else [] end end), Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -114 end)) ++ match_edits(text, starts, t, outside ++ bits_made) ++ uncalled_edits(text, starts, t, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -57 end))
       none -> []
     # Of two edits at one place the later stands first: a case's last arm
     # after the end of the case an arm of <<...>> is made into.
-    end ++ case_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -22 end)) ++ bits_made ++ (if functions == "" or ending < 0 do [] else [%Edit{start: ending, stop: ending, text: functions}] end) ++ clause_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -15 end)) ++ (case tree do
+    end ++ case_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -22 end)) ++ bits_made ++ (if functions == "" or ending < 0 do [] else [%Edit{start: ending, stop: ending, text: functions}] end) ++ clause_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -15 end), owned) ++ (case tree do
       some(t) -> structs ++ raise_edits(text, starts, t, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -25 or fields == -28 end), module) ++ bare_rescue_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -29 end), module) ++ caught_edits(text, starts, t, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -30 or fields == -31 or fields == -28 end), module) ++ generated_edits(text, starts, t) ++ erlang_edits(text, starts, t) ++ monitor_edits(text, starts, t, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -35 or fields == -36 end)) ++ trap_edits(text, starts, t, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -37 or fields == -38 end)) ++ later_edits(text, starts, t, exprs, Enum.uniq(here), module, tables)
       none -> []
     end)
@@ -6277,8 +6339,13 @@ defmodule AlchemTagged do
       # (A bracket that starts a line after a statement would be read as a
       # call of what that ends in: a statement whose value nothing reads is
       # given to a function by its name, Kernel._as_typed.)
-      opening = if follows_statement?(text, from) do "Kernel._as_typed(" else "(" end
-      if close < 0 do [] else [%Edit{start: from, stop: from, text: opening <> "fn(): " <> typ <> " do "}, %Edit{start: close, stop: close, text: if opening == "(" do " end).()" else " end)" end}] end
+      # (Nor does it take one as the first of several statements.)
+      opening = if follows_statement?(text, from) or first_statement?(text, from, close) do "Kernel._as_typed(" else "(" end
+      # (What a registry gives is of the type the call expects, which the
+      # compiler sees of a binding that has it, not of a function's result.)
+      bound = AlchemLexer.starts?(text, at, "Registry.") and not AlchemLexer.starts?(text, at, "Registry.start_link")
+      leading = opening <> "fn(): " <> typ <> " do " <> (if bound do "r__: " <> typ <> " = " else "" end)
+      if close < 0 do [] else [%Edit{start: from, stop: from, text: leading}, %Edit{start: close, stop: close, text: (if bound do "; r__" else "" end) <> (if opening == "(" do " end).()" else " end)" end)}] end
     end
   end
   # Whether what stands at at starts a line and the line before it ends a
@@ -6291,6 +6358,22 @@ defmodule AlchemTagged do
       ended = b in [34, 39, 41, 93, 125, 95, 63, 33] or (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122)
       ended and not Regex.match?(~r/(^|[^A-Za-z0-9_:.])(do|else|rescue|catch|after|and|or|not|in|when)$/, AlchemLexer.part(text, max(last_at - 11, 0), last_at + 1))
     end
+  end
+  # Whether what stands between from and to is the first statement of a
+  # block and another follows it: it starts its line, after a do, an else or
+  # an ->, and the next line that holds any code ends no block.
+  def first_statement?(text: string, from: integer, to: integer): boolean do
+    last_at = if line_start?(text, from) do code_before(text, from) else -1 end
+    if last_at < 1 or to < 0 do false else
+      leads = Regex.match?(~r/(^|[^A-Za-z0-9_:.])(do|else|after)$|->$/, AlchemLexer.part(text, max(last_at - 7, 0), last_at + 1))
+      leads and String.trim(AlchemLexer.part(text, to, line_end(text, to))) == "" and not Regex.match?(~r/^(end|else|rescue|catch|after)\b|^[|)\]},.]/, next_code(text, line_end(text, to)))
+    end
+  end
+  # The next line from at on that holds code, without what indents it.
+  def next_code(text: string, at: integer): string do
+    stop = line_end(text, at + 1)
+    line = String.trim(AlchemLexer.part(text, at, stop))
+    if (line == "" or String.starts_with?(line, "#")) and stop < byte_size(text) and stop > at do next_code(text, stop) else line end
   end
   # The last byte before at that is no blank and in no line that is a
   # comment alone; -1 for none.
@@ -6426,7 +6509,9 @@ defmodule AlchemTagged do
   # them), or the union's __after variant when the time runs out, whose arm
   # is after's. A catch-all ends the case, which the compiler wants; each
   # line stays where it is.
-  def receive_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, edits: list[Edit], dropped: list[tuple[integer, integer]]): list[Edit] do
+  # alone: the messages an arm of the program would take in Elixir and
+  # cannot here (-114), by the place of the arm's pattern.
+  def receive_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, edits: list[Edit], dropped: list[tuple[integer, integer]], alone: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
     blocks = Enum.uniq_by(receive_blocks(tree), fn r -> {number(r, "Line"), number(r, "Column")} end)
     if blocks == [] do [] else
       tokens = case AlchemLexer.scan(text) do
@@ -6442,7 +6527,7 @@ defmodule AlchemTagged do
           none -> []
         end
       end)
-      Enum.flat_map(blocks, fn r -> receive_block_edits(text, starts, r, edits, tokens, dropped) end) ++ gone
+      Enum.flat_map(blocks, fn r -> receive_block_edits(text, starts, r, edits, tokens, dropped, alone) end) ++ gone
     end
   end
   def receive_blocks(j: AlchemJson.J): list[AlchemJson.J] do
@@ -6454,7 +6539,7 @@ defmodule AlchemTagged do
       _ -> []
     end
   end
-  def receive_block_edits(text: string, starts: map[integer, integer], r: AlchemJson.J, edits: list[Edit], tokens: list[tuple[integer, AlchemLexer.Token]], dropped: list[tuple[integer, integer]]): list[Edit] do
+  def receive_block_edits(text: string, starts: map[integer, integer], r: AlchemJson.J, edits: list[Edit], tokens: list[tuple[integer, AlchemLexer.Token]], dropped: list[tuple[integer, integer]], alone: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
     at = offset(text, starts, number(r, "Line"), number(r, "Column"))
     after_it = Enum.filter(tokens, fn {o, _} -> o >= at end)
     {opened, closed} = block_end(after_it, 0, -1)
@@ -6478,6 +6563,12 @@ defmodule AlchemTagged do
       # An arm that takes any message (a name or _ with no guard) leaves no
       # other arm to reach.
       any = Enum.any?(arms, fn arm -> (text(AlchemJson.get(arm, "Pattern"), "Kind") == "name" or text(AlchemJson.get(arm, "Pattern"), "Kind") == "wildcard") and AlchemJson.null?(AlchemJson.get(arm, "Guard")) end)
+      # (A message only an arm before one that takes any would take, of the
+      # other type: it fails, and is not left to that one, untaken_tests.)
+      takes_any = fn(arm: AlchemJson.J): boolean do (text(AlchemJson.get(arm, "Pattern"), "Kind") == "name" or text(AlchemJson.get(arm, "Pattern"), "Kind") == "wildcard") and AlchemJson.null?(AlchemJson.get(arm, "Guard")) end
+      paired = Enum.zip(arms, tests)
+      specific = Enum.map(Enum.take_while(paired, fn {arm, _} -> not takes_any.(arm) end), fn {_, t} -> t end)
+      whole = Enum.drop(tests, length(specific))
       timeout = AlchemJson.get(r, "Expr")
       waited = if AlchemJson.null?(timeout) do {"-1", []} else
         from = offset(text, starts, number(timeout, "Line"), number(timeout, "Column"))
@@ -6492,8 +6583,21 @@ defmodule AlchemTagged do
         {String.replace(AlchemLexer.part(text, from, to), "\n", " "), blanked ++ [%Edit{start: from, stop: to, text: if any do "_" else timed end}]}
       end
       {limit, rest} = waited
-      header = "case Kernel._receive(fn(m__: " <> message <> "): boolean do case m__ do " <> Enum.join(tests, " ") <> (if any do "" else " _ -> false" end) <> " end end, " <> limit <> ", " <> timed <> ") do"
+      header = "case Kernel._receive(fn(m__: " <> message <> "): boolean do case m__ do " <> Enum.join(specific, " ") <> untaken_tests(arms, tests, alone, message) <> " " <> Enum.join(whole, " ") <> (if any do "" else " _ -> false" end) <> " end end, " <> limit <> ", " <> timed <> ") do"
       [%Edit{start: at, stop: opened, text: header} | rest] ++ untimed(text, starts, arms, limit, timed) ++ [%Edit{start: closed, stop: closed + 3, text: if any do "end" else "_ -> raise(\"receive: no arm took the message\") end" end}]
+    end
+  end
+  # The tests of messages no arm takes that Elixir's would (alone): each
+  # fails, saying what to write.
+  def untaken_tests(arms: list[AlchemJson.J], tests: list[string], alone: list[tuple[string, integer, integer, string, integer]], message: string): string do
+    if alone == [] do "" else
+      places = Enum.map(arms, fn arm -> {number(AlchemJson.get(arm, "Pattern"), "Line"), number(AlchemJson.get(arm, "Pattern"), "Column")} end)
+      written = Enum.join(tests, " ")
+      told = Enum.flat_map(alone, fn {_, line, column, made, _} -> if {line, column} in places do String.split(made, "\u{1E}") else [] end end)
+      Enum.join(Enum.flat_map(Enum.uniq_by(told, fn one -> hd(String.split(one, "\u{1F}")) end), fn one ->
+        [taken, said] = String.split(one, "\u{1F}")
+        if String.contains?(written, "." <> hd(String.split(taken, "(")) <> "(") do [] else [" " <> message <> "." <> taken <> " -> raise(" <> inspect(said) <> ")"] end
+      end), "")
     end
   end
   # With an after, the arms of a receive that take any message (a name or _
@@ -6518,7 +6622,7 @@ defmodule AlchemTagged do
   # A function whose clauses do not take every value (AlchemTyping.uncovered):
   # after the end of its last clause, on that line, one more that takes any
   # and fails as Elixir's FunctionClauseError does.
-  def clause_edits(text: string, starts: map[integer, integer], noted: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
+  def clause_edits(text: string, starts: map[integer, integer], noted: list[tuple[string, integer, integer, string, integer]], owned: list[string]): list[Edit] do
     if noted == [] do [] else
       tokens = case AlchemLexer.scan(text) do
         ok({found, _}) -> Enum.map(found, fn k -> {offset(text, starts, k.line, k.column), k} end)
@@ -6541,7 +6645,7 @@ defmodule AlchemTagged do
         head = if at < 0 or opened < 0 do "" else AlchemLexer.part(text, at, opened) end
         itself = (String.contains?(head, " = ") or String.contains?(head, "<<")) and not String.contains?(head, " when ")
         if at < 0 or opened < 0 or closed < 0 or itself do [] else
-          if count > 0 do [%Edit{start: closed + 3, stop: closed + 3, text: " " <> kind <> " " <> name <> "(" <> Enum.join(List.duplicate("_", count), ", ") <> ") do " <> failing <> " end"}] else
+          if count > 0 do [%Edit{start: closed + 3, stop: closed + 3, text: " " <> kind <> " " <> name <> (if (module <> "." <> name) in owned do "__own" else "" end) <> "(" <> Enum.join(List.duplicate("_", count), ", ") <> ") do " <> failing <> " end"}] else
             # The compiler has no guard on a function of no parameters: the
             # guard is the body's if.
             case Enum.find(tokens, fn {o, k} -> o > at and o < opened and k.kind == "identifier" and k.text == "when" end) do
