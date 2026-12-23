@@ -2234,12 +2234,11 @@ def verify(compiler, part=None):
         # alchem fmt over the repository's own programs
         # (harness/formatted.py): each formatted in one pass that --check
         # accepts, and those of tests/elixir run formatted. A sample of
-        # both here, which the job "Formatter round trips" checks whole on
-        # a pull request, and all in the nightly and requested runs.
+        # both here: the job "Formatter round trips" checks them all.
         def formats(job):
             failed = job()
             assert not failed, failed
-        checked += [(lambda job=job: formats(job)) for job in formatted.jobs(alchem, base, env, every)]
+        checked += [(lambda job=job: formats(job)) for job in formatted.jobs(alchem, base, env)]
         # Checked in the order of the text before: the programs checked, the
         # references and the programs formatted and run, then the tests,
         # the programs and kv's tests.
@@ -2259,7 +2258,7 @@ def verify(compiler, part=None):
         said = []
         if part != 'suites':
             said.append(f'{len(alone)} programs are accepted, {len(REFERENCES)} builtins are referred to')
-            said.append(formatted.said(every))
+            said.append(formatted.said())
         if part != 'checks':
             results = results[len(jobs) - len(ran):]
             counted = sum(results[:len(parts)])

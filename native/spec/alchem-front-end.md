@@ -83,9 +83,8 @@ What was written is then read again (`AlchemFormat.kept_program`).
 two trees are not of one program, all that is only layout or spelling aside,
 and `AlchemSame.loose` where the text holds a form whose end Elixir finds
 elsewhere, though the parser here reads it as it was meant.
-`AlchemSame.missing` then compares what no tree holds: the comments and the
-names, those of a script in their order, for the tree of a module has not the
-order of a `use` and the attributes beside it.
+`AlchemSame.missing` then compares the comments and the names of the two
+texts, the names in their order, whatever the trees say.
 Each is said with its place, and nothing is written.
 
 The parser makes one form of another for the checker, which this comparison
@@ -112,6 +111,16 @@ these alone (`harness/nested_forms.py`), and programs of forms several deep
 made from their numbers (`harness/random_forms.py`), compares Elixir's trees
 before and after, and holds that a second pass changes nothing and that each
 that would lose its tree without brackets would have been refused.
+
+The parser keeps a module by kind, its imports in one list and its functions
+in another. For the formatter it also notes the order: as each declaration is
+begun, `AlchemParse.ordered` notes what the one before it added, the list and
+its place there, and the comments between the two. A program's `Order` is what
+`AlchemFormat.entries_text` writes, a `describe` with one of its own. A blank
+line stands between two where one is written, and beside a declaration of
+several lines that is no attribute, as `Code.Formatter` has it.
+`harness/module_shapes.py` holds whole modules that stay as they are, to the
+byte, as `mix format` leaves them.
 
 ## What is said of a refused program: `tools/alchem-check.alc`
 

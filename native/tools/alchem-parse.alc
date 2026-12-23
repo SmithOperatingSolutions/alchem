@@ -1127,12 +1127,16 @@ end
   # if user = find(id), do: user, a = b = 1. Read so in a text as it is
   # written (formatting); what is compiled is given it as a statement of
   # its own, before the one it stands in (AlchemPlaced).
+  # A binding whose value was written below its =, which mix format keeps.
+  def value_below(before: P, after: P, made: AlchemJson.J): AlchemJson.J do
+    if before.formatting and not before.spanned and peek(after).line > peek(before).line do added(made, [{"ValueBelow", b(true)}]) else made end
+  end
   def assigned(p: P, depth: integer): result[tuple[AlchemJson.J, P], string] do
     first = peek(p)
     with ok({pat, p1}) <- pattern_of(p),
          ok({_, p2}) <- expect(p1, "=", ""),
          ok({value, p3}) <- expr_at(p2, 0) do
-      ok({spanned(p3, expr_of("assign", first.line, first.column, [{"Left", pat}, {"Right", value}]), first), ascend(p3, depth)})
+      ok({value_below(p1, p2, spanned(p3, expr_of("assign", first.line, first.column, [{"Left", pat}, {"Right", value}]), first)), ascend(p3, depth)})
     else
       error(why) -> error(why)
     end
@@ -2781,7 +2785,8 @@ end
                      ok({_, p3}) <- expect(p2, "=", ""),
                      ok({e, p4}) <- expr_at(p3, 0),
                      ok({done_e, p5}) <- do_block(p4, e) do
-                  ok({spelt(set(st, [{"Pattern", pat}, {"Kind", s("bind")}, {"Name", get(pat, "Name")}, {"Declared", s(declared)}, {"Expr", done_e}]), "DeclaredWritten", spelled), p5})
+                  bound = spelt(set(st, [{"Pattern", pat}, {"Kind", s("bind")}, {"Name", get(pat, "Name")}, {"Declared", s(declared)}, {"Expr", done_e}]), "DeclaredWritten", spelled)
+                  ok({value_below(p2, p3, bound), p5})
                 else
                   error(why) -> error(why)
                 end
@@ -3771,7 +3776,7 @@ end
           end
         end
       else
-        with ok({one, p1}) <- generators(p, arms, false) do
+        with ok({one, p1}) <- generators(p, arms, p.formatting) do
           given = arms ++ [one] ++ when_filter(one)
           if peek(p1).kind != "," do ok({{labels, args, given}, p1}) else for_clauses(adv(p1), labels, args, given) end
         else
@@ -4235,8 +4240,79 @@ end
     # The @impl marks written above the next function: each the @, the
     # value and the comments above it.
     impl: list[tuple[AlchemLexer.Token, string, list[string]]] = []
+    # For what formats a program: its declarations and the comments among
+    # them in the order they were written, the last first (ordered); the
+    # declaration being read, its line, the word it begins with, the name
+    # after that and whether it is a string; and how many functions there
+    # were before it.
+    order: list[AlchemJson.J] = []
+    begun: integer = 0
+    word: string = ""
+    named: string = ""
+    quoted: boolean = false
+    before: integer = 0
+    # The describe just read, and what it holds in its order.
+    described: list[AlchemJson.J] = []
   end
 
+  # --- the order of a module ----------------------------------------------------
+
+  # What a module is told by is kept in lists of a kind, and mix format
+  # writes each declaration where it was. As each is begun, the one before
+  # it is noted by what it added: the list, its place there, its line.
+  def ordered(p: P, m: M, next: AlchemLexer.Token): M do
+    if not p.formatting or p.spanned do m else
+      # (Each put before those there are: a list put together with ++ would be
+      # copied for every declaration.)
+      done = Enum.reduce(declared(p, m), m.order, fn e, sofar -> [e | sofar] end)
+      taken = Enum.take_while(p.comments, fn c -> c.line < next.line or (c.line == next.line and c.column < next.column) end)
+      # (One at the end of a declaration's line stands above it, as mix
+      # format has it.)
+      beside = Enum.filter(taken, fn c -> c.line == m.begun and done != [] end)
+      below = Enum.filter(taken, fn c -> not (c.line == m.begun and done != []) end)
+      led = if beside == [] do done else [hd(done) | Enum.reduce(beside, tl(done), fn c, sofar -> [remark_entry(c) | sofar] end)] end
+      %M{m | order: Enum.reduce(below, led, fn c, sofar -> [remark_entry(c) | sofar] end), begun: next.line, word: next.text, named: ahead(p, 1).text, quoted: ahead(p, 1).kind == "string", before: m.made, described: []}
+    end
+  end
+  def remark_entry(c: AlchemLexer.Comment): AlchemJson.J do entry("comment", c.line, [{"Name", s(c.text)}]) end
+  def entry(kind: string, line: integer, more: list[tuple[string, AlchemJson.J]]): AlchemJson.J do
+    obj([{"Ordered", b(true)}, {"Kind", s(kind)}, {"Line", n(line)}] ++ more)
+  end
+  def moduletags(m: M): list[string] do
+    case Enum.find(m.group_tags, fn {k, _} -> k == "" end) do
+      some({_, tags}) -> tags
+      none -> []
+    end
+  end
+  # The entry of the declaration just read, none where none was: told by the
+  # words it began with, so that nothing is counted for each of n
+  # declarations but the list it was added to.
+  def declared(p: P, m: M): list[AlchemJson.J] do
+    last = fn(kind: string, held: integer): list[AlchemJson.J] do [entry(kind, m.begun, [{"Index", n(held - 1)}])] end
+    attribute = m.word == "@"
+    cond do
+      m.begun == 0 -> []
+      m.described != [] -> m.described
+      m.made > m.before -> [entry("functions", m.begun, [{"Index", n(m.before)}, {"Count", n(m.made - m.before)}])]
+      attribute and m.named in ["doc", "typedoc"] -> [entry("doc", m.begun, [{"Name", s(m.named)} | doc_parts("Doc", Enum.at(elem(hd(m.docstrings), 2), 0, ""))])]
+      attribute and m.named == "moduledoc" -> [entry("doc", m.begun, [{"Name", s(m.named)} | doc_parts("Doc", m.module_doc)])]
+      attribute and m.named in ["impl", "spec", "native", "dirty"] and m.impl != [] -> [entry("mark", m.begun, [{"Name", s(elem(List.last(m.impl, hd(m.impl)), 1))}])]
+      attribute and m.named in ["tag", "describetag"] -> [entry("tag", m.begun, [{"Name", s(m.named)}, {"Tag", s(List.last(p.tags, ""))}])]
+      attribute and m.named == "moduletag" -> [entry("tag", m.begun, [{"Name", s(m.named)}, {"Tag", s(List.last(moduletags(m), ""))}])]
+      attribute and m.named in ["type", "typep", "opaque"] -> last.("Types", length(m.types))
+      attribute and m.named == "derive" -> last.("Directives", length(m.directives))
+      attribute -> last.("Constants", length(m.constants))
+      m.word == "import" and m.quoted -> last.("Imports", length(m.imports))
+      m.word == "require" and m.quoted -> last.("Requires", length(m.requires))
+      m.word in ["import", "require", "alias"] -> last.("Directives", length(m.directives))
+      m.word == "use" -> last.("Uses", length(m.uses))
+      m.word == "doctest" -> last.("Doctests", length(m.doctests))
+      m.word == "defprotocol" -> last.("Protocols", length(m.protocols))
+      m.word == "defmacro" -> last.("Macros", length(m.macros))
+      m.word in ["struct", "type", "extern", "defstruct", "defexception"] -> last.("Types", length(m.types))
+      true -> []
+    end
+  end
   def put_group_tags(m: M, key: string, tags: list[string], adding: boolean): M do
     found = Enum.any?(m.group_tags, fn {k, _} -> k == key end)
     %M{m | group_tags: if found do Enum.map(m.group_tags, fn {k, v} -> if k == key do {k, if adding do v ++ tags else tags end} else {k, v} end end) else m.group_tags ++ [{key, tags}] end}
@@ -4277,9 +4353,11 @@ end
               if length(String.split(inside, "\u{1F}")) > 16 do error(problem(keyword.line, keyword.column, "describe blocks nest at most 16 deep")) else
                 p6 = note_as(p5, "describe:" <> inside, comments)
                 m1 = if tags != [] do put_group_tags(m, inside, tags, false) else m end
-                with ok({m2, p7}) <- describe_members(p6, m1, inside) do
+                with ok({m2, p7}) <- describe_members(p6, %M{m1 | order: [], begun: 0}, inside) do
                   {ending, p8} = notes(p7, peek(p7))
-                  with ok({_, p9}) <- expect(note_as(p8, "ends:describe:" <> inside, ending), "identifier", "end") do ok({m2, p9}) else
+                  held = entry("describe", keyword.line, [{"Name", s(test_name)}, {"Order", AlchemJson.J.list(Enum.reverse(m2.order))}])
+                  outer = %M{m2 | order: m.order, begun: m.begun, word: m.word, named: m.named, quoted: m.quoted, before: m.before, described: [held]}
+                  with ok({_, p9}) <- expect(note_as(p8, "ends:describe:" <> inside, ending), "identifier", "end") do ok({outer, p9}) else
   error(why) -> error(why)
 end
                 else
@@ -4304,7 +4382,8 @@ end
       error(why) -> error(why)
     end
   end
-  def describe_members(p: P, m: M, inside: string): result[tuple[M, P], string] do
+  def describe_members(p: P, read: M, inside: string): result[tuple[M, P], string] do
+    m = ordered(p, read, peek(p))
     if peek(p).text == "end" or peek(p).kind == "EOF" do ok({m, p}) else
       if peek(p).kind == "@" do
         with ok({m1, p1}) <- tag_decl(p, m) do describe_members(p1, m1, inside) else
@@ -4699,11 +4778,12 @@ end
     if doc == [] do {p, m} else {note_as(p, key, doc), %M{m | docs: Enum.drop(m.docs, 1)}} end
   end
 
-  def declarations(given: P, m: M, after_doc: boolean): result[tuple[M, P], string] do
+  def declarations(given: P, read: M, after_doc: boolean): result[tuple[M, P], string] do
     # (Definitions a ; parts, def f(n) do n end; def g() ..., are read as
     # those a line parts.)
     p = skip_semicolons(given)
     keyword = peek(p)
+    m = ordered(p, read, keyword)
     {found_doc, p0} = before(p, keyword)
     {doc, p1} = if after_doc do {[], note_as(p0, "documented:#{keyword.line}", found_doc)} else {found_doc, p0} end
     m0 = if doc != [] do %M{m | docs: [{length(m.types), m.made, doc} | m.docs]} else m end
@@ -5708,7 +5788,7 @@ end
       {"Requires", made(m.requires)}, {"Imports", made_strs(m.imports)}, {"ImportPositions", made(m.import_positions)},
       {"ModuleLine", n(m.line)}, {"ModuleColumn", n(m.column)}, {"Source", s("")}, {"Functions", made(Enum.map(if p.keep do functions else specced(headed(functions), m.specs) end, fn f -> imported_from(texts_dropped(f), Enum.filter(Enum.map(m.directives, fn d -> text(d, "Spec") end), fn spec -> spec != "" end)) end))},
       {"Statements", if null?(statements) do nul() else AlchemJson.J.list(shown_output) end}, {"Module", s(m.name)}, {"Output", s(output)},
-      {"Comparison", comparison}, {"Assertion", assertion}, {"Notes", map_of(p.noted)}] ++ tl(doc_parts("ModuleDoc", m.module_doc)) ++ (if m.directives == [] do [] else [{"Directives", made(m.directives)}] end))
+      {"Comparison", comparison}, {"Assertion", assertion}, {"Notes", map_of(p.noted)}] ++ tl(doc_parts("ModuleDoc", m.module_doc)) ++ (if m.directives == [] do [] else [{"Directives", made(m.directives)}] end) ++ (if m.order == [] do [] else [{"Order", AlchemJson.J.list(Enum.reverse(m.order))}] end))
   end
   # The structs of the records the module's types name (P.records).
   def record_decls(records: list[tuple[string, list[tuple[string, string]]]]): list[AlchemJson.J] do
