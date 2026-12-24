@@ -287,9 +287,36 @@ defmodule AlchemModules do
         end
     end
   end
+  # Where main is defined in a file one of whose other modules holds tests,
+  # {line, column of the name}, {0, 0} for no such file. The module that
+  # defines main is the program (primary_of), and the tests of the others
+  # would not be part of it: they were not run, and nothing said why.
+  def main_beside_tests(text: string): tuple[integer, integer] do
+    all = spans(text)
+    lines = String.split(text, "\n")
+    defining = Enum.find(all, fn {_, a, b} -> Enum.any?(Enum.slice(lines, a - 1, b - a + 1), fn l -> entry_line?(String.trim(l)) end) end)
+    case defining do
+      some({name, a, b}) ->
+        if not Enum.any?(all, fn {other, _, _} -> other != name and tests_held?(all, lines, other) end) do {0, 0} else
+          case Enum.find(Enum.with_index(Enum.slice(lines, a - 1, b - a + 1)), fn {l, _} -> entry_line?(String.trim(l)) end) do
+            some({l, i}) -> {a + i, byte_size(l) - byte_size(String.trim_leading(l)) + 5}
+            none -> {0, 0}
+          end
+        end
+      none -> {0, 0}
+    end
+  end
   # A line that starts a test or a group of them, or takes ExUnit's.
   def test_line?(trimmed: string): boolean do
     Regex.match?(~r/^((test|describe)\s+"|doctest\s+[A-Z])/, trimmed) or String.starts_with?(trimmed, "use ExUnit.Case")
+  end
+
+  # Whether module name of a file holds tests.
+  def tests_held?(all: list[tuple[string, integer, integer]], lines: list[string], name: string): boolean do
+    case Enum.find(all, fn {n, _, _} -> n == name end) do
+      some({_, a, b}) -> Enum.any?(Enum.slice(lines, a - 1, b - a + 1), fn l -> test_line?(String.trim(l)) end)
+      none -> false
+    end
   end
 
   # The text of module name of a file of several, at path (the file's own,
@@ -320,8 +347,10 @@ defmodule AlchemModules do
         end
         imports = Enum.flat_map(all, fn {other, _, _} ->
           seen = written_name(other)
-          # The file's own module takes in each protocol and implementation.
-          taken = name == main_name and wrapped?(other)
+          # The file's own module takes in each protocol and implementation,
+          # and one that holds tests each other that does: ExUnit runs the
+          # tests of every module of a file, and none names another.
+          taken = name == main_name and (wrapped?(other) or (tests_held?(all, lines, name) and tests_held?(all, lines, other)))
           if other == name or (not taken and (seen == "" or not code_mentions?(body, words, seen))) do [] else
             # The file's own module is the file; the others within it.
             target = if other == main_name do (if own do base else "../" <> base end) else (if own do base <> "/" else "" end) <> other <> ".alc" end

@@ -486,6 +486,20 @@ where the front end or the compiler changed and in the nightly and
 requested runs; the gate `check_scaling` formats and runs the 4,000 on
 every pull request).
 
+Where `check_scaling` compares a small file with a large one (60 functions
+and 240, expressions of 10 terms and of 16, 500 long lines and 2,000, forms
+6 within each other and 12, 100 ifs and 1,000) it compares the steps
+alchem takes, not the processor's seconds: `harness/steps.py` builds an
+alchem in which every function of the tools and the library counts itself
+as it begins, and a loop in Alchem is a function that calls itself. The
+count is the same on every machine to a part in ten thousand, where the
+seconds of the same two checks ran from 15 to 23 times each other with one
+compiler. Ten times the ifs take 9.8 times the steps, and took 28 where
+each searched for its own expression; the gate allows 12. A step says how
+many functions began and not what each cost, so work that grows inside one
+call of the compiler's own is left to `check_growth`, which keeps the
+clock and the memory.
+
 An expression is typed more than once: quietly, to choose how an operator,
 a call or a list types it, and again where it stands. An operand is itself
 such an expression, so every level of `f(0) + f(1) + f(2)` or `f(f(f(0)))`

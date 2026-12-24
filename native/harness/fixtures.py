@@ -1136,10 +1136,17 @@ def verify(compiler, part=None):
                      # that is not written: the values of plain types
                      # alone, as one read gives one type.
                      ('record_variable_key', '    m = %{a: [1], b: "x"}\n    k = :a\n    IO.inspect(m[k])\n', "m.alc:5:17: a key that is not written reads a map whose values are of several types, list[integer], string: Alchem gives such a read one type, of the values' if they are of plain types; write the key, m[:key], or a case of the key"),
-                     ('inspect_limit', keyed + '    IO.inspect(m, limit: 2)\n', 'm.alc:4:5: a map whose keys are of several types is inspected with no options, or with pretty:, width: and label:, in a map, list or tuple: found it in map[Binary.switch,atom] (spec/alchem-mixed-keys.md)')]
+                     ('inspect_limit', keyed + '    IO.inspect(m, limit: 2)\n', 'm.alc:4:5: a map whose keys are of several types is inspected with no options, or with pretty:, width: and label:, in a map, a list, a tuple or a struct that does not hold itself: found it in map[Binary.switch,atom] (spec/alchem-mixed-keys.md)')]
             for name, body, said in cases:
                 _, done = program('refused-' + name, 'defmodule M do\n  def main() do\n' + body + '  end\nend\n', ['check'], None)
                 assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+            # A struct that holds such a map and itself: inspect does not
+            # reach into it, and says so where it stands.
+            chain = ('defmodule Link do\n  defstruct [:m, :next]\nend\n\ndefmodule M do\n  def main() do\n'
+                     '    a = %Link{m: %{:a => 1, "b" => 2}, next: nil}\n    IO.inspect(%Link{m: %{:a => 3, "b" => 4}, next: a})\n  end\nend\n')
+            _, done = program('refused-keyed_chain', chain, ['check'], None)
+            said = 'm.alc:8:5: a map whose keys are of several types is inspected with no options, or with pretty:, width: and label:, in a map, a list, a tuple or a struct that does not hold itself: found it in Link.Link (spec/alchem-mixed-keys.md)'
+            assert done.returncode != 0 and said in done.stdout + done.stderr, ('keyed_chain', done.stdout, done.stderr)
 
         def refused_tested():
             # A type test, or == nil, of a value whose type each call gives
@@ -2384,6 +2391,18 @@ def verify(compiler, part=None):
             done = subprocess.run([str(runner), 'test', '-jobs', str(threads.count()), 'test'], capture_output=True, text=True, cwd=base / 'kv-tests', env=given, timeout=1800)
             assert done.returncode == 0 and re.search(r'^\d+ tests, 0 failures$', done.stdout, re.M), (done.returncode, done.stdout[-3000:], done.stderr[-1000:])
 
+        def failing():
+            # A test that fails, run with the alchem that counts: what is
+            # told of a failure is the library's work too (Testing._report,
+            # Testing._indented), and no test that passes runs it.
+            where = base / 'failing'
+            where.mkdir()
+            (where / 'failing_test.alc').write_text('defmodule FailingTest do\n  test "one fails" do\n    assert 1 + 1 == 3\n  end\n\n  test "one passes" do\n    assert 1 + 1 == 2\n  end\nend\n')
+            runner, given = suites()
+            done = subprocess.run([str(runner), 'test', 'failing_test.alc'], capture_output=True, text=True, cwd=where, env=given, timeout=600)
+            told = '\n  1) test one fails (FailingTest)\n     failing_test.alc:2\n     failing_test.alc:3:5: assertion failed\n          code:  1 + 1 == 3\n          left:  2\n          right: 3\n       at test one fails (failing_test.alc:3)\n\n'
+            assert done.returncode == 1 and told in done.stdout and re.search(r'^2 tests, 1 failure$', done.stdout, re.M), (done.returncode, done.stdout[-3000:], done.stderr[-1000:])
+
         def programs():
             shutil.copytree(ROOT / 'tests/programs', base / 'programs')
             runner, given = suites()
@@ -2414,7 +2433,7 @@ def verify(compiler, part=None):
         # suites (scripts/verify-quick.py), not in the macOS run of both;
         # so are the gates of library_coverage.gates run.
         compares = part == 'suites'
-        ran = [(lambda i=i: tests(i)) for i in range(len(parts))] + [programs, kv_tests] + ([elixir] if compares else [])
+        ran = [(lambda i=i: tests(i)) for i in range(len(parts))] + [programs, kv_tests, failing] + ([elixir] if compares else [])
         ran += [(lambda i=i: tests(i, True)) for i in range(len(parts) if counts and every else 0)]
         ran += [lambda: elixir(True)] if compares and counts and every else []
         checked = [(lambda path=path: check(path)) for path in alone]
