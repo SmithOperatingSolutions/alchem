@@ -10286,9 +10286,13 @@ defmodule AlchemTyping do
   # (Of what shown_type gives of the call.)
   def version_given?(c: Ctx, e: AlchemJson.J, shown: option[string]): boolean do
     n = tx(e, "Name")
-    if not (n == "inspect" or n == "IO.inspect") or length(its(e, "Args")) != 1 or Map.has_key?(c.functions, n) do false else
+    args = its(e, "Args")
+    # (IO.inspect with label: alone, of a value that holds a rescued
+    # exception: written so too, after its label.)
+    labelled = n == "IO.inspect" and length(args) == 2 and inspect_labelled?(Enum.at(args, 1, nojson()))
+    if not (n == "inspect" or n == "IO.inspect") or not (length(args) == 1 or labelled) or Map.has_key?(c.functions, n) do false else
       case shown do
-        some(t) -> String.contains?(t, "Version") or String.contains?(t, "map[boolean,") or String.contains?(t, "Kernel.Raised")
+        some(t) -> if labelled do String.contains?(t, "Kernel.Raised") else String.contains?(t, "Version") or String.contains?(t, "map[boolean,") or String.contains?(t, "Kernel.Raised") end
         none -> false
       end
     end
@@ -10301,8 +10305,14 @@ defmodule AlchemTyping do
           present(c, e, "Kernel._version_text")
           typed("string", next)
         else
-          note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "version", -34))
-          typed(t, next)
+          # (Its label, where it has one: a string or an atom.)
+          label = Enum.flat_map(Enum.drop(its(e, "Args"), 1), fn options -> Enum.map(its(options, "Args"), fn pair -> List.last(its(pair, "Args"), nojson()) end) end)
+          case each(c, label, scope, Enum.map(label, fn _ -> "" end), next) do
+            error(s) -> error(s)
+            ok({_, after}) ->
+              note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "version", -34))
+              typed(t, after)
+          end
         end
     end
   end
@@ -10410,7 +10420,9 @@ defmodule AlchemTyping do
           error(stop) -> error(stop)
           ok(done) ->
             if keyed_held?(c.types, t, []) and (show == "" or not plain) do fail(e, "a map whose keys are of several types is inspected with no options, or with pretty:, width: and label:, in a map, a list, a tuple or a struct that does not hold itself: found it in " <> t <> " (spec/alchem-mixed-keys.md)") else
-              note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if show == "" do "options" else "options:" <> show end, -34))
+              # (Of a value that holds a rescued exception: "options!",
+              # its text the struct of its kind first.)
+              note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if show == "" do (if String.contains?(t, "Kernel.Raised") do "options!" else "options" end) else "options:" <> show end, -34))
               typed(if tx(e, "Name") == "inspect" do "string" else t end, done)
             end
         end
