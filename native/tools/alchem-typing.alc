@@ -5206,8 +5206,27 @@ defmodule AlchemTyping do
       some({op, named}) ->
         left = g(e, "Left")
         right = g(e, "Right")
-        a = big_side(c, left, scope, f)
-        b = big_side(c, right, scope, f)
+        # (A value of several kinds that may be nil, opts[:n] of a keyword
+        # list of them. In arithmetic: the value there, a number of either
+        # kind as it comes, and nil fails as Elixir's arithmetic does.
+        # Ordered against another: one of several, nil the atom it is in
+        # Elixir's order of terms, Kernel._nil_switch_value. == and != are
+        # left as they are: nil is a value there, alike_value's.)
+        maybe = some("option[Binary.switch]")
+        a0 = big_side(c, left, scope, f)
+        b0 = big_side(c, right, scope, f)
+        counted = op in ["+", "-", "*", "/"]
+        ordered = op in ["<", ">", "<=", ">="]
+        a = if (counted or ordered) and a0 == maybe do some("Binary.switch") else a0 end
+        b = if (counted or ordered) and b0 == maybe do some("Binary.switch") else b0 end
+        sided = fn(x: AlchemJson.J, own: option[string], want: string, flow: Flow): result[tuple[string, Flow], tuple[string, string]] do
+          if counted and own == maybe do present_ex(c, x, scope, true, "A", flow) else
+            if ordered and own == maybe do (case ex(c, x, scope, "", false, flow) do
+              error(s) -> error(s)
+              ok({_, next}) -> if present(c, x, "Kernel._nil_switch_value") do typed("Binary.switch", next) else fail(x, "a value that may be nil cannot be ordered here") end
+            end) else ex(c, x, scope, want, false, flow) end
+          end
+        end
         if a == some("BigInt") or b == some("BigInt") do big_value(c, e, scope, f, a, b) else
         numbers = [some("Binary.switch"), some("integer"), some("float")]
         # (With a float on the other side: a float, as Elixir's, the number
@@ -5217,10 +5236,10 @@ defmodule AlchemTyping do
         floated = op in ["+", "-", "*", "/"] and (a == some("float") or b == some("float")) and (a == some("Binary.switch") or b == some("Binary.switch"))
         if floated do
           switched = if a == some("Binary.switch") do left else right end
-          case ex(c, left, scope, if a == some("Binary.switch") do "" else "float" end, false, f) do
+          case sided.(left, a0, if a == some("Binary.switch") do "" else "float" end, f) do
             error(s) -> some(error(s))
             ok({_, f1}) ->
-              case ex(c, right, scope, if b == some("Binary.switch") do "" else "float" end, false, f1) do
+              case sided.(right, b0, if b == some("Binary.switch") do "" else "float" end, f1) do
                 error(s) -> some(error(s))
                 ok({_, f2}) ->
                   present(c, switched, "Kernel._number_float")
@@ -5232,10 +5251,10 @@ defmodule AlchemTyping do
         # too, in Elixir's order of terms: Kernel._switch_compare.)
         compared = if op in ["<", ">", "<=", ">=", "==", "!="] do numbers ++ [some("string"), some("atom"), some("boolean")] else numbers end
         if not (a == some("Binary.switch") or b == some("Binary.switch")) or not (a in compared and b in compared) do alike_value(c, e, scope, f, a, b) else
-          case ex(c, left, scope, "Binary.switch", false, f) do
+          case sided.(left, a0, "Binary.switch", f) do
             error(s) -> some(error(s))
             ok({_, f1}) ->
-              case ex(c, right, scope, "Binary.switch", false, f1) do
+              case sided.(right, b0, "Binary.switch", f1) do
                 error(s) -> some(error(s))
                 ok({_, f2}) ->
                   present(c, e, "Kernel._number_" <> named)
@@ -13817,21 +13836,25 @@ defmodule AlchemTyping do
         end
     end
   end
-  # Whether Keyword.get(opts, :name, default)'s switch is declared of a
-  # type other than t, the default's, where opts is bound once in the
+  # Whether Keyword.get(opts, :name, default)'s value may be of a type
+  # other than t, the default's. It is not where opts is bound once in the
   # current function by {opts, _, _} = OptionParser.parse(argv, strict:
-  # [...]) (or switches:, of parse_head or parse!) with the types written.
+  # [...]) (or switches:, of parse_head or parse!) with the switch written
+  # of that type, or by a keyword list written with a value of that type
+  # for the key, or with no such key. Of any other list of values of
+  # several kinds (a parameter, a list merged or put into, one written
+  # where it is read) the value there may be of any of them, as Elixir's.
   def switch_other(c: Ctx, e: AlchemJson.J, t: string): boolean do
     args = its(e, "Args")
     key = literal_atom(Enum.at(args, 1, nojson()))
-    if tx(hd(args), "Kind") != "name" or key == "" do false else
+    if tx(hd(args), "Kind") != "name" or key == "" do true else
       case switches_declared(c, tx(hd(args), "Name")) do
         some(declared) ->
           case Map.get(declared, key) do
             some(d) -> switch_held_type(d) != t
             none -> false
           end
-        none -> false
+        none -> true
       end
     end
   end
@@ -13840,16 +13863,35 @@ defmodule AlchemTyping do
   end
   # The types the switches of name are declared of, by switch: where the
   # current function binds name once, the first of the tuple a call of
-  # OptionParser's parse gives, its options written there.
+  # OptionParser's parse gives, its options written there; or name itself
+  # a keyword list as written, opts = [count: 1, name: "x", rest: nil],
+  # each key of the type of the value written for it.
   def switches_declared(c: Ctx, name: string): option[map[string, string]] do
     case Map.get(c.functions, c.current) do
       none -> none
       some(fun) ->
         body = g(fun, "Body")
         parsed = switches_bound(body, name)
-        if length(parsed) != 1 or length(binds_of(body, name, false)) != 1 or Enum.any?(its(fun, "Params"), fn p -> tx(p, "Name") == name end) do none else
-          switch_types(Enum.at(its(g(hd(parsed), "Expr"), "Args"), 1, nojson()))
+        bound = binds_of(body, name, false)
+        if length(bound) != 1 or Enum.any?(its(fun, "Params"), fn p -> tx(p, "Name") == name end) do none else
+          if length(parsed) == 1 do switch_types(Enum.at(its(g(hd(parsed), "Expr"), "Args"), 1, nojson())) else
+            if parsed == [] do written_types(g(hd(bound), "Expr")) else none end
+          end
         end
+    end
+  end
+  # A keyword list as written, [key: value, ...]: by key, the type of the
+  # value written for it where that is a number, a string or a boolean,
+  # and "other" for any other (nil, a call, a list); the first where a key
+  # is written twice, as Keyword.get reads it. none of anything else.
+  def written_types(listed: AlchemJson.J): option[map[string, string]] do
+    pairs = its(listed, "Args")
+    if tx(listed, "Kind") != "list" or pairs == [] or Enum.any?(pairs, fn pair -> length(its(pair, "Args")) != 2 or literal_atom(hd(its(pair, "Args"))) == "" end) do none else
+      some(Map.new(Enum.map(Enum.reverse(pairs), fn pair ->
+        value = Enum.at(its(pair, "Args"), 1, nojson())
+        kind = if tx(value, "Kind") == "literal" do tx(g(value, "Value"), "Kind") else "" end
+        {literal_atom(hd(its(pair, "Args"))), if kind in ["integer", "float", "string", "boolean"] do kind else "other" end}
+      end)))
     end
   end
   def switches_bound(j: AlchemJson.J, name: string): list[AlchemJson.J] do
