@@ -510,7 +510,14 @@ defmodule AlchemCommand do
         tested = if found == [] and String.contains?(name, "$") do Enum.flat_map(bundled_files(bundle), fn path -> module_at(path, module) end) else [] end
         case found ++ tested do
           [place | _] -> place <> named <> (if found == [] do ", a test or setup block of the module" else "" end)
-          [] -> named <> ", a function of the library"
+          [] ->
+            # (A script's statements are the main of a module its file
+            # does not write, Main or Main__script: where they start.)
+            scripted = if name == "main" and (module == "Main" or module == "Main__script") do Enum.flat_map(bundled_files(bundle), fn path -> statements_at(path) end) else [] end
+            case scripted do
+              [place | _] -> place <> "E_COMPILE: the native compiler does not take something in the script's statements"
+              [] -> named <> ", a function of the library"
+            end
         end
       end
     end
@@ -531,6 +538,21 @@ defmodule AlchemCommand do
           some(from) ->
             numbered = Enum.drop(Enum.zip(lines, Enum.to_list(1..length(lines))), from)
             Enum.flat_map(numbered, fn {line, number} -> defined_at(path, line, number, name) end)
+        end
+    end
+  end
+  # Where the statements of the script at path start: its first line that
+  # stands in no module and is neither a comment nor a require.
+  def statements_at(path: string): list[string] do
+    case File.read(path) do
+      error(_) -> []
+      ok(text) ->
+        all = AlchemModules.spans(text)
+        lines = String.split(text, "\n")
+        outside = Enum.find_index(Enum.with_index(lines), fn {line, i} -> AlchemModules.code_line?(line) and not AlchemModules.required?(String.trim(line)) and not Enum.any?(all, fn {_, a, b} -> i + 1 >= a and i + 1 <= b end) end)
+        case outside do
+          some(i) -> [AlchemGuide.shown(path) <> ":#{i + 1}:#{byte_size(Enum.at(lines, i, "")) - byte_size(String.trim_leading(Enum.at(lines, i, ""))) + 1}: "]
+          none -> []
         end
     end
   end
