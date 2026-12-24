@@ -906,6 +906,64 @@ DOCUMENTED = '''defmodule M do
   end
 end
 '''
+# A module documented as Elixir's are: examples after iex>, in the @moduledoc
+# and in a @doc, and in a module within it.
+DOCUMENTED_ELIXIR = '''defmodule Calc do
+  @moduledoc """
+  Sums.
+
+      iex> Calc.add(1, 2)
+      3
+      alx> Calc.twice(0)
+      0
+  """
+
+  @doc """
+  Adds two numbers.
+
+      iex> Calc.add(2, 2)
+      4
+      iex> sum = Calc.add(1, 1)
+      iex> sum + 1
+      3
+  """
+  def add(a, b), do: a + b
+
+  @doc """
+  Twice a number.
+
+      iex> Calc.add(1, 2)
+      ...> |> Calc.twice()
+      ...> |> Calc.twice()
+      12
+  """
+  def twice(n), do: n * 2
+
+  # No examples: no test.
+  @doc """
+  Nothing.
+  """
+  def none(), do: 0
+
+  defmodule Half do
+    @moduledoc """
+    Halves.
+
+        iex> Calc.Half.of(8)
+        4
+    """
+
+    @doc """
+    Half a number.
+
+        iex> Calc.Half.of(3)
+        1
+    """
+    def of(n), do: div(n, 2)
+  end
+end
+'''
+
 DOCUMENTED_TESTS = ['M.double/1', 'M.parsed/1', 'M.day/1', 'M.small/1', 'M.power/1', 'M.failed/1', 'M.shown/1', 'M.total/1', 'M.run/0', 'M.Inner.one/0', 'after']
 DOC_PLACES = [
     # What gives another value than the example says.
@@ -2167,6 +2225,38 @@ def verify(compiler, part=None):
                 done = subprocess.run([str(alchem), command, 'none_test.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
                 assert done.returncode == 1 and 'none_test.alc:4:3: doctest Missing: no imported module has that name' in done.stdout + done.stderr, done
 
+        def doctests_elixir():
+            # Elixir's prompt, iex>, is an example as alx> is, and so are
+            # the examples of a module's @moduledoc, which make one test
+            # named for the module. One that is not what it says fails at
+            # its line, as any other: none is passed over without a word.
+            work = base / 'work' / 'doctests_elixir'
+            work.mkdir(parents=True)
+            (work / 'calc.alc').write_text(DOCUMENTED_ELIXIR)
+            (work / 'calc_test.alc').write_text('defmodule CalcTest do\n  import "calc.alc"\n\n  doctest Calc\n  doctest Calc.Half\n\n  test "after" do\n    assert Calc.add(1, 1) == 2\n  end\nend\n')
+
+            def ran(*arguments):
+                done = subprocess.run([str(alchem), 'test', *arguments, 'calc_test.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
+                assert 'E_COMPILE' not in done.stdout + done.stderr, done
+                return done.returncode, (done.stdout + done.stderr).replace(str(work.resolve()) + '/', '')
+            status, out = ran('-trace')
+            assert status == 0 and '6 tests, 0 failures' in out, out
+            for name in ('doctest module Calc', 'doctest Calc.add/2', 'doctest Calc.twice/1', 'doctest module Calc.Half', 'doctest Calc.Half.of/1', 'after'):
+                assert f'test {name} (' in out, (name, out)
+            for before, after, place in (
+                    ('iex> Calc.add(2, 2)\n      4', 'iex> Calc.add(2, 2)\n      5', 'calc.alc:LINE:4: assertion failed'),
+                    ('iex> Calc.add(1, 2)\n      3', 'iex> Calc.add(1, 2)\n      4', 'calc.alc:LINE:4: assertion failed'),
+                    ('iex> Calc.add(1, 2)\n      ...> |> Calc.twice()\n      ...> |> Calc.twice()\n      12', 'iex> Calc.add(1, 2)\n      ...> |> Calc.twice()\n      ...> |> Calc.twice()\n      13', 'calc.alc:LINE:4: assertion failed'),
+                    ('alx> Calc.twice(0)\n      0', 'alx> Calc.twice(0)\n      1', 'calc.alc:LINE:4: assertion failed'),
+                    ('iex> Calc.Half.of(8)\n        4', 'iex> Calc.Half.of(8)\n        5', 'calc.alc:LINE:6: assertion failed')):
+                assert DOCUMENTED_ELIXIR.count(before) == 1, before
+                changed = DOCUMENTED_ELIXIR.replace(before, after)
+                (work / 'calc.alc').write_text(changed)
+                # (An example is placed at the line of its prompt.)
+                line = changed[:changed.index(after)].count('\n') + 1
+                status, out = ran()
+                assert status == 1 and '6 tests, 1 failure' in out and place.replace('LINE', str(line)) in out, (before, place, line, out)
+
         def crlf_sources():
             # A source whose lines end in \r\n, as an editor on Windows
             # writes one, reads as Elixir reads it: \r\n ends a line, and
@@ -2397,7 +2487,7 @@ def verify(compiler, part=None):
         checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_docs, kept_texts, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_dotted, refused_silent, refused_not_lists, refused_indexed, refused_big, kept_nil, refused_atom_names, refused_shared, refused_builtins, refused_raised, refused_fetch_mixed, refused_with_left, refused_fetch_apart, together, regexes, flunk_marks, fetched, kv, written_keys]
         checked += [refused_tuples]
         checked += [refused_apart, refused_both_empty, refused_option_atoms, refused_defaults, refused_calendar]
-        checked += [refused_unwritten, refused_signed, refused_asked, refused_scripts, refused_doctested, refused_unnamed, imports_within, refused_requires, said_as_json, checked_directories, refused_callers, doctests, placed_modules, crlf_sources]
+        checked += [refused_unwritten, refused_signed, refused_asked, refused_scripts, refused_doctested, refused_unnamed, imports_within, refused_requires, said_as_json, checked_directories, refused_callers, doctests, doctests_elixir, placed_modules, crlf_sources]
 
         # alchem fmt over the repository's own programs
         # (harness/formatted.py): each formatted in one pass that --check
