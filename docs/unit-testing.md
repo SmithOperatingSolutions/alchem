@@ -179,7 +179,7 @@ end
 
 Comments are not documentation: an `alx>` line in a `#` comment is not run. `alchem doc calc.alc` prints a file's documentation, and the examples the compiler shows for its own library (`alchem doc Enum.map`) are checked the same way.
 
-Each documented function becomes one test, `test doctest Calc.double/1`, in which the examples run in order and share their bindings. An example with no result line is simply run. Calls must be qualified, as from any other module, and the module must be imported by the test file, as any other an example names.
+Each documented function becomes one test, `test doctest Calc.double/1`, in which the examples run in order and share their bindings. The examples of the module's `@moduledoc` become one more, `test doctest module Calc`. A line starting with Elixir's prompt, `iex>`, is an example as one starting with `alx>` is, so a module documented for Elixir's `doctest` is tested as it stands. An example with no result line is simply run. Calls must be qualified, as from any other module, and the module must be imported by the test file, as any other an example names.
 
 The examples are checked as the program is. An error in one, and one that gives another value than it says, is reported at its line of the documented file. With `9` written for `8` above:
 
