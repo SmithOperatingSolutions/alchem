@@ -1879,9 +1879,11 @@ See also: alchem syntax tests, alchem doc Gen
 
 ## doctests
 
-doctest Module runs the alx> examples in a module's @doc strings.
+doctest Module runs the alx> examples in a module's @doc and @moduledoc strings.
 
 - In @doc, a line alx> expression is run; the lines after it, up to a blank line, are the expected value.
+- Elixir's prompt, iex>, is read as alx> is.
+- The examples of a @moduledoc are one test, doctest module Name.
 - ...> continues the expression on the next line; an example without an expected value is only run.
 - Examples in one @doc share bindings, top to bottom.
 - ** (ArgumentError) no such name, as an expected value, is the exception the expression fails with and its message; a message ending in ... is only its start.
