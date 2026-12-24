@@ -906,6 +906,64 @@ DOCUMENTED = '''defmodule M do
   end
 end
 '''
+# A module documented as Elixir's are: examples after iex>, in the @moduledoc
+# and in a @doc, and in a module within it.
+DOCUMENTED_ELIXIR = '''defmodule Calc do
+  @moduledoc """
+  Sums.
+
+      iex> Calc.add(1, 2)
+      3
+      alx> Calc.twice(0)
+      0
+  """
+
+  @doc """
+  Adds two numbers.
+
+      iex> Calc.add(2, 2)
+      4
+      iex> sum = Calc.add(1, 1)
+      iex> sum + 1
+      3
+  """
+  def add(a, b), do: a + b
+
+  @doc """
+  Twice a number.
+
+      iex> Calc.add(1, 2)
+      ...> |> Calc.twice()
+      ...> |> Calc.twice()
+      12
+  """
+  def twice(n), do: n * 2
+
+  # No examples: no test.
+  @doc """
+  Nothing.
+  """
+  def none(), do: 0
+
+  defmodule Half do
+    @moduledoc """
+    Halves.
+
+        iex> Calc.Half.of(8)
+        4
+    """
+
+    @doc """
+    Half a number.
+
+        iex> Calc.Half.of(3)
+        1
+    """
+    def of(n), do: div(n, 2)
+  end
+end
+'''
+
 DOCUMENTED_TESTS = ['M.double/1', 'M.parsed/1', 'M.day/1', 'M.small/1', 'M.power/1', 'M.failed/1', 'M.shown/1', 'M.total/1', 'M.run/0', 'M.Inner.one/0', 'after']
 DOC_PLACES = [
     # What gives another value than the example says.
@@ -1059,12 +1117,39 @@ def verify(compiler, part=None):
             cases = [('script_first', 'x = [1, [2]]\nIO.inspect(x)\n', 'm.exs:1:9: expected integer, found list[integer]'),
                      ('script_later', 'IO.puts("a")\nx = [1, [2]]\n', 'm.exs:2:9: expected integer, found list[integer]'),
                      ('script_tail', 'defmodule M do\n  def f, do: 1\nend\nx = [1, [2]]\nIO.inspect(x)\n', 'm.exs:4:9: expected integer, found list[integer]')]
+            # (And with statements before a module, of one line or of
+            # several, between two modules, and in a module that stands
+            # after statements: each on the line it is written on.)
+            before = 'defmodule M do\n  def f, do: 1\nend\n'
+            cases += [('script_before', 'IO.puts("a")\nx = [1, [2]]\n' + before + 'IO.inspect(x)\n', 'm.exs:2:9: expected integer, found list[integer]'),
+                      ('script_before_lines', 'y = [0,\n  0]\nx = [1, [2]]\n' + before + 'IO.inspect({x, y})\n', 'm.exs:3:9: expected integer, found list[integer]'),
+                      ('script_after_lines', 'y = [0,\n  0]\nIO.inspect(y)\n' + before + 'x = [1, [2]]\nIO.inspect(x)\n', 'm.exs:7:9: expected integer, found list[integer]'),
+                      ('script_between', before + 'IO.inspect(M.f())\ndefmodule N do\n  def g, do: 2\nend\nx = [1, [2]]\nIO.inspect(x)\n', 'm.exs:8:9: expected integer, found list[integer]'),
+                      ('script_module_after', 'y = [0,\n  0]\nIO.inspect(y)\ndefmodule M do\n  def f, do: [1, [2]]\nend\nIO.inspect(M.f())\n', 'm.exs:5:18: expected integer, found list[integer]')]
             for name, source, said in cases:
                 work = base / 'work' / name
                 work.mkdir(parents=True)
                 (work / 'm.exs').write_text(source)
                 done = subprocess.run([str(alchem), 'm.exs'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
                 assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+            # What fails as such a script runs is said on its line too, as
+            # Elixir says it (m.exs:N: (file), and m.exs:N: T.bad/1), after
+            # what the statements before it printed: the lines here are
+            # those Elixir 1.20.5 gives for the same files.
+            module = 'defmodule T do\n  def id(n), do: n\n  def bad(n) do\n    {:ok, v} = {:error, n}\n    v\n  end\nend\n'
+            runs = [('failed_before', 'IO.puts("one")\n{:ok, v} = {:error, 2}\n' + module + 'IO.inspect(T.id(v))\n', 'one\n', ['m.exs:2:1: no match of right hand side value', 'at Main.main (m.exs:2)']),
+                    ('failed_before_lines', 'x = [1,\n  2]\n{:ok, v} = {:error, x}\n' + module + 'IO.inspect(T.id(v))\n', '', ['m.exs:3:1: no match of right hand side value', 'at Main.main (m.exs:3)']),
+                    ('failed_after_lines', 'x = [1,\n  2]\nIO.inspect(x)\n' + module + 'IO.inspect(T.id(1))\n{:ok, v} = {:error, T.id(3)}\nIO.inspect(v)\n', '[1, 2]\n1\n', ['m.exs:12:1: no match of right hand side value', 'at Main.main (m.exs:12)']),
+                    ('failed_within', 'x = [1,\n  2]\nIO.inspect(x)\n' + module + 'IO.inspect(T.bad(2))\n', '[1, 2]\n', ['m.exs:7:5: no match of right hand side value', 'at T.bad (m.exs:7)', 'at Main.main (m.exs:11)']),
+                    ('ran_between', 'IO.puts("one")\nx = [1,\n  2]\n' + module + 'IO.inspect(T.id(x))\ndefmodule U do\n  def twice(n), do: n * 2\nend\nIO.inspect(U.twice(T.id(3)))\n', 'one\n[1, 2]\n6\n', [])]
+            for name, source, printed, said in runs:
+                work = base / 'work' / name
+                work.mkdir(parents=True)
+                (work / 'm.exs').write_text(source)
+                done = subprocess.run([str(alchem), 'm.exs'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
+                # (A trace names the file by the path it was read from.)
+                shown = done.stderr.replace(str(work) + '/', '')
+                assert (done.returncode != 0) == (said != []) and done.stdout == printed and all(line in shown for line in said), (name, done.stdout, done.stderr)
 
         def refused_keys():
             # A map whose keys are of several types, where it is refused
@@ -2167,6 +2252,38 @@ def verify(compiler, part=None):
                 done = subprocess.run([str(alchem), command, 'none_test.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
                 assert done.returncode == 1 and 'none_test.alc:4:3: doctest Missing: no imported module has that name' in done.stdout + done.stderr, done
 
+        def doctests_elixir():
+            # Elixir's prompt, iex>, is an example as alx> is, and so are
+            # the examples of a module's @moduledoc, which make one test
+            # named for the module. One that is not what it says fails at
+            # its line, as any other: none is passed over without a word.
+            work = base / 'work' / 'doctests_elixir'
+            work.mkdir(parents=True)
+            (work / 'calc.alc').write_text(DOCUMENTED_ELIXIR)
+            (work / 'calc_test.alc').write_text('defmodule CalcTest do\n  import "calc.alc"\n\n  doctest Calc\n  doctest Calc.Half\n\n  test "after" do\n    assert Calc.add(1, 1) == 2\n  end\nend\n')
+
+            def ran(*arguments):
+                done = subprocess.run([str(alchem), 'test', *arguments, 'calc_test.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
+                assert 'E_COMPILE' not in done.stdout + done.stderr, done
+                return done.returncode, (done.stdout + done.stderr).replace(str(work.resolve()) + '/', '')
+            status, out = ran('-trace')
+            assert status == 0 and '6 tests, 0 failures' in out, out
+            for name in ('doctest module Calc', 'doctest Calc.add/2', 'doctest Calc.twice/1', 'doctest module Calc.Half', 'doctest Calc.Half.of/1', 'after'):
+                assert f'test {name} (' in out, (name, out)
+            for before, after, place in (
+                    ('iex> Calc.add(2, 2)\n      4', 'iex> Calc.add(2, 2)\n      5', 'calc.alc:LINE:4: assertion failed'),
+                    ('iex> Calc.add(1, 2)\n      3', 'iex> Calc.add(1, 2)\n      4', 'calc.alc:LINE:4: assertion failed'),
+                    ('iex> Calc.add(1, 2)\n      ...> |> Calc.twice()\n      ...> |> Calc.twice()\n      12', 'iex> Calc.add(1, 2)\n      ...> |> Calc.twice()\n      ...> |> Calc.twice()\n      13', 'calc.alc:LINE:4: assertion failed'),
+                    ('alx> Calc.twice(0)\n      0', 'alx> Calc.twice(0)\n      1', 'calc.alc:LINE:4: assertion failed'),
+                    ('iex> Calc.Half.of(8)\n        4', 'iex> Calc.Half.of(8)\n        5', 'calc.alc:LINE:6: assertion failed')):
+                assert DOCUMENTED_ELIXIR.count(before) == 1, before
+                changed = DOCUMENTED_ELIXIR.replace(before, after)
+                (work / 'calc.alc').write_text(changed)
+                # (An example is placed at the line of its prompt.)
+                line = changed[:changed.index(after)].count('\n') + 1
+                status, out = ran()
+                assert status == 1 and '6 tests, 1 failure' in out and place.replace('LINE', str(line)) in out, (before, place, line, out)
+
         def placed_modules():
             # What is said of a module stands where it is in its file,
             # whatever stands before it there: a module within another (read
@@ -2350,7 +2467,7 @@ def verify(compiler, part=None):
         checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_docs, kept_texts, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_dotted, refused_silent, refused_not_lists, refused_indexed, refused_big, kept_nil, refused_atom_names, refused_shared, refused_builtins, refused_raised, refused_fetch_mixed, refused_with_left, refused_fetch_apart, together, regexes, flunk_marks, fetched, kv, written_keys]
         checked += [refused_tuples]
         checked += [refused_apart, refused_both_empty, refused_option_atoms, refused_defaults, refused_calendar]
-        checked += [refused_unwritten, refused_signed, refused_asked, refused_scripts, refused_doctested, refused_unnamed, imports_within, refused_requires, said_as_json, checked_directories, refused_callers, doctests, placed_modules]
+        checked += [refused_unwritten, refused_signed, refused_asked, refused_scripts, refused_doctested, refused_unnamed, imports_within, refused_requires, said_as_json, checked_directories, refused_callers, doctests, doctests_elixir, placed_modules]
 
         # alchem fmt over the repository's own programs
         # (harness/formatted.py): each formatted in one pass that --check
