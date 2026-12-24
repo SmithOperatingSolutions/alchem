@@ -262,6 +262,7 @@ def build(from_source=False,converge=False):
         # The pinned compiler's time over the source is the machine's pace
         # (scripts/gate-budget.py): no change moves it but by the source's size.
         if stage==1 and not from_source:BUILT.update(seconds=time.monotonic()-began,source=len(source))
+        if stage==2 and not from_source:BUILT.update(again=time.monotonic()-began)
         if result.stderr:sys.exit(f'FAIL A{stage}: unexpected stderr {result.stderr!r}')
         image.write_bytes(result.stdout);image.chmod(0o700);previous=image
     if converge:
@@ -271,8 +272,31 @@ def build(from_source=False,converge=False):
         return frontend,backend,WORK/'A2'
     if (WORK/'A1').read_bytes()!=(WORK/'A2').read_bytes():sys.exit('FAIL A1/A2 fixpoint mismatch')
     print(f'A1==A2: {len(source):,} source bytes -> {(WORK/"A2").stat().st_size:,} compiler bytes',flush=True)
+    if not from_source:compared(seed,source)
     if not from_source:held.write_text(key)
     return frontend,backend,WORK/'A2'
+
+
+def compared(seed,source):
+    """The compiler just built beside the pinned one, over the same source
+    on this machine (scripts/gate-budget.py, slowed): A2's seconds over
+    A1's. Where it is more than a tenth slower both are timed twice more,
+    one after the other, and the least of each is taken: a run slowed once
+    by its machine is not the compiler. It is said in every run that builds
+    the compiler, and fails the pull request jobs (ALCHEM_GATE_BUDGET=1)."""
+    budget=load('gate-budget')
+    pinned,built=BUILT.get('seconds'),BUILT.get('again')
+    if not pinned or not built:return
+    for _ in range(2):
+        if not budget.slowed(pinned,built):break
+        for image in (seed,WORK/'A1'):
+            began=time.monotonic()
+            subprocess.run([str(image)],input=source,env={'PATH':''},capture_output=True,timeout=120)
+            if image==seed:pinned=min(pinned,time.monotonic()-began)
+            else:built=min(built,time.monotonic()-began)
+    print(f'the compiler built from this source takes {built/pinned:.2f} of the pinned compiler\'s time over its own source ({built:.2f} s and {pinned:.2f} s; scripts/gate-budget.py)',flush=True)
+    said=budget.slowed(pinned,built)
+    if said and os.environ.get('ALCHEM_GATE_BUDGET')=='1':sys.exit(f'FAIL {said} (scripts/gate-budget.py)')
 
 
 FRESH=False
@@ -473,11 +497,16 @@ def main():
     if failed or skipped:sys.exit(f'Quick check FAILED in {total:.1f}s: failed {failed} skipped {skipped} (skips are not passes){unneeded}')
     # Where the times are those of the runners the budget was measured on
     # (ALCHEM_GATE_BUDGET=1: the pull request jobs), a gate far over its
-    # time at this runner's pace fails the run.
-    speed=budget.pace(BUILT.get('seconds'),BUILT.get('source'))
+    # time at this run's pace fails the run. The pace is the run's own: the
+    # median of what its gates took over their times, and that of its
+    # self-build where too few gates ran. What the gates took together is
+    # said and fails nothing (the nightly audit reads it over five runs).
+    built=budget.pace(BUILT.get('seconds'),BUILT.get('source'))
+    own=budget.own_pace(took)
+    speed=own if own is not None else built
     over=budget.over(took,speed=speed) if os.environ.get('ALCHEM_GATE_BUDGET')=='1' else []
-    if os.environ.get('ALCHEM_GATE_BUDGET')=='1':print(f'this runner\'s pace is {speed:.2f} of the times\' (scripts/gate-budget.py): {sum(took.values()):.0f}s of the processors for {sum(json.loads((ROOT/"scripts/gate-seconds.json").read_text()).get(g,60) for g in took)*speed:.0f}s',flush=True)
-    if over:sys.exit(f'Quick check FAILED in {total:.1f}s: every gate passed, but over the time budget (scripts/gate-budget.py):\n'+'\n'.join(over))
+    if os.environ.get('ALCHEM_GATE_BUDGET')=='1':print(f'this run\'s pace is {speed:.2f} of the times\' by {"its gates" if own is not None else "its self-build"} ({built:.2f} by its self-build; scripts/gate-budget.py): {budget.together(took,speed=speed)}',flush=True)
+    if over:sys.exit(f'Quick check FAILED in {total:.1f}s: every gate passed, but far over its time (scripts/gate-budget.py):\n'+'\n'.join(over))
     print(f'Quick check passed: {len(selected)} gates on A2 in {total:.1f}s, {sum(took.values()):.0f}s of the processors (not a full verification; run mise run verify before committing){unneeded}')
 
 
