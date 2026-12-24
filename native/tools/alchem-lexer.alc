@@ -950,8 +950,9 @@ defmodule AlchemLexer do
   #   def f(p1__) do f(p1__, fn a -> a end) end def f(x, g) ...
   # A default sees no parameter, as Elixir's does not: the clause names
   # those before it anew. A head whose defaults are all constants is left
-  # as it is, to the compiler's own defaults. (alchem fmt reads the file as
-  # it is written.)
+  # as it is, to the compiler's own defaults, but one of clauses whose
+  # first clause matches a value where a default stands (default_matched?).
+  # (alchem fmt reads the file as it is written.)
   def defaulted(text: string): string do
     if not String.contains?(text, "\\\\") do text else
       case scan(text) do
@@ -1068,6 +1069,33 @@ defmodule AlchemLexer do
         if named or t.kind == "&" or t.kind == "template" do false else default_constant?(rest) end
     end
   end
+  # Whether a head of clauses (no body after it) is followed by a first
+  # clause that matches a value where a default's parameter stands:
+  #   def f(n, k \\ 0)
+  #   def f(n, 0), do: n
+  # The compiler's own default is a named parameter's, so such a head is
+  # written as the clauses of fewer parameters too. (A name, _ or a name
+  # with its type is no match of a value. after: what follows the head's
+  # line, which may hold the result's type.)
+  def default_matched?(named: Token, with_default: list[boolean], after: list[Token]): boolean do
+    gone = %Token{kind: "EOF", text: "", line: 0, column: 0}
+    d = Enum.at(after, 0, gone)
+    name = Enum.at(after, 1, gone)
+    if not (d.kind == "identifier" and (d.text == "def" or d.text == "defp") and name.kind == "identifier" and name.text == named.text and Enum.at(after, 2, gone).kind == "(") do false else
+      none_yet: list[Token] = []
+      nowhere: list[tuple[list[Token], Token]] = []
+      unopened: list[string] = []
+      {params, _, _} = default_params(Enum.drop(after, 3), unopened, none_yet, nowhere)
+      length(params) == length(with_default) and Enum.any?(Enum.zip(params, with_default), fn {{q, _}, defaulted} -> defaulted and not default_named?(q) end)
+    end
+  end
+  def default_named?(q: list[Token]): boolean do
+    case q do
+      [t] -> t.kind == "identifier" and not (t.text in ["true", "false", "nil"])
+      [t, colon | _] -> t.kind == "identifier" and colon.kind == ":"
+      _ -> false
+    end
+  end
   def default_head(text: string, firsts: map[integer, integer], d: Token, named: Token, params: list[tuple[list[Token], Token]], closing: Token, after: list[Token]): list[tuple[integer, integer, string]] do
     nothing: list[tuple[integer, integer, string]] = []
     halved = Enum.map(params, fn {q, ender} ->
@@ -1077,17 +1105,27 @@ defmodule AlchemLexer do
     with_default = Enum.map(halved, fn {_, given, _} -> given != [] end)
     k = Enum.count(Enum.take_while(with_default, fn x -> not x end))
     n = length(halved)
-    suited = closing.kind == ")" and k < n and Enum.all?(Enum.drop(with_default, k), fn x -> x end) and Enum.all?(halved, fn {before, given, _} -> before != [] and length(given) != 1 end) and not Enum.all?(halved, fn {_, given, _} -> default_constant?(Enum.drop(given, 1)) end)
+    formed = closing.kind == ")" and k < n and Enum.all?(Enum.drop(with_default, k), fn x -> x end) and Enum.all?(halved, fn {before, given, _} -> before != [] and length(given) != 1 end)
+    suited = formed and (not Enum.all?(halved, fn {_, given, _} -> default_constant?(Enum.drop(given, 1)) end) or default_matched?(named, with_default, Enum.drop_while(after, fn t -> t.line == closing.line end)))
     if not suited do nothing else
       gone = %Token{kind: "EOF", text: "", line: 0, column: 0}
       # The result's type, written after the bracket, and whether a body
       # follows the head: one of clauses has none.
       resulted = Enum.at(after, 0, gone).kind == ":" and Enum.at(after, 0, gone).line == closing.line
       left_over = if resulted do Enum.drop_while(after, fn t -> not (t.kind == "," or (t.kind == "identifier" and (t.text == "do" or t.text == "when"))) end) else after end
-      next = Enum.at(left_over, 0, gone)
-      gives = if resulted and next.kind != "EOF" do String.trim_trailing(part(text, default_place(text, firsts, Enum.at(after, 0, gone)), default_place(text, firsts, next))) else "" end
+      # (A head of clauses given its result's type, def f(n, k \\ 0): t,
+      # as the checker writes one a union: the type is the rest of its
+      # line, and the clauses written here give it.)
+      lined = Enum.take_while(after, fn t -> t.line == closing.line end)
+      alone = resulted and length(lined) > 1 and not Enum.any?(lined, fn t -> t.kind == "," or (t.kind == "identifier" and (t.text == "do" or t.text == "when")) end)
+      ended = List.last(lined, gone)
+      type_end = default_place(text, firsts, ended) + byte_size(ended.text)
+      next = if alone do gone else Enum.at(left_over, 0, gone) end
+      gives = if alone do part(text, default_place(text, firsts, Enum.at(after, 0, gone)), type_end) else
+        (if resulted and next.kind != "EOF" do String.trim_trailing(part(text, default_place(text, firsts, Enum.at(after, 0, gone)), default_place(text, firsts, next))) else "" end)
+      end
       bodied = next.kind == "," or (next.kind == "identifier" and (next.text == "do" or next.text == "when"))
-      if resulted and (gives == "" or not bodied) do nothing else
+      if resulted and not alone and (gives == "" or not bodied) do nothing else
         pieces = Enum.map(Enum.with_index(halved), fn {{before, given, ender}, i} ->
           first = Enum.at(before, 0, gone)
           stop = default_place(text, firsts, if given == [] do ender else Enum.at(given, 0, gone) end)
@@ -1103,7 +1141,7 @@ defmodule AlchemLexer do
           {elem(Enum.at(pieces, j - 1, {"", "", "", 0, 0}), 4), elem(Enum.at(pieces, j, {"", "", "", 0, 0}), 3), ") end " <> d.text <> " " <> named.text <> "(" <> clause_head(j)}
         end)
         shut = default_place(text, firsts, closing)
-        trailing = if bodied do {shut, shut, ") end " <> d.text <> " " <> named.text <> "(" <> Enum.join(Enum.map(pieces, fn {written, _, _, _, _} -> written end), ", ")} else {shut, shut + 1, ") end"} end
+        trailing = if bodied do {shut, shut, ") end " <> d.text <> " " <> named.text <> "(" <> Enum.join(Enum.map(pieces, fn {written, _, _, _, _} -> written end), ", ")} else {shut, if alone do type_end else shut + 1 end, ") end"} end
         [leading] ++ middles ++ [trailing]
       end
     end

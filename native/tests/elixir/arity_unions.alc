@@ -33,7 +33,6 @@ defmodule ArityUnions do
     IO.inspect({find(1), find(0), find(1, 2), find(5, 2)})
     IO.inspect({step(:up), step(:down), step(:up, 5), step(:down, 5)})
     IO.inspect({turn(:left), turn(:right)})
-    IO.inspect(Enum.map([:up, :down], fn d -> step(d, 1000) end))
     case find(3) do
       {:ok, n} -> IO.puts("found #{n}")
       :none -> IO.puts("none")
