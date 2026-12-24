@@ -430,6 +430,32 @@ def examples():
     assert problems(gone, dict(measured, measured='y'), measured, {g: gates[g] for g in gates if g != 'b'}, when, seconds) == []
     assert any('a is lowered' in p for p in problems(dict(seconds, a=5), measured, measured, gates, when, seconds))
     assert problems(dict(seconds, a=5), dict(measured, measured='y'), measured, gates, when, seconds) == []
+    # The budget raised: only by a change that measures the times again and
+    # says what each sum was and is (raised, which --refresh --room writes).
+    # Raised with nothing said, with the times as they were, or with the
+    # sums of another raise, it is refused.
+    more = dict(seconds, a=15)
+    named = {'pull_request': 35, 'every': 335, 'measured': 'y', 'raised': {'pull_request': [30, 35], 'every': [330, 335]}}
+    assert problems(more, named, measured, gates, when, seconds) == []
+    assert sorted(p.split(':')[0] for p in problems(more, dict(named, measured='x'), measured, gates, when, seconds)) == ['the budget every is raised from 330 s to 335 s', 'the budget pull_request is raised from 30 s to 35 s']
+    assert [p.split(':')[0] for p in problems(more, dict(named, raised={'pull_request': [30, 35], 'every': [300, 335]}), measured, gates, when, seconds)] == ['the budget every is raised from 330 s to 335 s']
+    assert [p.split(':')[0] for p in problems(more, {k: v for k, v in named.items() if k != 'raised'}, measured, gates, when, seconds)] == ['the budget pull_request is raised from 30 s to 35 s', 'the budget every is raised from 330 s to 335 s']
+    # Once it is where the change left the main branch it is the budget, and
+    # goes down again from there.
+    assert problems(more, named, named, gates, when, more) == []
+    assert [p.split(':')[0] for p in problems(more, dict(named, every=336), named, gates, when, more)] == ['the budget every is raised from 335 s to 336 s']
+    # The sums with room over the times measured (--refresh --room 5): a
+    # twentieth over each, and what is raised by it written with what it was.
+    assert roomed((30, 330), {'pull_request': 30, 'every': 330}, 5) == ({'pull_request': 32, 'every': 347}, {'pull_request': [30, 32], 'every': [330, 347]})
+    assert roomed((30, 330), {'pull_request': 40, 'every': 330}, 5) == ({'pull_request': 32, 'every': 347}, {'every': [330, 347]})
+    assert roomed((30, 330), {'pull_request': 40, 'every': 400}, None) == ({'pull_request': 30, 'every': 330}, {})
+    assert roomed((30, 330), {'pull_request': 20, 'every': 400}, None) == ({'pull_request': 20, 'every': 330}, {})
+    assert roomed((30, 330), {}, None) == ({'pull_request': 30, 'every': 330}, {})
+    # What --refresh is asked: the logs, the fewest runs of a gate, the room.
+    assert asked(['a.log', 'b.log']) == (['a.log', 'b.log'], 3, None)
+    assert asked(['--least', '2', 'a.log']) == (['a.log'], 2, None)
+    assert asked(['--room', '5', '--least', '2', 'a.log']) == (['a.log'], 2, 5.0)
+    assert asked(['--least', '4', '--room', '2.5', 'a.log', 'b.log']) == (['a.log', 'b.log'], 4, 2.5)
     # The times measured again: medians of three runs or more.
     logs = [' 3.40s pass a, 10s of the processors\n90.00s pass big, 300s of the processors\n', '2026 4.00s pass a, 12s of the processors\n80.20s pass big, 280s of the processors\n', ' 3.60s pass a, 13s of the processors\n99.00s pass big, 340s of the processors\n 1.00s pass old\n']
     assert medians(logs) == {'a': 12, 'big': 300}
