@@ -995,11 +995,15 @@ defmodule AlchemCommand do
   # One test file: {passed, failed, excluded, skipped, broken}; its cover
   # file is read into the counts.
   def one(file: string, binary: string, s: Settings, seed: string): list[integer] do
-    problem = build(file, binary, false)
+    # A file with no test in it is checked as what a program imports, and
+    # has none to run, as ExUnit has it: there is no program to make of it.
+    untested = no_tests?(file)
+    # (Said of the file as the command names it, as a file of tests is.)
+    problem = if not untested do build(file, binary, false) else if blank?(file) do "" else String.replace(check_problem(file, false), Path.expand(file) <> ":", file <> ":") end end
     if problem != "" do
       IO.write("\n" <> file <> " did not compile:\n  " <> problem <> "\n")
       [0, 0, 0, 0, 1]
-    else
+    else if untested do [0, 0, 0, 0, 0] else
       settings = ["ALCHEM_SEED=" <> seed, "ALCHEM_TEST_ONLY=" <> s.only, "ALCHEM_TEST_TAGS=" <> s.tag, "ALCHEM_TEST_EXCLUDE=" <> s.exclude, "ALCHEM_TEST_MAX_FAILURES=#{s.max_failures}", "ALCHEM_TEST_TIMEOUT=#{s.timeout_ms}", "ALCHEM_TEST_RECEIVE_TIMEOUT=#{if s.receive_ms <= 0 do 100 else s.receive_ms end}", "ALCHEM_TEST_RESULT=" <> binary <> ".result", "ALCHEM_COVER_FILE=" <> binary <> ".cover"]
       ran = AlchemRuns.program(binary, [], %AlchemRuns.How{more: if s.trace do settings ++ ["ALCHEM_TEST_TRACE=1"] else settings end, dir: "", errors: "=", group: true, ms: 0})
       status = ran.status
@@ -1020,6 +1024,21 @@ defmodule AlchemCommand do
       else
         numbers ++ [0]
       end
+    end end
+  end
+  # Whether a file holds nothing but blank lines and comments: no module to
+  # check, and no test.
+  def blank?(file: string): boolean do
+    case File.read(file) do
+      ok(text) -> Enum.all?(String.split(text, "\n"), fn line -> String.trim(line) == "" or String.starts_with?(String.trim(line), "#") end)
+      error(_) -> false
+    end
+  end
+  # Whether a file that can be read holds no test, no doctest and no main.
+  def no_tests?(file: string): boolean do
+    case File.read(file) do
+      ok(text) -> not has_main?(text) and not (AlchemLexer.code_of(text) =~ ~r/(^|\n)[ \t]*(test|doctest|describe)[ \t(]/)
+      error(_) -> false
     end
   end
 
