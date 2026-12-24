@@ -1,0 +1,97 @@
+defmodule RaisedInspectTest do
+  @moduletag area: "exceptions"
+
+  # A rescued exception given out of its arm, written by IO.inspect and
+  # inspect with options: the struct of its kind, as Elixir writes it.
+  def caught(text) do
+    try do
+      raise(ArgumentError, text)
+    rescue
+      e -> e
+    end
+  end
+
+  def failed() do
+    try do
+      raise("boom")
+    rescue
+      e -> e
+    end
+  end
+
+  describe "IO.inspect of a rescued exception" do
+    test "with a label, a string or an atom" do
+      x = caught("bad")
+      assert(capture_io(fn -> IO.inspect(x, label: "got") end) == "got: %ArgumentError{message: \"bad\"}\n")
+      assert(capture_io(fn -> IO.inspect(x, label: :got) end) == "got: %ArgumentError{message: \"bad\"}\n")
+      assert(capture_io(fn -> x |> IO.inspect(label: "piped") end) == "piped: %ArgumentError{message: \"bad\"}\n")
+    end
+
+    test "with pretty:, width: and limit:" do
+      x = caught("bad")
+      assert(capture_io(fn -> IO.inspect(x, pretty: true) end) == "%ArgumentError{message: \"bad\"}\n")
+      assert(capture_io(fn -> IO.inspect(x, width: 20) end) == "%ArgumentError{\n  message: \"bad\"\n}\n")
+      assert(capture_io(fn -> IO.inspect(x, limit: 5) end) == "%ArgumentError{message: \"bad\"}\n")
+      assert(capture_io(fn -> IO.inspect(x, label: "both", width: 20) end) == "both: %ArgumentError{\n  message: \"bad\"\n}\n")
+    end
+
+    test "gives the exception it was given" do
+      x = caught("bad")
+      capture_io(fn ->
+        y = IO.inspect(x, label: "got")
+        assert(Exception.message(y) == "bad")
+        z = IO.inspect(x, width: 20)
+        assert(Exception.message(z) == "bad")
+      end)
+    end
+
+    test "in a tuple, a list and a map" do
+      x = caught("bad")
+      assert(capture_io(fn -> IO.inspect({:error, x}, label: "tuple") end) == "tuple: {:error, %ArgumentError{message: \"bad\"}}\n")
+      assert(capture_io(fn -> IO.inspect([x, x], label: "list") end) == "list: [%ArgumentError{message: \"bad\"}, %ArgumentError{message: \"bad\"}]\n")
+      assert(capture_io(fn -> IO.inspect(%{e: x}, label: "map") end) == "map: %{e: %ArgumentError{message: \"bad\"}}\n")
+      assert(capture_io(fn -> IO.inspect({:error, x}, pretty: true, width: 30) end) == "{:error,\n %ArgumentError{\n   message: \"bad\"\n }}\n")
+    end
+
+    test "of a raise with a message alone" do
+      y = failed()
+      assert(capture_io(fn -> IO.inspect(y, label: "runtime") end) == "runtime: %RuntimeError{message: \"boom\"}\n")
+      assert(capture_io(fn -> IO.inspect(y, pretty: true) end) == "%RuntimeError{message: \"boom\"}\n")
+      assert(capture_io(fn -> IO.inspect({y, caught("bad")}, label: "two") end) == "two: {%RuntimeError{message: \"boom\"}, %ArgumentError{message: \"bad\"}}\n")
+    end
+
+    test "in its rescue arm" do
+      text = capture_io(fn ->
+        try do
+          raise(ArgumentError, "in its arm")
+        rescue
+          e ->
+            IO.inspect(e, label: "arm")
+            IO.inspect(e, width: 20)
+        end
+      end)
+      assert(text == "arm: %ArgumentError{message: \"in its arm\"}\n%ArgumentError{\n  message: \"in its arm\"\n}\n")
+    end
+
+    test "with a message longer than the line" do
+      long = caught(String.duplicate("word ", 20))
+      assert(capture_io(fn -> IO.inspect(long, label: "long") end) == "long: %ArgumentError{\n  message: \"" <> String.duplicate("word ", 20) <> "\"\n}\n")
+    end
+  end
+
+  describe "inspect of a rescued exception" do
+    test "with options, alone" do
+      x = caught("bad")
+      assert(inspect(x, pretty: true) == "%ArgumentError{message: \"bad\"}")
+      assert(inspect(x, width: 20, pretty: true) == "%ArgumentError{\n  message: \"bad\"\n}")
+      assert(inspect(x, limit: 5) == "%ArgumentError{message: \"bad\"}")
+    end
+
+    test "with options, in a tuple and a list" do
+      x = caught("bad")
+      assert(inspect({:error, x}, pretty: true, width: 30) == "{:error,\n %ArgumentError{\n   message: \"bad\"\n }}")
+      assert(inspect([x], limit: 5) == "[%ArgumentError{message: \"bad\"}]")
+      assert(([x] |> inspect(pretty: true)) == "[%ArgumentError{message: \"bad\"}]")
+    end
+  end
+end
