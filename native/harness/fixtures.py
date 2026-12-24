@@ -1089,7 +1089,9 @@ def verify(compiler, part=None):
                 work.mkdir(parents=True)
                 (work / 'm.exs').write_text(source)
                 done = subprocess.run([str(alchem), 'm.exs'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
-                assert (done.returncode != 0) == (said != []) and done.stdout == printed and all(line in done.stderr for line in said), (name, done.stdout, done.stderr)
+                # (A trace names the file by the path it was read from.)
+                shown = done.stderr.replace(str(work) + '/', '')
+                assert (done.returncode != 0) == (said != []) and done.stdout == printed and all(line in shown for line in said), (name, done.stdout, done.stderr)
 
         def refused_keys():
             # A map whose keys are of several types, where it is refused
