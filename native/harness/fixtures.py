@@ -2167,6 +2167,44 @@ def verify(compiler, part=None):
                 done = subprocess.run([str(alchem), command, 'none_test.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
                 assert done.returncode == 1 and 'none_test.alc:4:3: doctest Missing: no imported module has that name' in done.stdout + done.stderr, done
 
+        def crlf_sources():
+            # A source whose lines end in \r\n, as an editor on Windows
+            # writes one, reads as Elixir reads it: \r\n ends a line, and
+            # a string, a heredoc and a sigil keep theirs. What is printed,
+            # and the line of what fails, are what Elixir 1.20.5 gives for
+            # the same bytes run as a script.
+            def written(name, text):
+                (work / name).parent.mkdir(parents=True, exist_ok=True)
+                (work / name).write_bytes(text.replace('\n', '\r\n').encode())
+            def ran(arguments):
+                done = subprocess.run([str(alchem)] + arguments, capture_output=True, cwd=work, env=env, timeout=600)
+                return done.returncode, done.stdout.decode(), done.stderr.decode().replace(str(work) + '/', '')
+            work = base / 'work' / 'crlf'
+            module = ('defmodule N do\n  def doc do\n    """\n    one\n    two\n    """\n  end\n  def text do\n    "a\nb"\n  end\n'
+                      '  def main do\n    IO.inspect(doc())\n    IO.inspect(text())\n    IO.inspect(byte_size(~s(x\ny)))\n    # a comment\n'
+                      '    x = [1,\n      2]\n    IO.inspect(x)\n  end\nend\n')
+            written('n.alc', module)
+            written('n.exs', module + '\nN.main()\n')
+            printed = '"one\\r\\ntwo\\r\\n"\n"a\\r\\nb"\n4\n[1, 2]\n'
+            for arguments in (['run', 'n.alc'], ['n.exs']):
+                assert ran(arguments) == (0, printed, ''), (arguments, ran(arguments))
+            # A file it imports, a script of statements, a module of tests,
+            # the place of what the checker says and of what fails.
+            written('lib/lib.alc', 'defmodule Lib do\n  def twice(n) do\n    n * 2\n  end\nend\n')
+            written('m.alc', 'defmodule Main do\n  import "lib/lib.alc"\n  def main() do\n    IO.inspect(Lib.twice(2))\n  end\nend\n')
+            assert ran(['run', 'm.alc']) == (0, '4\n', ''), ran(['run', 'm.alc'])
+            written('s.exs', 'defmodule S do\n  def twice(n) do\n    n * 2\n  end\nend\nx = S.twice(2)\nIO.inspect(x)\n')
+            assert ran(['s.exs']) == (0, '4\n', ''), ran(['s.exs'])
+            written('t_test.alc', 'defmodule TTest do\n  test "adds" do\n    assert 1 + 1 == 2\n  end\nend\n')
+            tested = ran(['test', 't_test.alc'])
+            assert tested[0] == 0 and '1 test, 0 failures' in tested[1], tested
+            written('e.alc', 'defmodule E do\n  def main do\n    x = [1, [2]]\n    IO.inspect(x)\n  end\nend\n')
+            refused = ran(['run', 'e.alc'])
+            assert refused[0] != 0 and 'e.alc:3:13: expected integer, found list[integer]' in refused[1] + refused[2], refused
+            written('f.alc', 'defmodule F do\n  def main do\n    IO.puts("a")\n    {:ok, v} = {:error, 1}\n    IO.inspect(v)\n  end\nend\n')
+            failed = ran(['run', 'f.alc'])
+            assert failed[0] != 0 and failed[1] == 'a\n' and 'f.alc:4:5: no match of right hand side value' in failed[2] and 'at F.main (f.alc:4)' in failed[2], failed
+
         def placed_modules():
             # What is said of a module stands where it is in its file,
             # whatever stands before it there: a module within another (read
@@ -2350,7 +2388,7 @@ def verify(compiler, part=None):
         checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_docs, kept_texts, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_dotted, refused_silent, refused_not_lists, refused_indexed, refused_big, kept_nil, refused_atom_names, refused_shared, refused_builtins, refused_raised, refused_fetch_mixed, refused_with_left, refused_fetch_apart, together, regexes, flunk_marks, fetched, kv, written_keys]
         checked += [refused_tuples]
         checked += [refused_apart, refused_both_empty, refused_option_atoms, refused_defaults, refused_calendar]
-        checked += [refused_unwritten, refused_signed, refused_asked, refused_scripts, refused_doctested, refused_unnamed, imports_within, refused_requires, said_as_json, checked_directories, refused_callers, doctests, placed_modules]
+        checked += [refused_unwritten, refused_signed, refused_asked, refused_scripts, refused_doctested, refused_unnamed, imports_within, refused_requires, said_as_json, checked_directories, refused_callers, doctests, placed_modules, crlf_sources]
 
         # alchem fmt over the repository's own programs
         # (harness/formatted.py): each formatted in one pass that --check
