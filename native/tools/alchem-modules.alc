@@ -1890,8 +1890,9 @@ defmodule AlchemModules do
   # A script of modules and statements, as Elixir runs one: the statements
   # outside the modules are what it does, where no module defines main.
   # They read as the main of one more module, which starts where the last
-  # module ends, so that each statement after it stays on its line; those
-  # before it (seldom more than a call or two) are made first.
+  # module ends, so that each statement after it stays on its line. Where
+  # statements stand before a module too, the main starts on the first of
+  # them and the modules after it are given after the main (tailed_early).
   def tailed?(whole: string): boolean do
     text = AlchemLexer.code_of(whole)
     all = spans(text)
@@ -1910,10 +1911,9 @@ defmodule AlchemModules do
         inside = Enum.any?(all, fn {_, a, b} -> i + 1 >= a and i + 1 <= b end)
         if i + 1 > ended or inside or not code_line?(line) or required?(String.trim(line)) do [] else [line] end
       end)
-      single = Enum.all?(early, fn line -> scripted?(String.trim(line)) end)
-      first = if early == [] do "" else (if single do Enum.join(Enum.map(early, fn line -> String.trim(line) end), "; ") <> "; " else Enum.join(early, "\n") <> "\n" end) end
+      if early != [] do tailed_early(text, all, lines, name) else
       moved = moved_before(text, ended + 1)
-      head = "defmodule " <> name <> " do def main() do " <> (if moved > 0 do line_mark(ended + 1 - moved) else "" end) <> first
+      head = "defmodule " <> name <> " do def main() do " <> (if moved > 0 do line_mark(ended + 1 - moved) else "" end)
       kept = Enum.map(Enum.with_index(lines), fn {line, i} ->
         inside = Enum.any?(all, fn {_, a, b} -> i + 1 >= a and i + 1 <= b end)
         if i + 1 <= ended do (if inside or required?(String.trim(line)) do line else "" end) else (if required?(String.trim(line)) do "" else line end) end
@@ -1925,7 +1925,34 @@ defmodule AlchemModules do
         [] -> [head]
       end
       Enum.join(before ++ rest, "\n") <> "\nend\nend\n"
+      end
     end
+  end
+  # A script with statements before a module: its main starts on the first
+  # of them and every statement stays on its line, so that what is said of
+  # one is said there. The modules written after that line are given after
+  # the main, each saying the line it stood on (line_mark), as a module
+  # moved out of another does.
+  def tailed_early(text: string, all: list[tuple[string, integer, integer]], lines: list[string], name: string): string do
+    outer = Enum.filter(all, fn {_, a, b} -> not Enum.any?(all, fn {_, c, d} -> c < a and d >= b end) end)
+    inside = fn(i: integer): boolean do Enum.any?(outer, fn {_, a, b} -> i + 1 >= a and i + 1 <= b end) end
+    started = case Enum.find_index(Enum.with_index(lines), fn {line, i} -> not inside.(i) and code_line?(line) and not required?(String.trim(line)) end) do
+      some(i) -> i
+      none -> 0
+    end
+    # (Where no module says its line yet, each says its own: one without,
+    # in a text that has some, reads as made here.)
+    said = Enum.any?(all, fn {_, a, _} -> mark_in(Enum.at(lines, a - 1, "")) != "" end)
+    firsts = Map.new(Enum.map(all, fn {_, a, _} -> {a, true} end))
+    told = Enum.map(Enum.with_index(lines), fn {line, i} -> if said or not Map.has_key?(firsts, i + 1) do line else line <> line_mark(i + 1) end end)
+    head = "defmodule " <> name <> " do def main() do " <> line_mark(started + 1 - moved_before(text, started + 1))
+    kept = Enum.map(Enum.with_index(told), fn {line, i} ->
+      if i < started do (if inside.(i) or required?(String.trim(line)) do line else "" end) else
+        if inside.(i) or required?(String.trim(line)) do "" else (if i == started do head <> line else line end) end
+      end
+    end)
+    after = Enum.flat_map(outer, fn {_, a, b} -> if a - 1 < started do [] else Enum.slice(told, a - 1, b - a + 1) end end)
+    Enum.join(kept, "\n") <> "\nend\nend\n" <> Enum.join(after, "\n") <> "\n"
   end
   # A script whose statements call main as functions are called, as
   # Elixir runs them: two modules' mains (A.main(); B.main()), one called
