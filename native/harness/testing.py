@@ -1278,9 +1278,10 @@ RUNS=[({'cart_test.alc': 'defmodule CartTest do\n'
   'x_test.alc',
   {'ALCHEM_SEED': '0'},
   'stdin',
-  2,
+  # (As ExUnit: the module's tests are invalid, and the program goes on.)
+  1,
+  b'?\n\n  1) ETest: failure on setup_all callback, all tests have been invalidated\n     <stdin>:3:17: all broke\n       at setup (<stdin>:3)\n',
   b'',
-  b'<stdin>:3:17: all broke\n  at setup (<stdin>:3)\n',
   b''),
  ({'x_test.alc': 'defmodule BTest do\n'
                  '  struct P do\n'
@@ -2259,6 +2260,25 @@ RUNS.append(({'entry_test.alc': 'defmodule EntryTest do\n'
                   '  end\n'
                   'end\n'},
  'entry_test.alc', {}, 'stdin', 0, b'.\n', b'', b''))
+
+
+# Every module of the file compiled is run, each with its own setup_all, and
+# not those of a test file it imports, which are run where that file is.
+TWO = 'defmodule ZebraTest do\n  test "a" do\n    assert(1 == 1)\n  end\nend\n\ndefmodule AntTest do\n  setup_all do\n    20\n  end\n\n  test "b", base do\n    assert(base == 21)\n  end\nend\n'
+RUNS.append(({'two_test.alc': TWO}, 'two_test.alc', {'ALCHEM_SEED': '1'}, 'stdin', 1,
+             b'.F\n\n  1) test b (AntTest)\n     <stdin>:12\n     <stdin>:13:5: assertion failed\n          code:  base == 21\n          left:  20\n          right: 21\n       at test b (<stdin>:13)\n', b'', b''))
+RUNS.append(({'two_test.alc': TWO.split('\n\n')[0] + '\n', 'main_test.alc': 'defmodule MainTest do\n  import "two_test.alc"\n\n  test "m" do\n    assert(1 == 1)\n  end\nend\n'},
+             'main_test.alc', {'ALCHEM_SEED': '1'}, 'bundle', 0, b'.\n', b'', b''))
+
+
+# As many modules as a program may have: 300, the first and the 257th with
+# setup blocks and describes of one name.
+def many(i):
+    if i not in (0, 256):
+        return f'defmodule M{i}Test do\n  test "t" do\n    assert(1 == 1)\n  end\nend\n'
+    return (f'defmodule M{i}Test do\n  setup do\n    {i}\n  end\n\n  describe "same" do\n    setup do\n      {i + 1}\n    end\n\n    test "in it", c do\n      assert(c == {i + 1})\n    end\n  end\n\n'
+            f'  test "its own", c do\n    assert(c == {i})\n  end\nend\n')
+RUNS.append(({'many_test.alc': '\n'.join(many(i) for i in range(300))}, 'many_test.alc', {'ALCHEM_SEED': '1'}, 'stdin', 0, b'.' * 302 + b'\n', b'', b''))
 
 
 # An assert in parentheses, (assert(c)), or piped into, value |> assert(), is

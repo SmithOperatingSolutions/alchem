@@ -217,29 +217,53 @@ defmodule AlchemDoctest do
 
   # What the examples may name: every module of the file they document, and
   # what the file of the tests imports. A package's file names no file
-  # outside it.
+  # outside it. (The modules of tests are not among them: they take in the
+  # examples.)
   def imports(file: string, tests: string, given: fn[string, result[string, string]]): list[string] do
+    {units, held} = tested_units(tests, given)
     own = case given.(file) do
       error(_) -> []
       ok(text) ->
         {names, first} = AlchemModules.names(text, false)
         Enum.flat_map(names, fn name ->
-          if name == first do (if file == tests do [] else ["../" <> List.last(String.split(file, "/"), file)] end) else [name <> ".alc"] end
+          at = if name == first do file else file <> "/" <> name <> ".alc" end
+          if at == tests or at in held do [] else
+            if name == first do ["../" <> List.last(String.split(file, "/"), file)] else [name <> ".alc"] end
+          end
         end)
     end
-    tested = case AlchemModules.read(tests, given) do
-      ok(text) -> targets(text)
-      error(_) -> []
-    end
-    packaged = Enum.any?(tested, fn target -> String.contains?(target, "@") and String.starts_with?(resolved(tests, target), file) end)
-    others = Enum.flat_map(tested, fn target ->
-      path = resolved(tests, target)
+    tested = Enum.flat_map(units, fn unit ->
+      case AlchemModules.read(unit, given) do
+        ok(text) -> Enum.map(targets(text), fn target -> {target, resolved(unit, target)} end)
+        error(_) -> []
+      end
+    end)
+    packaged = Enum.any?(tested, fn {target, path} -> String.contains?(target, "@") and String.starts_with?(path, file) end)
+    others = Enum.flat_map(tested, fn {target, path} ->
       {within, _} = AlchemModules.within(path)
-      if path == file or within == file or unit?(path) do [] else
+      if path == file or within == file or unit?(path) or path in held do [] else
         if String.contains?(target, "@") do [target] else if packaged do [] else [relative(file, path)] end end
       end
     end)
     Enum.uniq(own ++ others)
+  end
+  # The paths of the modules of a file of tests, the file's own first, and
+  # of those that hold tests.
+  def tested_units(tests: string, given: fn[string, result[string, string]]): tuple[list[string], list[string]] do
+    alone: list[string] = [tests]
+    case given.(tests) do
+      error(_) -> {alone, alone}
+      ok(text) ->
+        {names, first} = AlchemModules.names(text, false)
+        if length(names) < 2 do {alone, alone} else
+          made = AlchemModules.dotted(AlchemModules.nested(text))
+          spans = AlchemModules.spans(made)
+          lines = String.split(made, "\n")
+          paths = Enum.map([first | Enum.filter(names, fn n -> n != first end)], fn n -> {n, if n == first do tests else tests <> "/" <> n <> ".alc" end} end)
+          holding = Enum.filter(paths, fn {n, _} -> AlchemModules.tests_held?(spans, lines, n) end)
+          {Enum.map(paths, fn {_, at} -> at end), Enum.map(holding, fn {_, at} -> at end)}
+        end
+    end
   end
   # A path as one in a directory names it, both from the root.
   def relative(directory: string, path: string): string do
@@ -389,7 +413,10 @@ defmodule AlchemDoctest do
             some([_, module]) when opened >= 0 ->
               {target, names} = found(brought, path, module, given)
               if names == [] do {sofar, opened} else
-                unit = target <> "/" <> named(module) <> "." <> Base.encode16(absolute(path)) <> ".alc"
+                # (One module of examples for all the modules of a file.)
+                whole = absolute(path)
+                {within, _} = AlchemModules.within(whole)
+                unit = target <> "/" <> named(module) <> "." <> Base.encode16(if within == "" do whole else within end) <> ".alc"
                 shown = String.replace(module, "__dot__", ".")
                 tests = Enum.join(Enum.map(Enum.with_index(names), fn {name, k} -> "test " <> literal("doctest " <> shown <> "." <> name) <> " do " <> named(module) <> ".example_" <> Integer.to_string(k) <> "() end" end), "; ")
                 header = AlchemModules.imported(Map.get(sofar, opened, Enum.at(lines, opened, "")), " import \"" <> unit <> "\"")
@@ -416,7 +443,9 @@ defmodule AlchemDoctest do
         if file == "" do {before, names} else
           case unit_of(file, module, given) do
             error(_) -> {before, names}
-            ok(text) -> {if within == "" do target else String.slice(target, 0, String.length(target) - String.length(name) - 5) end, Enum.map(documents(text), fn d -> d.name end)}
+            # (Shop.alc, as another module of the same file names it, is
+            # beside it: the file is the directory both stand in.)
+            ok(text) -> {if within == "" do target else if target == name <> ".alc" do "." else String.slice(target, 0, String.length(target) - String.length(name) - 5) end end, Enum.map(documents(text), fn d -> d.name end)}
           end
         end
       end

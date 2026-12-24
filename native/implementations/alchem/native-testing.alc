@@ -5,18 +5,21 @@ defmodule NativeTesting do
   # (nc_rewritten), as macros are, and with their pieces (native-macros.alc):
   # every test and setup block becomes a function of one word, the context,
   # and a module of the library's kind is added whose main calls the runner
-  # (library/Testing.alc) with the tests of the first module.
+  # (library/Testing.alc) with the tests of every module of the file
+  # compiled, as ExUnit runs them. A test file it imports is a file of its
+  # own: its tests run where it is the one compiled (tm_runs).
   #
   # The walk. A cursor is 50 bytes: the position, where the tags waiting for
   # the next test start (0 for none), a status (0 in a module, 1 at the end
   # of the text, 2 for text that is no program, 3 between modules), the
   # describe block being read (its record's number plus one), how deep it
-  # stands, 1 after def or @, the module's number, the number of records,
+  # stands, 1 after def or @, a byte that is 0, the number of records,
   # and the describe blocks around the position. A record is 32 bytes: its
   # kind (1 test, 2 setup, 3 setup_all, 4 describe, 5 @moduletag, 6 doctest,
-  # 7 the end of a describe, 8 tags nothing follows), where it starts, its
-  # describe block and depth, its name, its tags, its parameter, its do, the
-  # end of its body, and its module.
+  # 7 the end of a describe, 8 tags nothing follows, 9 the body of a
+  # function, 10 a module, before the records in it), where it starts, its
+  # describe block and depth, its name, its tags, its parameter, its do, and
+  # the end of its body.
   def tm_cursor(pos: integer, pending: integer, status: integer, rest: bytes): bytes do
     # A record's number is two bytes: a file of tests with 65,535 records
     # is no program (tm_counted stops there), where it ended the compiler.
@@ -34,7 +37,7 @@ defmodule NativeTesting do
     nc_join(nc_slice(cur,9,12),b[0,Enum.at(cur,13,0)],Enum.concat(nc_u16(if tm_count(cur) >= 65535 do 65535 else tm_count(cur)+1 end),nc_slice(cur,16,50)))
   end
   def tm_record(kind: integer, at: integer, cur: bytes, name: integer, fields: bytes): bytes do
-    nc_join(Enum.concat(b[kind],nc_u32(at)),Enum.concat(nc_slice(cur,9,12),nc_u32(name)),nc_join(nc_slice(cur,4,8),fields,b[0,0,Enum.at(cur,13,0),0]))
+    nc_join(Enum.concat(b[kind],nc_u32(at)),Enum.concat(nc_slice(cur,9,12),nc_u32(name)),nc_join(nc_slice(cur,4,8),fields,b[0,0,0,0]))
   end
   def tm_kind(recs: bytes, i: integer): integer do Enum.at(recs,i*32,0) end
   def tm_at(recs: bytes, i: integer): integer do nc_long(recs,i*32+1) end
@@ -45,7 +48,6 @@ defmodule NativeTesting do
   def tm_param(recs: bytes, i: integer): integer do nc_long(recs,i*32+16) end
   def tm_do(recs: bytes, i: integer): integer do nc_long(recs,i*32+20) end
   def tm_stop(recs: bytes, i: integer): integer do nc_long(recs,i*32+24) end
-  def tm_module(recs: bytes, i: integer): integer do Enum.at(recs,i*32+30,0) end
   # Where the do that opens a block stands, from pos; -1 when none does
   # within 256 tokens.
   def tm_opening(source: bytes, pos: integer, left: integer): integer do
@@ -84,7 +86,7 @@ defmodule NativeTesting do
     depth = tm_depth(cur)
     pending = nc_long(cur,4)
     outer = nc_join(Enum.concat(nc_slice(cur,14+depth*2,16+depth*2),b[if depth == 0 do 0 else depth-1 end,0,Enum.at(cur,13,0)]),nc_u16(tm_count(cur)+1),nc_slice(cur,16,50))
-    left = nc_join(b[0,0,0,0,Enum.at(cur,13,0)+1],nc_u16(tm_count(cur)+if pending == 0 do 0 else 1 end),nc_zeros(34))
+    left = nc_join(b[0,0,0,0,0],nc_u16(tm_count(cur)+if pending == 0 do 0 else 1 end),nc_zeros(34))
     if depth > 0 do Enum.concat(tm_cursor(nc_end(source,start),0,0,outer),tm_record(7,start,cur,0,nc_zeros(12))) else
       Enum.concat(tm_cursor(nc_end(source,start),0,3,left),if pending == 0 do b[] else tm_record(8,start,cur,0,nc_zeros(12)) end)
     end
@@ -118,7 +120,9 @@ defmodule NativeTesting do
   def tm_between(source: bytes, cur: bytes, start: integer): bytes do
     opening = tm_opening(source,start,64)
     if start < 0 do tm_cursor(0,0,1,tm_rest(cur)) else if start >= Enum.count(source) do tm_cursor(0,0,1,tm_rest(cur)) else
-      if nc_word(source,start,b[100,101,102,109,111,100,117,108,101]) == 0 do tm_fail(cur) else if opening < 0 do tm_fail(cur) else tm_cursor(nc_end(source,opening),0,0,tm_rest(cur)) end end
+      if nc_word(source,start,b[100,101,102,109,111,100,117,108,101]) == 0 do tm_fail(cur) else if opening < 0 do tm_fail(cur) else
+        Enum.concat(tm_cursor(nc_end(source,opening),0,0,tm_counted(cur)),tm_record(10,start,cur,0,nc_zeros(12)))
+      end end
     end end
   end
   def tm_step(source: bytes, cur: bytes): bytes do
@@ -203,16 +207,17 @@ defmodule NativeTesting do
   end
   def tm_first(source: bytes, recs: bytes, canon: bytes, i: integer, j: integer): integer do
     if j >= i do i+1 else
-      if tm_kind(recs,j) != 4 do tm_first(source,recs,canon,i,j+1) else if tm_module(recs,j) != tm_module(recs,i) do tm_first(source,recs,canon,i,j+1) else
+      if tm_kind(recs,j) != 4 do tm_first(source,recs,canon,i,j+1) else
         if tm_canon(canon,tm_of(recs,j)) != tm_canon(canon,tm_of(recs,i)) do tm_first(source,recs,canon,i,j+1) else
           if tm_alike(source,tm_name(recs,j),tm_name(recs,i)) == 1 do nc_read(canon,j*2) else tm_first(source,recs,canon,i,j+1) end
         end
-      end end
+      end
     end
   end
-  def tm_canons(source: bytes, recs: bytes, i: integer, canon: bytes): bytes do
+  # (from: the record of the module i is in, whose describes alone count.)
+  def tm_canons(source: bytes, recs: bytes, i: integer, canon: bytes, from: integer): bytes do
     if i*32 >= Enum.count(recs) do canon else
-      tm_canons(source,recs,i+1,Enum.concat(canon,nc_u16(if tm_kind(recs,i) != 4 do 0 else tm_first(source,recs,canon,i,0) end)))
+      tm_canons(source,recs,i+1,Enum.concat(canon,nc_u16(if tm_kind(recs,i) != 4 do 0 else tm_first(source,recs,canon,i,from) end)),if tm_kind(recs,i) == 10 do i else from end)
     end
   end
   # The describe block around group, levels blocks out.
@@ -239,7 +244,7 @@ defmodule NativeTesting do
     kind = tm_kind(recs,j)
     mine = tm_up(recs,tm_of(recs,i),Enum.at(recs,i*32+7,0)-d)
     earlier = if (tm_kind(recs,i)-1)*(tm_kind(recs,i)-6) == 0 do 1 else if tm_deep(recs,j) < tm_deep(recs,i) do 1 else if tm_deep(recs,j) != tm_deep(recs,i) do 0 else if j < i do 1 else 0 end end end end
-    if (kind-2)*(kind-3) != 0 do 0 else if tm_deep(recs,j) != d do 0 else if tm_module(recs,j) != tm_module(recs,i) do 0 else if j == i do 0 else
+    if (kind-2)*(kind-3) != 0 do 0 else if tm_deep(recs,j) != d do 0 else if tm_home_of(recs,canon,j) != tm_home_of(recs,canon,i) do 0 else if j == i do 0 else
       if earlier == 0 do 0 else if kind == 3 do 1 else if tm_canon(canon,tm_of(recs,j)) == tm_canon(canon,mine) do 1 else 0 end end end
     end end end end
   end
@@ -298,7 +303,38 @@ defmodule NativeTesting do
   end
   def tm_facts(given: bytes, recs: bytes): bytes do
     list = tm_setup_list(recs,0)
-    nc_join(b[mx_raw(given,0,Enum.count(given),b[100,101,102,109,97,99,114,111,32])],nc_u16(nc_units(Enum.count(list),2)),list)
+    held = tm_module_list(recs,0)
+    nc_join(nc_join(b[mx_raw(given,0,Enum.count(given),b[100,101,102,109,97,99,114,111,32])],nc_u16(nc_units(Enum.count(list),2)),list),nc_u16(nc_units(Enum.count(held),2)),held)
+  end
+  # The numbers of the modules' records, which canon holds after those of
+  # the setup blocks: how many, the k-th, and the one record i stands in.
+  def tm_module_list(recs: bytes, i: integer): bytes do
+    if i*32 >= Enum.count(recs) do b[] else if tm_kind(recs,i) == 10 do Enum.concat(nc_u16(i),tm_module_list(recs,i+1)) else tm_module_list(recs,i+1) end end
+  end
+  def tm_modules_at(recs: bytes, canon: bytes): integer do nc_units(Enum.count(recs),32)*2+3+tm_setups(recs,canon)*2 end
+  def tm_modules(recs: bytes, canon: bytes): integer do nc_read(canon,tm_modules_at(recs,canon)) end
+  def tm_nth_module(recs: bytes, canon: bytes, k: integer): integer do
+    if k >= tm_modules(recs,canon) do nc_units(Enum.count(recs),32) else nc_read(canon,tm_modules_at(recs,canon)+2+k*2) end
+  end
+  def tm_home_of(recs: bytes, canon: bytes, i: integer): integer do tm_home_in(recs,canon,i,0,tm_modules(recs,canon)) end
+  def tm_home_in(recs: bytes, canon: bytes, i: integer, first: integer, stop: integer): integer do
+    middle = first+nc_half(stop-first)
+    if stop-first <= 1 do tm_nth_module(recs,canon,first) else
+      if tm_nth_module(recs,canon,middle) > i do tm_home_in(recs,canon,i,first,middle) else tm_home_in(recs,canon,i,middle,stop) end
+    end
+  end
+  # The number record i has in its module, from 0, which names its function.
+  def tm_own_number(recs: bytes, canon: bytes, i: integer): integer do i-1-tm_home_of(recs,canon,i) end
+  def tm_own_number_back(recs: bytes, i: integer, j: integer): integer do if tm_kind(recs,j) == 10 do i-1-j else tm_own_number_back(recs,i,j-1) end end
+  # 1 when the module of record m stands in the file compiled, the first of
+  # a bundle's files: its path is that file's, as the command writes it for
+  # each module of a file (AlchemModules.headed), or file.alc/Name.alc.
+  # files are nz_files'.
+  def tm_runs(files: bytes, recs: bytes, m: integer): integer do
+    size = nc_read(files,4)
+    at = tm_file(files,tm_at(recs,m),0)
+    named = nc_read(files,at+4)
+    if named < size do 0 else if nc_equal(files,6,at+6,size) == 0 do 0 else if named == size do 1 else if byte_at(files,at+6+size) == 47 do 1 else 0 end end end end
   end
   # A test or setup block as a function of the context's word. A block
   # that takes the context binds its pattern to the word, typed as the
@@ -308,7 +344,7 @@ defmodule NativeTesting do
     t = tm_at(recs,i)
     kind = tm_kind(recs,i)
     shown = if kind != 1 do b[] else tm_hex(tm_plain(source,tm_name(recs,i)+1,nc_end(source,tm_name(recs,i))-1),0) end
-    head = nc_join(if kind == 1 do b[100,101,102,32,116,101,115,116,127] else b[100,101,102,32,115,101,116,117,112,127] end,tm_digits(i),nc_join(b[40,99,127,58,32,105,110,116,101,103,101,114,41,58,32,105,110,116,101,103,101,114,32,100,111,32,35],shown,b[10]))
+    head = nc_join(if kind == 1 do b[100,101,102,32,116,101,115,116,127] else b[100,101,102,32,115,101,116,117,112,127] end,tm_digits(tm_own_number(recs,canon,i)),nc_join(b[40,99,127,58,32,105,110,116,101,103,101,114,41,58,32,105,110,116,101,103,101,114,32,100,111,32,35],shown,b[10]))
     taken = if tm_param(recs,i) == 0 do b[] else
       nc_join(Enum.concat(tm_src(tm_param(recs,i),tm_do(recs,i)),tm_lit(nc_join(b[32,61,32,84,127,46,95,95,108,105,107,101,40,99,127,44,32],tm_chain_opens(recs,canon,i,0-1),b[123,125]),t)),tm_chain(source,recs,canon,i,0-1),tm_lit(b[41,10],t))
     end
@@ -416,11 +452,13 @@ defmodule NativeTesting do
       Enum.concat(tm_tag_text(source,start),tm_tag_run(source,tm_tag_end(source,start),stop))
     end end end
   end
-  def tm_module_tags(source: bytes, recs: bytes, i: integer): bytes do
-    if i*32 >= Enum.count(recs) do b[] else
-      if tm_kind(recs,i) != 5 do tm_module_tags(source,recs,i+1) else if tm_module(recs,i) != 0 do tm_module_tags(source,recs,i+1) else
-        Enum.concat(tm_tag_text(source,tm_at(recs,i)),tm_module_tags(source,recs,i+1))
-      end end
+  # The module's tags written above the test of record stop, from record i
+  # on: a @moduletag is that of the tests after it, as ExUnit's.
+  def tm_module_tags(source: bytes, recs: bytes, i: integer, stop: integer): bytes do
+    if i >= stop do b[] else
+      if tm_kind(recs,i) != 5 do tm_module_tags(source,recs,i+1,stop) else
+        Enum.concat(tm_tag_text(source,tm_at(recs,i)),tm_module_tags(source,recs,i+1,stop))
+      end
     end
   end
   def tm_tag_text(source: bytes, pos: integer): bytes do
@@ -466,15 +504,19 @@ defmodule NativeTesting do
   def tm_where(source: bytes, marks: bytes, pos: integer): bytes do
     files = nz_files(source)
     at = tm_file(files,pos,0)
+    nc_join(ac_quoted(files,at+6,at+6+nc_read(files,at+4)),b[58],tm_digits(tm_line(source,marks,pos)))
+  end
+  # The line of pos in its file.
+  def tm_line(source: bytes, marks: bytes, pos: integer): integer do
+    files = nz_files(source)
     count = nc_units(Enum.count(marks),4)
-    line = 1+tm_rank(marks,pos,0,count)-tm_rank(marks,nc_long(files,at),0,count)
-    nc_join(ac_quoted(files,at+6,at+6+nc_read(files,at+4)),b[58],tm_digits(line))
+    1+tm_rank(marks,pos,0,count)-tm_rank(marks,nc_long(files,tm_file(files,pos,0)),0,count)
   end
   # The setup blocks run before test i, as references, each before a comma.
   def tm_refs_in(source: bytes, recs: bytes, canon: bytes, key: integer, first: integer, stop: integer): bytes do
     i = nc_units(key,32)
     if stop-first <= 0 do b[] else
-      if stop-first == 1 do if tm_applies(recs,canon,i,tm_setup(recs,canon,first),key-i*32-1) == 0 do b[] else nc_join(nc_join(b[38],tm_module_name(source),b[46,115,101,116,117,112,127]),tm_digits(tm_setup(recs,canon,first)),b[47,49,44,32]) end else
+      if stop-first == 1 do if tm_applies(recs,canon,i,tm_setup(recs,canon,first),key-i*32-1) == 0 do b[] else nc_join(nc_join(b[38],tm_module_name(source,tm_at(recs,tm_home_of(recs,canon,i))),b[46,115,101,116,117,112,127]),tm_digits(tm_own_number(recs,canon,tm_setup(recs,canon,first))),b[47,49,44,32]) end else
         middle = first+nc_half(stop-first)
         Enum.concat(tm_refs_in(source,recs,canon,key,first,middle),tm_refs_in(source,recs,canon,key,middle,stop))
       end
@@ -485,23 +527,24 @@ defmodule NativeTesting do
       Enum.concat(tm_refs_in(source,recs,canon,i*32+d+1,0,tm_setups(recs,canon)),tm_refs(source,recs,canon,i,d+1))
     end
   end
-  def tm_module_name(source: bytes): bytes do
-    start = nc_start(source,0)
+  # The name of the module whose defmodule stands at start.
+  def tm_module_name(source: bytes, start: integer): bytes do
     name = nc_start(source,nc_end(source,start))
     ac_text(source,name,tm_opening(source,name,64))
   end
-  # A test of the first module as the runner takes it: its name with those
+  # A test as the runner takes it: its name with those
   # of the describe blocks around it, where it stands, its tags, and the
   # functions to call.
   def tm_case(source: bytes, recs: bytes, canon: bytes, marks: bytes, i: integer): bytes do
     # Only a test has a name: another record's is 0, where no string stands.
-    if tm_kind(recs,i) != 1 do b[] else if tm_module(recs,i) != 0 do b[] else tm_case_one(source,recs,canon,marks,i) end end
+    if tm_kind(recs,i) != 1 do b[] else tm_case_one(source,recs,canon,marks,i) end
   end
   def tm_case_one(source: bytes, recs: bytes, canon: bytes, marks: bytes, i: integer): bytes do
     name = tm_name(recs,i)
-    tags = nc_join(tm_module_tags(source,recs,0),tm_group_tags(source,recs,canon,tm_of(recs,i)),tm_tag_run(source,tm_tags(recs,i),tm_at(recs,i)))
+    home = tm_home_of(recs,canon,i)
+    tags = nc_join(tm_module_tags(source,recs,home+1,i),tm_group_tags(source,recs,canon,tm_of(recs,i)),tm_tag_run(source,tm_tags(recs,i),tm_at(recs,i)))
     first = nc_join(nc_join(b[123,34],tm_path(source,recs,tm_of(recs,i)),tm_inner(source,name+1,nc_end(source,name)-1)),b[34,44,32,34],tm_where(source,marks,tm_at(recs,i)))
-    second = nc_join(nc_join(nc_join(b[34,44,32,91,34,34],tags,b[93,44,32,91]),tm_refs(source,recs,canon,i,0),nc_join(b[38],tm_module_name(source),b[46,116,101,115,116,127])),tm_digits(i),b[47,49,93,125,44,10])
+    second = nc_join(nc_join(nc_join(b[34,44,32,91,34,34],tags,b[93,44,32,91]),tm_refs(source,recs,canon,i,0),nc_join(b[38],tm_module_name(source,tm_at(recs,home)),b[46,116,101,115,116,127])),tm_digits(i-1-home),b[47,49,93,125,44,10])
     Enum.concat(first,second)
   end
   def tm_cases(source: bytes, recs: bytes, canon: bytes, marks: bytes, first: integer, stop: integer): bytes do
@@ -512,20 +555,83 @@ defmodule NativeTesting do
       end
     end
   end
-  def tm_alls(source: bytes, recs: bytes, i: integer): bytes do
-    if i*32 >= Enum.count(recs) do b[] else
-      if tm_kind(recs,i) != 3 do tm_alls(source,recs,i+1) else if tm_module(recs,i) != 0 do tm_alls(source,recs,i+1) else
-        Enum.concat(nc_join(nc_join(b[38],tm_module_name(source),b[46,115,101,116,117,112,127]),tm_digits(i),b[47,49,44,32]),tm_alls(source,recs,i+1))
-      end end
-    end
+  # The setup_all functions of the module of record home, from record i on.
+  def tm_alls(source: bytes, recs: bytes, home: integer, i: integer): bytes do
+    if i*32 >= Enum.count(recs) do b[] else if tm_kind(recs,i) == 10 do b[] else
+      if tm_kind(recs,i) != 3 do tm_alls(source,recs,home,i+1) else
+        Enum.concat(nc_join(nc_join(b[38],tm_module_name(source,tm_at(recs,home)),b[46,115,101,116,117,112,127]),tm_digits(i-1-home),b[47,49,44,32]),tm_alls(source,recs,home,i+1))
+      end
+    end end
   end
   # The module whose main runs the tests: a module of the library's kind, so
-  # that a trace shows nothing of it.
+  # that a trace shows nothing of it. For each module of the file compiled
+  # that holds tests, in the order written, its tests and its setup_all
+  # functions, and the runner called with what the modules before it came to:
+  # l = [tests], d = Testing._module("Name", l, d before).
   def tm_main(source: bytes, recs: bytes, canon: bytes): bytes do
-    count = nc_units(Enum.count(recs),32)
     marks = nz_marks(source,0,Enum.count(source),10,10)
-    cases = Enum.concat(tm_cases(source,recs,canon,marks,0,count),tm_doc_cases(source,recs,canon,0))
-    nc_join(nc_join(b[10,100,101,102,109,111,100,117,108,101,32,65,108,99,104,127,109,127,84,80,114,111,99,101,115,115,32,100,111,32,105,109,112,111,114,116,32,34,109,111,100,117,108,101,58],tm_module_name(source),b[34,10,100,101,102,32,109,97,105,110,40,41,32,100,111,10,108,127,32,61,32,91,10]),cases,nc_join(nc_join(b[123,34,34,44,32,34,34,44,32,91,34,34,93,44,32,91,102,110,40,99,127,58,32,105,110,116,101,103,101,114,41,58,32,105,110,116,101,103,101,114,32,100,111,32,99,127,32,101,110,100,93,125,93,10,97,127,32,61,32,91],tm_alls(source,recs,0),b[102,110,40,99,127,58,32,105,110,116,101,103,101,114,41,58,32,105,110,116,101,103,101,114,32,100,111,32,99,127,32,101,110,100,93,10,84,101,115,116,105,110,103,46,95,114,117,110,40,34]),tm_module_name(source),b[34,44,32,108,127,44,32,97,127,41,10,101,110,100,10,101,110,100,10]))
+    listed = tm_ordered(source,marks,recs,tm_tested(nz_files(source),recs,canon,0),b[])
+    count = nc_units(Enum.count(listed),2)
+    opening = nc_join(nc_join(b[10,100,101,102,109,111,100,117,108,101,32,65,108,99,104,127,109,127,84,80,114,111,99,101,115,115,32,100,111],tm_main_imports(source,recs,listed),b[10,100,101,102,32,109,97,105,110,40,41,32,100,111,10]),b[100,127,48,32,61,32,84,101,115,116,105,110,103,46,95,98,101,103,117,110,40,41,10],b[])
+    nc_join(opening,tm_main_calls(source,recs,canon,marks,listed),nc_join(b[84,101,115,116,105,110,103,46,95,114,117,110,40,100,127],tm_digits(count),b[41,10,101,110,100,10,101,110,100,10]))
+  end
+  # listed in the order of the lines the modules stand on: a bundle holds a
+  # file's modules in the order of their names. done: those placed, each its
+  # line and its record.
+  def tm_ordered(source: bytes, marks: bytes, recs: bytes, listed: bytes, done: bytes): bytes do
+    if Enum.count(listed) == 0 do tm_records_of(done,0) else
+      m = nc_read(listed,0)
+      line = tm_line(source,marks,tm_at(recs,m))
+      at = tm_ordered_at(done,line,Enum.count(done))
+      tm_ordered(source,marks,recs,nc_slice(listed,2,Enum.count(listed)),nc_join(nc_slice(done,0,at),Enum.concat(nc_u32(line),nc_u16(m)),nc_slice(done,at,Enum.count(done))))
+    end
+  end
+  def tm_ordered_at(done: bytes, line: integer, at: integer): integer do
+    if at == 0 do 0 else if nc_long(done,at-6) <= line do at else tm_ordered_at(done,line,at-6) end end
+  end
+  def tm_records_of(done: bytes, at: integer): bytes do
+    if at >= Enum.count(done) do b[] else Enum.concat(nc_slice(done,at+4,at+6),tm_records_of(done,at+6)) end
+  end
+  # The records of the modules whose tests run, from the k-th module on.
+  def tm_tested(files: bytes, recs: bytes, canon: bytes, k: integer): bytes do
+    m = tm_nth_module(recs,canon,k)
+    next = tm_nth_module(recs,canon,k+1)
+    if k >= tm_modules(recs,canon) do b[] else
+      Enum.concat(if tm_any(recs,m,next,1)+tm_any(recs,m,next,6) == 0 do b[] else if tm_runs(files,recs,m) == 0 do b[] else nc_u16(m) end end,tm_tested(files,recs,canon,k+1))
+    end
+  end
+  def tm_main_imports(source: bytes, recs: bytes, listed: bytes): bytes do
+    if Enum.count(listed) == 0 do b[] else
+      Enum.concat(nc_join(b[32,105,109,112,111,114,116,32,34,109,111,100,117,108,101,58],tm_module_name(source,tm_at(recs,nc_read(listed,0))),b[34]),tm_main_imports(source,recs,nc_slice(listed,2,Enum.count(listed))))
+    end
+  end
+  # listed: the records of the modules; the k-th is called with d of k.
+  def tm_main_calls(source: bytes, recs: bytes, canon: bytes, marks: bytes, listed: bytes): bytes do tm_main_call(source,recs,canon,marks,Enum.concat(b[0,0],listed)) end
+  def tm_main_call(source: bytes, recs: bytes, canon: bytes, marks: bytes, state: bytes): bytes do
+    k = nc_read(state,0)
+    m = nc_read(state,2+k*2)
+    if 2+k*2 >= Enum.count(state) do b[] else
+      Enum.concat(tm_main_one(source,recs,canon,marks,k*65536+m),tm_main_call(source,recs,canon,marks,Enum.concat(nc_u16(k+1),nc_slice(state,2,Enum.count(state)))))
+    end
+  end
+  # key: which call it is times 65536, and the module's record. (A module
+  # with setup_all functions is run by Testing._module_held("Name", l, a, d),
+  # which the other programs then do without.)
+  def tm_main_one(source: bytes, recs: bytes, canon: bytes, marks: bytes, key: integer): bytes do
+    k = nc_units(key,65536)
+    m = key-k*65536
+    next = tm_next_module(recs,m+1)
+    cases = Enum.concat(tm_cases(source,recs,canon,marks,m,next),tm_doc_cases(source,recs,canon,m+1))
+    tests = nc_join(nc_join(b[108,127],tm_digits(k),b[32,61,32,91,10]),cases,b[123,34,34,44,32,34,34,44,32,91,34,34,93,44,32,91,102,110,40,99,127,58,32,105,110,116,101,103,101,114,41,58,32,105,110,116,101,103,101,114,32,100,111,32,99,127,32,101,110,100,93,125,93,10])
+    held = tm_alls(source,recs,m,m+1)
+    alls = if Enum.count(held) == 0 do b[] else nc_join(nc_join(b[97,127],tm_digits(k),b[32,61,32,91]),held,b[102,110,40,99,127,58,32,105,110,116,101,103,101,114,41,58,32,105,110,116,101,103,101,114,32,100,111,32,99,127,32,101,110,100,93,10]) end
+    named = if Enum.count(held) == 0 do b[] else Enum.concat(b[44,32,97,127],tm_digits(k)) end
+    call = nc_join(nc_join(b[100,127],tm_digits(k+1),if Enum.count(held) == 0 do b[32,61,32,84,101,115,116,105,110,103,46,95,109,111,100,117,108,101,40,34] else b[32,61,32,84,101,115,116,105,110,103,46,95,109,111,100,117,108,101,95,104,101,108,100,40,34] end),tm_module_name(source,tm_at(recs,m)),nc_join(nc_join(b[34,44,32,108,127],tm_digits(k),named),nc_join(b[44,32,100,127],tm_digits(k),b[41,10]),b[]))
+    nc_join(tests,alls,call)
+  end
+  # The first record from i on that is a module's, or how many there are.
+  def tm_next_module(recs: bytes, i: integer): integer do
+    if i*32 >= Enum.count(recs) do i else if tm_kind(recs,i) == 10 do i else tm_next_module(recs,i+1) end end
   end
   # The program as it is compiled: b[0] as it is (it has no test), b[] for
   # one that cannot be compiled, or 1, the length of the rewritten text, the
@@ -547,7 +653,7 @@ defmodule NativeTesting do
     count = nc_units(Enum.count(recs),32)
     tainted = if mx_raw(given,0,Enum.count(given),b[127]) == 0 do 0 else mx_tainted(given,0) end
     if Enum.at(walked,8,0) != 1 do b[0] else if tm_any(recs,0,count,1)+tm_any(recs,0,count,6) == 0 do b[0] else
-      if tainted+tm_mained(given,nc_start(given,0),0) > 0 do b[] else if count > 60000 do b[] else tm_made(given,recs,Enum.concat(tm_canons(given,recs,0,b[]),tm_facts(given,recs))) end end
+      if tainted+tm_mained(given,nc_start(given,0),0) > 0 do b[] else if count > 60000 do b[] else tm_made(given,recs,Enum.concat(tm_canons(given,recs,0,b[],0),tm_facts(given,recs))) end end
     end end
   end
   # 1 when a function of the program is named main: a module with tests
@@ -556,10 +662,12 @@ defmodule NativeTesting do
     hit = ac_seek(given,from,Enum.count(given),b[100,101,102,32,109,97,105,110,40])
     if hit < 0 do 0 else if ac_leading(given,hit) == 1 do 1 else tm_mained(given,pos,hit+1) end end
   end
+  # The first record that is no module's.
+  def tm_first_held(recs: bytes, i: integer): integer do if tm_kind(recs,i) == 10 do tm_first_held(recs,i+1) else i end end
   def tm_made(given: bytes, recs: bytes, canon: bytes): bytes do
     count = nc_units(Enum.count(recs),32)
     first = tm_edit_start(recs,0)
-    pieces = nc_join(tm_src(0,first),tm_edits(given,recs,canon,0,count),tm_lit(tm_main(given,recs,canon),tm_at(recs,0)))
+    pieces = nc_join(tm_src(0,first),tm_edits(given,recs,canon,0,count),tm_lit(tm_main(given,recs,canon),tm_at(recs,tm_first_held(recs,0))))
     mx_made(given,pieces)
   end
 
@@ -1705,7 +1813,7 @@ defmodule NativeTesting do
     name = nc_long(docs,n*12+8)
     body = tm_examples(tm_inside(source,nc_long(docs,n*12),nc_long(docs,n*12+4)),0,b[],b[],0)
     pieces = tm_rewrite(body,b[0,0,0,0,0],0,Enum.count(body))
-    head = nc_join(nc_join(b[100,101,102,32,116,101,115,116,127],tm_digits(i),b[127]),tm_digits(n),nc_join(b[40,99,127,58,32,105,110,116,101,103,101,114,41,58,32,105,110,116,101,103,101,114,32,100,111,32,35],tm_hex(tm_doc_name(source,tm_name(recs,i),name),0),b[10]))
+    head = nc_join(nc_join(b[100,101,102,32,116,101,115,116,127],tm_digits(tm_own_number_back(recs,i,i)),b[127]),tm_digits(n),nc_join(b[40,99,127,58,32,105,110,116,101,103,101,114,41,58,32,105,110,116,101,103,101,114,32,100,111,32,35],tm_hex(tm_doc_name(source,tm_name(recs,i),name),0),b[10]))
     if Enum.count(body) == 0 do b[] else tm_lit(nc_join(head,mx_text(body,pieces,0,nc_units(Enum.count(pieces),17)),b[10,101,110,100,10]),name) end
   end
   def tm_doc_tests(source: bytes, recs: bytes, i: integer, docs: bytes, n: integer): bytes do
@@ -1724,16 +1832,17 @@ defmodule NativeTesting do
     canon = nc_slice(held,8,8+nc_long(held,4))
     name = nc_long(docs,n*12+8)
     body = tm_examples(tm_inside(source,nc_long(docs,n*12),nc_long(docs,n*12+4)),0,b[],b[],0)
-    first = nc_join(nc_join(b[123,34],ac_quoted(tm_doc_name(source,tm_name(recs,i),name),0,Enum.count(tm_doc_name(source,tm_name(recs,i),name))),b[34,44,32,34]),tm_where(source,nz_marks(source,0,Enum.count(source),10,10),name),nc_join(b[34,44,32,91,34,34],tm_module_tags(source,recs,0),b[93,44,32,91]))
-    second = nc_join(tm_refs(source,recs,canon,i,0),nc_join(nc_join(b[38],tm_module_name(source),b[46,116,101,115,116,127]),tm_digits(i),b[127]),Enum.concat(tm_digits(n),b[47,49,93,125,44,10]))
+    first = nc_join(nc_join(b[123,34],ac_quoted(tm_doc_name(source,tm_name(recs,i),name),0,Enum.count(tm_doc_name(source,tm_name(recs,i),name))),b[34,44,32,34]),tm_where(source,nz_marks(source,0,Enum.count(source),10,10),name),nc_join(b[34,44,32,91,34,34],tm_module_tags(source,recs,tm_home_of(recs,canon,i)+1,i),b[93,44,32,91]))
+    second = nc_join(tm_refs(source,recs,canon,i,0),nc_join(nc_join(b[38],tm_module_name(source,tm_at(recs,tm_home_of(recs,canon,i))),b[46,116,101,115,116,127]),tm_digits(tm_own_number(recs,canon,i)),b[127]),Enum.concat(tm_digits(n),b[47,49,93,125,44,10]))
     if n*12 >= Enum.count(docs) do b[] else Enum.concat(if Enum.count(body) == 0 do b[] else Enum.concat(first,second) end,tm_doc_case(source,held,docs,n+1)) end
   end
+  # (Of one module: its records run to the next one's.)
   def tm_doc_cases(source: bytes, recs: bytes, canon: bytes, i: integer): bytes do
-    if i*32 >= Enum.count(recs) do b[] else
-      if tm_kind(recs,i) != 6 do tm_doc_cases(source,recs,canon,i+1) else if tm_module(recs,i) != 0 do tm_doc_cases(source,recs,canon,i+1) else
+    if i*32 >= Enum.count(recs) do b[] else if tm_kind(recs,i) == 10 do b[] else
+      if tm_kind(recs,i) != 6 do tm_doc_cases(source,recs,canon,i+1) else
         Enum.concat(tm_doc_cases_of(source,recs,canon,i),tm_doc_cases(source,recs,canon,i+1))
-      end end
-    end
+      end
+    end end
   end
   def tm_doc_cases_of(source: bytes, recs: bytes, canon: bytes, i: integer): bytes do
     inside = tm_module_at(source,tm_name(recs,i))
