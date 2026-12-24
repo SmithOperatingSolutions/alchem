@@ -2239,13 +2239,14 @@ def verify(compiler, part=None):
             for before, after, place in (
                     ('iex> Calc.add(2, 2)\n      4', 'iex> Calc.add(2, 2)\n      5', 'calc.alc:LINE:4: assertion failed'),
                     ('iex> Calc.add(1, 2)\n      3', 'iex> Calc.add(1, 2)\n      4', 'calc.alc:LINE:4: assertion failed'),
-                    ('...> |> Calc.twice()\n      12', '...> |> Calc.twice()\n      13', 'calc.alc:LINE:'),
+                    ('iex> Calc.add(1, 2)\n      ...> |> Calc.twice()\n      ...> |> Calc.twice()\n      12', 'iex> Calc.add(1, 2)\n      ...> |> Calc.twice()\n      ...> |> Calc.twice()\n      13', 'calc.alc:LINE:4: assertion failed'),
                     ('alx> Calc.twice(0)\n      0', 'alx> Calc.twice(0)\n      1', 'calc.alc:LINE:4: assertion failed'),
-                    ('iex> Calc.Half.of(8)\n          4', 'iex> Calc.Half.of(8)\n          5', 'calc.alc:LINE:6: assertion failed')):
+                    ('iex> Calc.Half.of(8)\n        4', 'iex> Calc.Half.of(8)\n        5', 'calc.alc:LINE:6: assertion failed')):
                 assert DOCUMENTED_ELIXIR.count(before) == 1, before
                 changed = DOCUMENTED_ELIXIR.replace(before, after)
                 (work / 'calc.alc').write_text(changed)
-                line = next(i for i, text in enumerate(changed.split('\n'), 1) if before.split('\n')[0] in text)
+                # (An example is placed at the line of its prompt.)
+                line = changed[:changed.index(after)].count('\n') + 1
                 status, out = ran()
                 assert status == 1 and '6 tests, 1 failure' in out and place.replace('LINE', str(line)) in out, (before, place, line, out)
 
