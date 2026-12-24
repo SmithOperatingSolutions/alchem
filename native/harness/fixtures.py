@@ -2188,6 +2188,15 @@ def verify(compiler, part=None):
             printed = '"one\\r\\ntwo\\r\\n"\n"a\\r\\nb"\n4\n[1, 2]\n'
             for arguments in (['run', 'n.alc'], ['n.exs']):
                 assert ran(arguments) == (0, printed, ''), (arguments, ran(arguments))
+            # Within a literal: a line continued with a backslash, an
+            # interpolation and a word list over two lines (the \r\n is
+            # code's or between words), and ~S, which keeps it.
+            strings = ('defmodule K do\n  def main do\n    IO.inspect("a\\\nb")\n    IO.inspect("x #{1 +\n      2} y")\n'
+                       '    IO.inspect(~w(a\n      b c))\n    IO.inspect(~S(p\nq))\n  end\nend\n')
+            written('k.alc', strings)
+            written('k.exs', strings + '\nK.main()\n')
+            for arguments in (['run', 'k.alc'], ['k.exs']):
+                assert ran(arguments) == (0, '"ab"\n"x 3 y"\n["a", "b", "c"]\n"p\\r\\nq"\n', ''), (arguments, ran(arguments))
             # A file it imports, a script of statements, a module of tests,
             # the place of what the checker says and of what fails.
             written('lib/lib.alc', 'defmodule Lib do\n  def twice(n) do\n    n * 2\n  end\nend\n')
