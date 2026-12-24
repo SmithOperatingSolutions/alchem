@@ -484,9 +484,9 @@ def verify(compiler):
         assert runs[1]==[1,'',f'.{os.sep}b.alc:2:3: {compiler}Main.helper/1\n'],runs[1]
         assert runs[3]==[1,'',f'.{os.sep}c.alc:6:3: {compiler}Main.helper/1\n'],runs[3]
         assert runs[4][0]==1 and f'd_test.alc:1:1: {compiler}DTest.test$0/1, a test or setup block of the module\n' in runs[4][1]+runs[4][2],runs[4]
-        runs,_=scene(alchem,refused,[['run','e.exs'],['run','f.exs'],['run','g.exs'],['run','h.exs']])
+        scripted,_=scene(alchem,refused,[['e.exs'],['f.exs'],['g.exs'],['h.exs']])
         stated=[f'.{os.sep}e.exs:3:1: ',f'.{os.sep}f.exs:5:1: ',f'.{os.sep}g.exs:1:1: ',f'.{os.sep}h.exs:4:3: ']
-        assert runs==[[1,'',place+compiler+"the script's statements\n"] for place in stated],runs
+        assert scripted==[[1,'',place+compiler+"the script's statements\n"] for place in stated],scripted
         # alx's inputs, explained by the checker's walk, as the pinned alx
         # says them.
         assert 'alx(2)> ** line 1: undefined function String.to_charlists\nalx(3)> ...(3)> ...(3)> ** line 2: expected integer, found string\nalx(4)> 1\n' in runs[2][1],runs[2]
