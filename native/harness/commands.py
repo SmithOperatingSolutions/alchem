@@ -470,13 +470,23 @@ def verify(compiler):
                  'c.alc':'defmodule Tui.Canvas do\n  def width(), do: 80\nend\n\ndefmodule Main do\n  def helper(x: integer): string do\n    IO.inspect(%{x: fn -> x end}.x.())\n    Integer.to_string(x + Tui.Canvas.width())\n  end\n  def main() do\n    IO.puts(helper(1))\n  end\nend\n',
                  # (In a test, which the compiler names test$N: where its
                  # module starts, not a function of the library.)
-                 'd_test.alc':'defmodule DTest do\n  test "refused" do\n    IO.inspect(%{x: fn -> 1 end}.x.())\n  end\nend\n'}
+                 'd_test.alc':'defmodule DTest do\n  test "refused" do\n    IO.inspect(%{x: fn -> 1 end}.x.())\n  end\nend\n',
+                 # (In a script's statements, which are no function the
+                 # file writes: where they start, after a comment, after
+                 # a module, before one, and beside a module named Main.)
+                 'e.exs':'# a script\n\nx = 1\nIO.inspect(%{x: fn -> x end}.x.())\n',
+                 'f.exs':'defmodule F do\n  def one, do: 1\nend\n\nIO.inspect(%{x: fn -> F.one() end}.x.())\n',
+                 'g.exs':'IO.puts("a")\ndefmodule F do\n  def one, do: 1\nend\nIO.inspect(%{x: fn -> F.one() end}.x.())\n',
+                 'h.exs':'defmodule Main do\n  def one, do: 1\nend\n  IO.inspect(%{x: fn -> Main.one() end}.x.())\n'}
         runs,_=scene(alchem,refused,[['check','a.alc'],['build','b.alc'],['alx','<x = 1\nString.to_charlists("a")\ndef f(n: integer): string do\n  n <> "a"\nend\nx\n'],['build','c.alc'],['test','d_test.alc']])
         compiler='E_COMPILE: the native compiler does not take something in '
         assert runs[0]==[1,'',f'.{os.sep}lib{os.sep}lib.alc:4:3: {compiler}Lib.twice/1\n'],runs[0]
         assert runs[1]==[1,'',f'.{os.sep}b.alc:2:3: {compiler}Main.helper/1\n'],runs[1]
         assert runs[3]==[1,'',f'.{os.sep}c.alc:6:3: {compiler}Main.helper/1\n'],runs[3]
         assert runs[4][0]==1 and f'd_test.alc:1:1: {compiler}DTest.test$0/1, a test or setup block of the module\n' in runs[4][1]+runs[4][2],runs[4]
+        scripted,_=scene(alchem,refused,[['e.exs'],['f.exs'],['g.exs'],['h.exs']])
+        stated=[f'.{os.sep}e.exs:3:1: ',f'.{os.sep}f.exs:5:1: ',f'.{os.sep}g.exs:1:1: ',f'.{os.sep}h.exs:4:3: ']
+        assert scripted==[[1,'',place+compiler+"the script's statements\n"] for place in stated],scripted
         # alx's inputs, explained by the checker's walk, as the pinned alx
         # says them.
         assert 'alx(2)> ** line 1: undefined function String.to_charlists\nalx(3)> ...(3)> ...(3)> ** line 2: expected integer, found string\nalx(4)> 1\n' in runs[2][1],runs[2]

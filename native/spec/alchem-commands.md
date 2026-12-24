@@ -177,7 +177,9 @@ Its name, `Module.name/arity`, is found among the files of the bundle, and
 
 In `alx` a statement is the input itself (`something in this input`), and a
 definition is named without the shell's module. A function of the library
-is named as one; a refusal in no one function (the table of the program,
+is named as one, and a script's statements, which are the `main` of a module
+the file does not write, as `the script's statements`, where the first of
+them stands; a refusal in no one function (the table of the program,
 the code shared by its functions, its entry) keeps the one message. This
 says where to look, not what is wrong: what is wrong is the front end's
 part (issue #100). The bootstrap keeps the name `nc_explain` when it
