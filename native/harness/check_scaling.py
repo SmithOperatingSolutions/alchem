@@ -33,8 +33,9 @@ typed its own so: every term took twice the time, 14 of them ten seconds and
 17 most of a minute.
 
 A hundred ifs and a thousand (branches), ten in a function, are checked in
-time that grows as they do: every if searched the list of all the file's
-expressions for its own, and ten times the ifs took thirty times as long.
+steps that grow as they do: every if searched the list of all the file's
+expressions for its own, and ten times the ifs took 28 times the steps
+(and thirty times as long).
 
 Empty lists and maps nothing types (empties) are settled together: 6 of
 them in as many functions are read in the rounds that 2 take. Each was
@@ -74,8 +75,17 @@ the left side of and twice): the checks took 94 s, more than five
 minutes and 43 s of the processor. Each is typed quietly once now: the
 three take less than a second, and DEEP_SECONDS at the most.
 
-The time is what the processor spent on the command, not the clock's: the
-gates run side by side, and a clock would measure the others too.
+What verify compares between a small file and a large one is counted, not
+timed: the steps alchem takes, the functions it begins (harness/steps.py),
+which are as many on every machine and beside whatever else runs. The
+processor's seconds of the same two checks are not: ten times the ifs took
+15 times as long on one machine and 23 on a busy runner, with one compiler,
+and 9.8 times the steps on both. Each comparison has a least as well as a
+most, for the count's own sake: one that had stopped counting would find the
+larger file no more work than the smaller.
+
+growth's time is what the processor spent on the command, not the clock's:
+the gates run side by side, and a clock would measure the others too.
 """
 import os
 import resource
@@ -84,6 +94,8 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+
+import steps
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -131,9 +143,20 @@ def deep():
 # take before it is ended (one, where each term is typed once).
 TERMS_SECONDS = 30
 
-# Ten times the ifs take 13 to 15 times as long, and took 35 times as long
-# where each searched for its own expression.
-BRANCHES_TIMES = 21
+# What verify compares, in steps: (the smaller file, the larger, the least
+# times the smaller's steps the larger may take and the most, what more
+# than the most means). Measured 2026-12-24: 240 functions 4.5 times 60; 16 terms 1.8 times
+# 10; 2,000 long lines 4.0 times 500, checked and formatted; forms 12 deep 2.6
+# times 6; 1,000 ifs 9.8 times 100, and 28 times where each searched for its
+# own expression.
+COMPARED = {
+    'walked': ('60 functions', '240 functions', 2, 10, 'the whole program is walked again for each'),
+    'terms': ('expressions of 10 terms', 'expressions of 16 terms', 1.2, 6, 'each term types those within it more than once'),
+    'check of long texts': ('alchem check of 500 long lines and strings', 'alchem check of 2,000', 2, 8, 'the place of each part is counted from the start'),
+    'fmt of long texts': ('alchem fmt of 500 long lines and strings', 'alchem fmt of 2,000', 2, 8, 'the place of each part is counted from the start'),
+    'fmt of forms within forms': ('alchem fmt of forms 6 within each other', 'alchem fmt of forms 12 within each other', 1.3, 8, 'what a form holds is written more than once'),
+    'branches': ('100 ifs', '1,000 ifs', 5, 12, 'each if searches for its own expression'),
+}
 
 # The most of the processor's seconds DEEP's check may take (less than a
 # second now, more than seven minutes before).
@@ -153,16 +176,21 @@ def measured(compiler, counts, nested=False, deeply=False, walked=()):
     --check finds nothing and check takes it; with nested, the nested lists
     are checked first and the module is run, not checked (run checks it);
     with deeply, DEEP is checked too, its seconds as 'deep'; with walked,
-    the module of untyped of each count given, their seconds as 'walked',
-    terms, long_texts, branches and empties. For each count, (the
-    processor's seconds of its check, or its run, the most memory in
-    bytes)."""
+    alchem is the one that counts its steps (harness/steps.py) and the
+    module of untyped of each count given is checked, their steps as
+    'walked', with those of terms, long_texts, within_forms and branches,
+    and the rounds of empties. For each count, (the processor's seconds of
+    its check, or its run, the most memory in bytes)."""
     spec = spec_from_file_location('build_alchem', ROOT / 'scripts/build-alchem.py')
     builder = module_from_spec(spec)
     spec.loader.exec_module(builder)
     with tempfile.TemporaryDirectory(prefix='alchem-check-scaling-') as top:
-        alchem = Path(top) / 'alchem'
-        builder.build(compiler, alchem, builder.platform_of(compiler).startswith('darwin/'))
+        if walked:
+            # What is compared is counted, not timed (harness/steps.py).
+            alchem = steps.counting(compiler, Path(top) / 'counting')
+        else:
+            alchem = Path(top) / 'alchem'
+            builder.build(compiler, alchem, builder.platform_of(compiler).startswith('darwin/'))
 
         def run(*arguments, space=None, spent=None, **more):
             """(status, standard output and error, the processor's seconds, the most memory in bytes),
@@ -173,6 +201,15 @@ def measured(compiler, counts, nested=False, deeply=False, walked=()):
             said = child.stdout.read()
             _, status, usage = os.wait4(child.pid, 0)
             return os.waitstatus_to_exitcode(status), said, usage.ru_utime, usage.ru_maxrss * (1 if sys.platform == 'darwin' else 1024)
+
+        def stepped(*arguments, **more):
+            """(status, standard output and error, the steps counted)."""
+            file = Path(top) / 'steps'
+            file.unlink(missing_ok=True)
+            status, said, _, _ = run(*arguments, ALCHEM_STEPS=str(file), **more)
+            count = steps.read(file)
+            assert status != 0 or count > 0, ('nothing was counted', arguments)
+            return status, said, count
 
         if nested:
             (Path(top) / 'nested.alc').write_text(NESTED)
@@ -197,49 +234,39 @@ def measured(compiler, counts, nested=False, deeply=False, walked=()):
             taken['walked'] = []
             for count in walked:
                 (Path(top) / 'walked.alc').write_text(untyped(count))
-                status, said, seconds, _ = run('check', 'walked.alc')
+                status, said, counted = stepped('check', 'walked.alc')
                 assert (status, said) == (0, b''), ('check of untyped', count, status, said[:200])
-                taken['walked'].append(seconds)
+                taken['walked'].append(counted)
         if walked:
             taken['terms'] = []
             for count in (10, 16):
                 (Path(top) / 'terms.alc').write_text(terms(count))
-                status, said, seconds, _ = run('check', 'terms.alc', spent=TERMS_SECONDS)
+                status, said, counted = stepped('check', 'terms.alc', spent=TERMS_SECONDS)
                 assert (status, said) == (0, b''), (f'check of expressions of {count} terms, ended after {TERMS_SECONDS} s of the processor', status, said[:200])
-                taken['terms'].append(seconds)
+                taken['terms'].append(counted)
             for command in ('check', 'fmt'):
                 taken[command + ' of long texts'] = []
                 for count in (500, 2000):
                     (Path(top) / 'long.alc').write_text(long_texts(count))
-                    status, said, seconds, _ = run(command, 'long.alc')
+                    status, said, counted = stepped(command, 'long.alc')
                     assert status == 0 and (said == b'' or command == 'fmt'), (command + ' of long texts', count, status, said[:200])
-                    taken[command + ' of long texts'].append(seconds)
+                    taken[command + ' of long texts'].append(counted)
         if walked:
             taken['fmt of forms within forms'] = []
             for count in (6, 12):
                 (Path(top) / 'within.alc').write_text(within_forms(count))
-                status, said, seconds, _ = run('fmt', 'within.alc', spent=TERMS_SECONDS)
+                status, said, counted = stepped('fmt', 'within.alc', spent=TERMS_SECONDS)
                 assert status == 0, (f'fmt of forms {count} within each other, ended after {TERMS_SECONDS} s of the processor', status, said[:200])
                 status, said, _, _ = run('fmt', '--check', 'within.alc', spent=TERMS_SECONDS)
                 assert (status, said) == (0, b''), (f'fmt --check of what fmt wrote of forms {count} within each other', status, said[:200])
-                taken['fmt of forms within forms'].append(seconds)
+                taken['fmt of forms within forms'].append(counted)
         if walked:
-            # The least of three runs of the small one, and of up to three
-            # of the large one where one looks too long: the gates beside
-            # this one take from the processor's caches. (Of two, both
-            # were slowed on a busy runner: 22 times as long, where the
-            # same compiler alone takes 16.)
-            def branched(count):
+            taken['branches'] = []
+            for count in (100, 1000):
                 (Path(top) / 'branches.alc').write_text(branches(count))
-                status, said, seconds, _ = run('check', 'branches.alc')
+                status, said, counted = stepped('check', 'branches.alc')
                 assert (status, said) == (0, b''), ('check of branches', count, status, said[:200])
-                return seconds
-            small = min(branched(100) for _ in range(3))
-            large = branched(1000)
-            for _ in range(2):
-                if large >= BRANCHES_TIMES * small:
-                    large = min(large, branched(1000))
-            taken['branches'] = (small, large)
+                taken['branches'].append(counted)
             # Each round reads the file once (AlchemJson.mark).
             taken['rounds of empties'] = []
             for count in (2, 6):
@@ -339,22 +366,18 @@ def empties(count):
 
 
 def verify(compiler):
+    steps.examples()
     taken = measured(compiler, [4000], nested=True, walked=(60, 240))
-    small, large = taken.pop('walked')
-    assert large < 10 * small + 1, f'240 functions took {large:.1f} s of the processor and 60 {small:.1f} s: more than ten times'
-    small, large = taken.pop('terms')
-    assert large < 6 * small + 1, f'expressions of 16 terms took {large:.1f} s of the processor and of 10 {small:.1f} s: each term types those within it more than once'
-    for command in ('check', 'fmt'):
-        small, large = taken.pop(command + ' of long texts')
-        assert large < 8 * small + 1, f'alchem {command} of 2,000 long lines and strings took {large:.1f} s of the processor and of 500 {small:.1f} s: more than eight times'
-    small, large = taken.pop('fmt of forms within forms')
-    assert large < 8 * small + 1, f'alchem fmt of forms 12 within each other took {large:.1f} s of the processor and of 6 {small:.1f} s: what a form holds is written more than once'
-    small, large = taken.pop('branches')
-    assert large < BRANCHES_TIMES * small, f'1,000 ifs took {large:.2f} s of the processor and 100 {small:.2f} s: more than {BRANCHES_TIMES} times'
+    times = []
+    for name, (smaller, larger, least, most, means) in COMPARED.items():
+        small, large = taken.pop(name)
+        assert large < most * small, f'{larger} took {large:,} steps and {smaller} {small:,}: more than {most} times ({means})'
+        assert large > least * small, f'{larger} took {large:,} steps and {smaller} {small:,}: less than {least} times, so the steps are not counted (harness/steps.py)'
+        times.append(f'{name} {large / small:.1f}')
     small, large = taken.pop('rounds of empties')
     assert 0 < large <= small, f'12 empty values nothing types were read in {large} rounds and 4 in {small}: not together'
     (seconds, memory), = taken.values()
-    print(f'PASS check scaling: nested lists checked in 64 GiB of address space; alchem fmt and run of 4,000 functions with notes and @doc; run {seconds:.1f} s of the processor, {memory >> 20} MiB')
+    print(f'PASS check scaling: nested lists checked in 64 GiB of address space; alchem fmt and run of 4,000 functions with notes and @doc; run {seconds:.1f} s of the processor, {memory >> 20} MiB; the steps of the larger over the smaller: ' + ', '.join(times))
 
 
 def growth(compiler):
