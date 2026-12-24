@@ -53,9 +53,23 @@ defmodule AlchemDoctest do
 
   # --- the documents of a text ---------------------------------------------------------
 
-  # The functions of a text with examples in their @doc, in its order.
+  # The prompt an example is asked after: alx>, or Elixir's iex>, each
+  # four characters (after_prompt).
+  def prompted?(text: string): boolean do
+    String.starts_with?(text, "alx>") or String.starts_with?(text, "iex>")
+  end
+  # The name of the document a module's @moduledoc is: no function's.
+  def of_module(): string do "@moduledoc" end
+  # The test of a document, as it is named: of a module's function, or of
+  # the module.
+  def test_named(module: string, name: string): string do
+    if name == of_module() do "doctest module " <> module else "doctest " <> module <> "." <> name end
+  end
+
+  # The functions of a text with examples in their @doc, in its order, and
+  # the @moduledoc of each module where it has some.
   def documents(text: string): list[Document] do
-    if not String.contains?(text, "alx>") do [] else
+    if not (String.contains?(text, "alx>") or String.contains?(text, "iex>")) do [] else
       case AlchemLexer.scan(text) do
         error(_) -> []
         ok({tokens, _}) ->
@@ -70,11 +84,13 @@ defmodule AlchemDoctest do
     case tokens do
       [at, word, text | rest] ->
         if at.kind == "@" and word.text == "doc" and (text.kind == "string" or text.kind == "sigil") do documented(rest, lines, document_lines(lines, text), done) else
+          if at.kind == "@" and word.text == "moduledoc" and (text.kind == "string" or text.kind == "sigil") do documented(rest, lines, held, done ++ [%Document{name: of_module(), examples: examples(document_lines(lines, text))}]) else
           if at.kind == "identifier" and (at.text == "def" or at.text == "defp") and word.kind != ":" do
             nothing: list[Line] = []
             arity = if text.kind == "(" do counted(rest, 0, 0, false) else 0 end
             documented([text | rest], lines, nothing, done ++ [%Document{name: word.text <> "/" <> Integer.to_string(arity), examples: examples(held)}])
           else documented([word, text | rest], lines, held, done) end
+          end
         end
       _ -> done
     end
@@ -129,14 +145,14 @@ defmodule AlchemDoctest do
     end
   end
 
-  # The examples of a document: a line alx> and what it asks, lines ...>
+  # The examples of a document: a line alx> or iex> and what it asks, lines ...>
   # that go on with it, and the lines up to a blank one or the end of a
   # fenced block, which are what it gives.
   def examples(document: list[Line]): list[Example] do
     nothing: list[Example] = []
     {found, _} = Enum.reduce(document, {nothing, false}, fn line, {done, open} ->
       text = String.trim(line.text)
-      if String.starts_with?(text, "alx>") do {[%Example{asked: [after_prompt(line)], wanted: []} | done], true} else
+      if prompted?(text) do {[%Example{asked: [after_prompt(line)], wanted: []} | done], true} else
         if text == "" or String.starts_with?(text, "```") or String.starts_with?(text, "~~~") or not open do {done, false} else
           [last | before] = done
           if String.starts_with?(text, "...>") do {[%Example{last | asked: last.asked ++ [after_prompt(line)]} | before], true} else
@@ -418,7 +434,7 @@ defmodule AlchemDoctest do
                 {within, _} = AlchemModules.within(whole)
                 unit = target <> "/" <> named(module) <> "." <> Base.encode16(if within == "" do whole else within end) <> ".alc"
                 shown = String.replace(module, "__dot__", ".")
-                tests = Enum.join(Enum.map(Enum.with_index(names), fn {name, k} -> "test " <> literal("doctest " <> shown <> "." <> name) <> " do " <> named(module) <> ".example_" <> Integer.to_string(k) <> "() end" end), "; ")
+                tests = Enum.join(Enum.map(Enum.with_index(names), fn {name, k} -> "test " <> literal(test_named(shown, name)) <> " do " <> named(module) <> ".example_" <> Integer.to_string(k) <> "() end" end), "; ")
                 header = AlchemModules.imported(Map.get(sofar, opened, Enum.at(lines, opened, "")), " import \"" <> unit <> "\"")
                 {Map.put(Map.put(sofar, opened, header), i, indent_of(code) <> tests), opened}
               end
