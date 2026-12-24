@@ -41,7 +41,7 @@ UNBACKED_LIST = ROOT / 'spec/doc-unbacked.json'
 # spec/doc-claims.json wholly backs, which spec/doc-unbacked.json lists. Both only
 # come down.
 FRAGMENTS = 1
-UNBACKED = 1888
+UNBACKED = 1885
 
 # The pages alchem docs writes: their text is spec/guide.json's, checked
 # there.

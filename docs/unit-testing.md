@@ -1,6 +1,6 @@
 # Testing Alchem programs
 
-Tests live in files whose names end in `_test.alc`. A test file is a module with `test` blocks in place of `main`; it imports the modules it tests.
+Tests live in files whose names end in `_test.alc`. A test file is a module with `test` blocks in place of `main`; it imports the modules it tests. It may hold several such modules, with others between them or within them: each is run, in the order they are written, as ExUnit runs them. (A test file that another imports is not run with it, but where it is itself named or found.)
 
 ```elixir
 # cart.alc
@@ -59,9 +59,10 @@ alchem test --seed 230331 --cover --cover-min 80 examples/testing
 
 - `test "name" do ... end` declares a test. A test passes when its body finishes and fails when anything in it fails: an assertion, a runtime failure such as division by zero, or a `raise`.
 - `describe "name" do ... end` groups tests, and describes nest up to 16 deep. A test is reported under every describe around it: `test discount at the limits rejects a percentage out of range`.
-- `setup_all do ... end` runs once before the file's tests; see Context below.
-- `setup do ... end` runs before each test it applies to: every test in the file when written at the top level, and every test inside the describe that contains it, however deeply nested. Setups run outermost first, then in the order written. A setup that fails fails the test.
-- A test file may also define ordinary functions, as helpers. It cannot define `main` (`a module with tests cannot define main; the test runner is the entry point`).
+- `setup_all do ... end` runs once before the module's tests; see Context below.
+- `setup do ... end` runs before each test it applies to: every test of the module when written at the top level, and every test inside the describe that contains it, however deeply nested. Setups run outermost first, then in the order written. A setup that fails fails the test.
+- A test file may also define ordinary functions, as helpers, in the module of the tests or in modules beside it. None of them can define `main`: the test runner is where the program starts (`a module with tests cannot define main; the test runner is the entry point`, or `a file with tests cannot define main` for a module beside it).
+- A file with no test in it is checked and counts none: `0 tests, 0 failures`.
 
 Each test runs in its own process, so a failure in one cannot affect the next, and a test that runs longer than `--timeout` (30 seconds by default) is stopped and reported. Tests in a file run one after another.
 
@@ -91,7 +92,7 @@ defmodule UsersTest do
 end
 ```
 
-- `setup_all` runs once, before any test in the file, in the runner's process. It must be at the top level.
+- `setup_all` runs once, before the module's tests, in a process of the module's own that lives until they are over, and only when one of them is run. When it fails, none of them is: each counts as a failure, the failure is told once, and the other modules of the file are run. It must be at the top level.
 - Setup blocks run before each test, from the outermost describe inwards and in the order written. Each may receive the context in effect at that point and, by ending in a value, replace it for what follows. A block that ends in a statement leaves the context unchanged.
 - A test or setup block that takes a context when no block above it provides one does not compile. Taking one is optional.
 - The context has whatever type the providing block returns; a struct is usual. It is typed, so a test cannot ask for a field that is not there.
@@ -121,7 +122,7 @@ defmodule CatalogueTest do
 end
 ```
 
-`@tag` marks the test or describe that follows, a describe passing its tags to everything inside it, `@describetag` marks the describe that follows, and `@moduletag` marks every test in the file. A tag is a name, `"slow"` or `:slow`, or names with values, as `kind: :db, owner: "ada"` above.
+`@tag` marks the test or describe that follows, a describe passing its tags to everything inside it, `@describetag` marks the describe that follows, and `@moduletag` marks the tests after it in its module. A tag is a name, `"slow"` or `:slow`, or names with values, as `kind: :db, owner: "ada"` above.
 
 `--tag slow,db` runs only tests carrying one of those tags and `--exclude slow` leaves them out. A name alone matches the tag with any value, and `name:value` only that value: `--tag kind:db`. A test tagged `skip`, or `skip: "reason"`, does not run unless `--tag skip` asks for it. `@tag timeout: 500` gives one test its own time limit in milliseconds, and `timeout: :infinity` none.
 

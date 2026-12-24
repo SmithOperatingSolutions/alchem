@@ -4,6 +4,13 @@
   def _tagged(tags: list[string], names: string): boolean do
     Enum.any?(String.split(names, ","), fn w -> w != "" and Enum.any?(tags, fn t -> t == w or (not String.contains?(w, ":") and String.starts_with?(t, w <> ":")) end) end)
   end
+# Whether a test is skipped: @tag :skip, skip: true or skip: "why", the last
+# of them written, and not skip: false or nil, as ExUnit's.
+#: _skipped/1 needs Enum.filter/2 List.last/2 String.starts_with?/2
+  def _skipped(tags: list[string]): boolean do
+    said = Enum.filter(tags, fn t -> t == "skip" or String.starts_with?(t, "skip:") end)
+    said != [] and not (List.last(said, "") in ["skip:false", "skip:nil"])
+  end
 # The value of the last tag name:value.
 #: _valued/2 needs String.starts_with?/2 Enum.reduce/3 Kernel.binary_part/3
   def _valued(tags: list[string], name: string): string do
@@ -75,7 +82,7 @@
 # A function in a process of its own, as Task.start starts one: the
 # process's record.
 #: _spawn/1 needs Process._fresh/2 Process._g/0 Process._start/3 Task._run/1
-  def _spawn(f: fn[integer]): integer do
+  def _spawn(f: fn[a]): integer do
     # The process library throws a Process.Exit to stop a process. Naming
     # the type here brings it with this function into a program that
     # mentions no process itself (scripts/generate-prelude.py, typed).
@@ -120,16 +127,17 @@
   end
 # The tests in turn. s: the module, the working directory with its slash,
 # 1 for a trace; n: the failures allowed (0 for any), the time each test
-# may take, the context's word; the failures so far come last first.
-#: _each/4 needs Enum.o_seed/2 Gen.seed/1 _one/4 _valued/2 _ms/1 Process._g/0 Process._now/1 String.replace/3 String.trim_trailing/2 Enum.count/1
-  def _each(ts: list[tuple[string, string, list[string], list[fn[integer, integer]]]], s: tuple[string, string, boolean], n: tuple[integer, integer, integer], done: tuple[integer, list[string]]): tuple[integer, list[string], integer] do
+# may take, the context's word; the failures so far come last first, then
+# how many tests failed (more than the failures told of, _module).
+#: _each/4 needs Enum.o_seed/2 Gen.seed/1 _one/4 _valued/2 _ms/1 _indented/2 Process._g/0 Process._now/1 String.replace/3 Enum.count/1
+  def _each(ts: list[tuple[string, string, list[string], list[fn[integer, integer]]]], s: tuple[string, string, boolean], n: tuple[integer, integer, integer], done: tuple[integer, list[string], integer]): tuple[integer, list[string], integer, integer] do
     {m, here, trace} = s
     {limit, timeout, c} = n
-    {passed, failures} = done
+    {passed, failures, failed} = done
     case ts do
-      [] -> {passed, failures, 0}
+      [] -> {passed, failures, failed, 0}
       [{name, where, tags, fs} | rest] ->
-        if limit > 0 and Enum.count(failures) >= limit do {passed, failures, Enum.count(ts)} else
+        if limit > 0 and failed >= limit do {passed, failures, failed, Enum.count(ts)} else
           g = Process._g()
           started = Process._now(g)
           v = Testing._valued(tags, "timeout")
@@ -147,44 +155,146 @@
           took = Testing._ms(Process._now(g) - started)
           if problem == "" do
             if trace do IO.write("  * test #{name} (#{took}ms)\n") else IO.write(".") end
-            Testing._each(rest, s, n, {passed + 1, failures})
+            Testing._each(rest, s, n, {passed + 1, failures, failed})
           else
-            text = String.replace(String.trim_trailing(String.replace(problem, here, ""), "\n"), "\n", "\n     ")
+            text = Testing._indented(problem, here)
             if trace do IO.write("  * test #{name} (#{took}ms) [failed]\n") else IO.write("F") end
-            Testing._each(rest, s, n, {passed, ["  #{Enum.count(failures) + 1}) test #{name} (#{m})\n     #{String.replace(where, here, "")}\n     #{text}\n" | failures]})
+            Testing._each(rest, s, n, {passed, ["  #{Enum.count(failures) + 1}) test #{name} (#{m})\n     #{String.replace(where, here, "")}\n     #{text}\n" | failures], failed + 1})
           end
         end
     end
   end
-#: _run/3 needs _covered/0 _tagged/2 _setting/2 _shuffle/3 _upto/2 _each/4 Enum.map/2 _calls/2 Gen.seed/1 Gen.source/2 Bitwise.bxor/2 Enum.filter/2 Enum.count/1 Enum.drop/2 Enum.reverse/1 Enum.each/2 String.contains?/2 File.cwd/0 File.write/3
-  def _run(m: string, given: list[tuple[string, string, list[string], list[fn[integer, integer]]]], alls: list[fn[integer, integer]]): tuple[] do
+# What went wrong as it stands under a failure's name, its places from the
+# working directory.
+#: _indented/2 needs String.replace/3 String.trim_trailing/2
+  def _indented(problem: string, here: string): string do
+    String.replace(String.trim_trailing(String.replace(problem, here, ""), "\n"), "\n", "\n     ")
+  end
+# The state before the first module: the tests that passed, the failures
+# told of (last first), the tests that failed, those left out, those not
+# reached, and those selected.
+#: _begun/0
+  def _begun(): tuple[integer, list[string], integer, integer, integer, integer] do
+    nothing: list[string] = []
+    {0, nothing, 0, 0, 0, 0}
+  end
+# The tests of a module that are run, in the order of the seed: m its name,
+# and how many the rest are.
+#: _picked/2 needs _tagged/2 _skipped/1 _shuffle/3 _upto/2 Gen.seed/1 Gen.source/2 Bitwise.bxor/2 Enum.filter/2 Enum.map/2 Enum.count/1 Enum.drop/2 Enum.reverse/1 String.contains?/2
+  def _picked(m: string, given: list[tuple[string, string, list[string], list[fn[integer, integer]]]]): tuple[list[tuple[string, string, list[string], list[fn[integer, integer]]]], integer] do
     tests = Enum.reverse(Enum.drop(Enum.reverse(given), 1))
-    c = Testing._calls(alls, 0)
     seed = Gen.seed(System.get_env("ALCHEM_SEED", ""))
     only = System.get_env("ALCHEM_TEST_ONLY", "")
-    trace = System.get_env("ALCHEM_TEST_TRACE", "") != ""
     include = System.get_env("ALCHEM_TEST_TAGS", "")
     exclude = System.get_env("ALCHEM_TEST_EXCLUDE", "")
     chosen = Enum.filter(tests, fn {name, where, tags, fs} ->
       named = only == "" or String.contains?(name, only) or String.contains?(m, only)
       wanted = include == "" or Testing._tagged(tags, include)
-      unwanted = Testing._tagged(tags, exclude) or (Testing._tagged(tags, "skip") and not Testing._tagged(tags, include))
+      unwanted = Testing._tagged(tags, exclude) or (Testing._skipped(tags) and not Testing._tagged(tags, include))
       named and wanted and not unwanted
     end)
-    order = Testing._upto(0, Enum.count(chosen))
-    mixed = if seed == 0 do order else Testing._shuffle(order, Gen.source(seed, Bitwise.bxor(seed, -7046029254386353131)), Enum.count(chosen) - 1) end
-    selected = Enum.map(mixed, fn i -> hd(Enum.drop(chosen, i)) end)
-    if trace do IO.write("\n#{m}\n") end
-    here = case File.cwd() do
+    count = Enum.count(chosen)
+    order = Testing._upto(0, count)
+    mixed = if seed == 0 do order else Testing._shuffle(order, Gen.source(seed, Bitwise.bxor(seed, -7046029254386353131)), count - 1) end
+    {Enum.map(mixed, fn i -> hd(Enum.drop(chosen, i)) end), Enum.count(tests) - count}
+  end
+# The tests of one module, after those of the modules before it in the
+# file; none is run once as many have failed as may.
+#: _module/3 needs _picked/2 _setting/2 _each/4 _here/0 Enum.count/1 String.replace/3
+  def _module(named: string, given: list[tuple[string, string, list[string], list[fn[integer, integer]]]], sofar: tuple[integer, list[string], integer, integer, integer, integer]): tuple[integer, list[string], integer, integer, integer, integer] do
+    {passed, failures, failed, out, unreached, picked} = sofar
+    # (A module within another is one word to the compiler.)
+    m = String.replace(named, "__dot__", ".")
+    trace = System.get_env("ALCHEM_TEST_TRACE", "") != ""
+    limit = Testing._setting("ALCHEM_TEST_MAX_FAILURES", 0)
+    {selected, left} = Testing._picked(m, given)
+    count = Enum.count(selected)
+    if limit > 0 and failed >= limit do {passed, failures, failed, out + left, unreached + count, picked} else
+      if trace do IO.write("\n#{m}\n") end
+      {p, fs, f, u} = Testing._each(selected, {m, Testing._here(), trace}, {limit, Testing._setting("ALCHEM_TEST_TIMEOUT", 60000), 0}, {passed, failures, failed})
+      {p, fs, f, out + left, unreached + u, picked + count}
+    end
+  end
+# The working directory with its slash, which the places of a failure are
+# written without.
+#: _here/0 needs File.cwd/0
+  def _here(): string do
+    case File.cwd() do
       ok(d) -> d <> "/"
       _ -> "\x00"
     end
-    {passed, failures, skipped} = Testing._each(selected, {m, here, trace}, {Testing._setting("ALCHEM_TEST_MAX_FAILURES", 0), Testing._setting("ALCHEM_TEST_TIMEOUT", 60000), c}, {0, []})
-    if not trace and Enum.count(selected) > 0 do IO.write("\n") end
+  end
+# As _module, for a module with setup_all functions (alls, whose last is the
+# runner's own and gives what it is given): they run where a test is
+# selected, in a process of the module's own that lives until its tests are
+# over, as ExUnit's. Where one fails, none of the module's tests is run,
+# each counts as failed, and the next module is run.
+#: _module_held/4 needs _picked/2 _setting/2 _each/4 _here/0 _held/4 _spawn/1 _calls/2 Task._yield/2 Enum.count/1 String.replace/3
+  def _module_held(named: string, given: list[tuple[string, string, list[string], list[fn[integer, integer]]]], alls: list[fn[integer, integer]], sofar: tuple[integer, list[string], integer, integer, integer, integer]): tuple[integer, list[string], integer, integer, integer, integer] do
+    {passed, failures, failed, out, unreached, picked} = sofar
+    m = String.replace(named, "__dot__", ".")
+    trace = System.get_env("ALCHEM_TEST_TRACE", "") != ""
+    limit = Testing._setting("ALCHEM_TEST_MAX_FAILURES", 0)
+    timeout = Testing._setting("ALCHEM_TEST_TIMEOUT", 60000)
+    {selected, left} = Testing._picked(m, given)
+    count = Enum.count(selected)
+    if limit > 0 and failed >= limit do {passed, failures, failed, out + left, unreached + count, picked} else
+      if count == 0 do
+        if trace do IO.write("\n#{m}\n") end
+        {passed, failures, failed, out + left, unreached, picked}
+      else
+        here = Testing._here()
+        done: tuple[integer, list[string], integer] = {passed, failures, failed}
+        t = Testing._spawn(fn ->
+          c = Testing._calls(alls, 0)
+          # (In a trace, after what the setup_all functions wrote.)
+          if trace do IO.write("\n#{m}\n") end
+          Testing._each(selected, {m, here, trace}, {limit, timeout, c}, done)
+        end)
+        k = Task._yield(t, -1)
+        {p, fs, f, u} = Testing._held(t, k, {m, here, trace, timeout}, {selected, done})
+        {p, fs, f, out + left, unreached + u, picked + count}
+      end
+    end
+  end
+# What the process t of a module with setup_all functions came to, once what
+# they registered with on_exit has run.
+#: _held/4 needs _hooks/3 _spawn/1 _exits/1 _report/1 _indented/2 Task._yield/2 Process._halt/1 Enum.count/1 Enum.each/2 Sys.state/0
+  def _held(t: integer, k: integer, s: tuple[string, string, boolean, integer], n: tuple[list[tuple[string, string, list[string], list[fn[integer, integer]]]], tuple[integer, list[string], integer]]): tuple[integer, list[string], integer, integer] do
+    {m, here, trace, timeout} = s
+    {selected, done} = n
+    {passed, failures, failed} = done
+    {p, fs, f, u} = if k == 1 do
+      got: tuple[integer, list[string], integer, integer] = Process.__any(Sys.peek(t + 304))
+      got
+    else
+      if trace do IO.write("\n#{m}\n") end
+      Enum.each(selected, fn {name, where, tags, held} -> if trace do IO.write("  * test #{name} (invalid)\n") else IO.write("?") end end)
+      told = "  #{Enum.count(failures) + 1}) #{m}: failure on setup_all callback, all tests have been invalidated\n     #{Testing._indented(Testing._report(t), here)}\n"
+      {passed, [told | failures], failed + Enum.count(selected), 0}
+    end
+    hs = Testing._hooks(t, Sys.peek(Sys.state() + 104), 0)
+    if hs == [] do {p, fs, f, u} else
+      x = Testing._spawn(fn -> Testing._exits(hs) end)
+      d = Task._yield(x, timeout)
+      halted = if d == 0 do Process._halt(x) else false end
+      why = if d == 0 do "on_exit timed out after #{timeout}ms" else if d == 2 do "on_exit failed: " <> Testing._report(x) else "" end end
+      if why == "" do {p, fs, f, u} else
+        {p, ["  #{Enum.count(fs) + 1}) #{m}: failure on setup_all callback\n     #{Testing._indented(why, here)}\n" | fs], f + 1, u}
+      end
+    end
+  end
+# What the modules of the file came to: the failures, the counts for the
+# command, and the status.
+#: _run/1 needs _covered/0 Enum.count/1 Enum.reverse/1 Enum.each/2 File.write/3
+  def _run(sofar: tuple[integer, list[string], integer, integer, integer, integer]): tuple[] do
+    {passed, failures, failed, out, unreached, picked} = sofar
+    trace = System.get_env("ALCHEM_TEST_TRACE", "") != ""
+    if not trace and picked > 0 do IO.write("\n") end
     Enum.each(Enum.reverse(failures), fn f -> IO.write("\n" <> f) end)
     path = System.get_env("ALCHEM_TEST_RESULT", "")
     if path != "" do
-      w = File.write(path, "#{passed} #{Enum.count(failures)} #{Enum.count(tests) - Enum.count(selected)} #{skipped}\n", [:write])
+      w = File.write(path, "#{passed} #{failed} #{out} #{unreached}\n", [:write])
     end
     Testing._covered()
     if failures != [] do System.halt(1) end

@@ -65,15 +65,17 @@ are `alchem-processes.md`'s; the time they wait when none is given is
 
 Upstream has no switch for tests. `alchem run FILE` and `alchem test`
 build a file the same way, and a program in which some module declares a
-`test` has no `main`: the compiler makes one that hands the tests of the
-entry module to the runner. `alchem test` only finds the `*_test.alc`
+`test` has no `main`: the compiler makes one that hands its tests to the
+runner. (Upstream hands over those of the entry module alone, and so did
+this once: a second module of tests in a file was not run, and nothing said
+so. ExUnit runs every module, and so does this now.) `alchem test` only finds the `*_test.alc`
 files, runs each, and talks to the runner through the environment
 (`ALCHEM_SEED`, `ALCHEM_TEST_ONLY`, `ALCHEM_TEST_TAGS`,
 `ALCHEM_TEST_EXCLUDE`, `ALCHEM_TEST_MAX_FAILURES`, `ALCHEM_TEST_TIMEOUT`,
 `ALCHEM_TEST_RECEIVE_TIMEOUT`, `ALCHEM_TEST_TRACE`, `ALCHEM_TEST_RESULT`;
 `ALCHEM_COVER_FILE` is the coverage of `--cover`: `alchem-failures.md`). The native compiler does the same with the same input: a source
-(or a bundle, `alchem-modules.md`) whose first module holds tests compiles
-to a program that runs them. No flag is involved on either side.
+(or a bundle, `alchem-modules.md`) that holds tests compiles to a program
+that runs them. No flag is involved on either side.
 
 `harness/testing.py` holds 37 runs of test files with the pinned
 compiler's status, output, standard error and result file frozen in
@@ -100,7 +102,7 @@ first's runs end.
   `setup pattern do` and `setup_all do` become functions
   `def test<127>N(c<127>: integer): integer` and `setup<127>N` (byte 127
   continues a name and no program can write it; N is the declaration's
-  number). Their bodies stay where they stood, so every place in them is
+  number in its module). Their bodies stay where they stood, so every place in them is
   its own. The compiler lets such a function end in anything
   (`tm_ours` in `nc_function_plain`): it gives the word of what its body
   ends in, or the word it was given when the body ends in nothing or `{}`.
@@ -170,13 +172,27 @@ first's runs end.
   the source alone; everything in it stands where the function's name
   does, as upstream places it. The module is one of the bundle.
 - After the last module a module `Alchem<127>TProcess` is added whose
-  `main` calls `Testing._run` with the tests of the first module: name
-  (the describe names and its own), `file:line`, tags, and the functions
-  to call in turn (the setup blocks, then the test), and the `setup_all`
-  functions. Its name starts with `Alchem`, so a trace shows nothing of
-  it, as upstream shows none of its runner; a trace names a test `test
-  NAME` and a setup block `setup` (`tm_shown` in `nz_names`; the name is
-  kept in hexadecimal in a comment behind the function's header).
+  `main` calls `Testing._module` for each module of the file compiled that
+  holds tests, in the order of the lines they stand on, with its name, its
+  tests and what the modules before it came to, and then `Testing._run`,
+  which tells it. A test is its name (the describe names and its own),
+  `file:line`, tags, and the functions to call in turn (the setup blocks,
+  then the test). A module with `setup_all` functions is given to
+  `Testing._module_held` with them. The file compiled is the first of a
+  bundle: its modules have its path, or `file.alc/Name.alc` (`tm_runs`). A
+  test file it imports is another file, whose tests are run where it is
+  itself the one compiled, never twice. (`alchem test` brings the other
+  modules of tests into the bundle: no module names them, so the file's own
+  imports them, `AlchemModules.unit_of`.) The added module's name starts with
+  `Alchem`, so a trace shows nothing of it, as upstream shows none of its
+  runner; a trace names a test `test NAME` and a setup block `setup`
+  (`tm_shown` in `nz_names`; the name is kept in hexadecimal in a comment
+  behind the function's header).
+- The walk (`tm_walk`) gives a record for each module before those in it.
+  What belongs to a module is found by that record: the setup blocks and
+  tags of a test are those of its own module, and a `@moduletag` is that of
+  the tests written after it, as in ExUnit. The checker types a test's
+  context the same way (`AlchemTyping.contexts`).
 
 A program with a test and a `main`, a `setup_all` inside a describe, a
 describe deeper than 16, anything but tests, setup blocks, describes and
@@ -186,10 +202,11 @@ another option than `max_runs:` are rejected, as upstream rejects them.
 
 ### The runner
 
-`library/Testing.alc` (`_run`; no program can call it) is upstream's
-`runTests`: it runs the `setup_all` functions in its own process, selects
+`library/Testing.alc` (`_module`, `_run`; no program can call them) is
+upstream's `runTests`, for one module after another. It selects
 (`ALCHEM_TEST_ONLY` in the test's or the module's name, the tags of
-`ALCHEM_TEST_TAGS` and `ALCHEM_TEST_EXCLUDE`, `skip` unless asked for),
+`ALCHEM_TEST_TAGS` and `ALCHEM_TEST_EXCLUDE`, `skip` unless asked for or
+`skip: false`), runs the `setup_all` functions where a test is left (below),
 shuffles by `ALCHEM_SEED` (Go's `rand.Shuffle` over the PCG seeded
 `(seed, seed ^ 0x9e3779b97f4a7c15)`: `Gen.source` and `Gen.below`), and
 runs each test in a process of its own that is not linked, waiting
@@ -205,6 +222,32 @@ each failure as `  N) test NAME (MODULE)`, the place, and the failure's
 report with its calls, places shown from the working directory; writes
 `passed failed excluded skipped` to `ALCHEM_TEST_RESULT`; stops after
 `ALCHEM_TEST_MAX_FAILURES`; and ends with status 1 when a test failed.
+
+The `setup_all` functions of a module run in a process of its own, which then
+runs the module's tests and ends, as ExUnit's does; what they registered with
+`on_exit` runs after it. Where one fails the module's tests are invalid: each
+counts as failed (`?`, or `(invalid)` in a trace), the failure is told once,
+`N) MODULE: failure on setup_all callback, all tests have been invalidated`,
+and the next module is run. (Upstream's program ended there, and the file
+counted as not run.) `harness/test_modules.py` holds all this to ExUnit's
+answers, for files of many shapes.
+
+A file with no test, no doctest and no `main` has no program to make: it is
+checked as what a program imports, and counts no test, as ExUnit has it
+(`0 tests, 0 failures`, status 0). It was refused with a message that had no
+place. A file of blank lines and comments alone is not checked either.
+
+`main` is where a program starts, and a file with tests has none. Where a
+module without tests defines it beside one with tests, the file is refused
+at the name: `FILE:LINE:COLUMN: a file with tests cannot define main; the
+test runner is the entry point` (`AlchemModules.main_beside_tests`), by
+`check`, `build` and `run` too. The module with `main` was taken for the
+program, the tests were no part of it, and all that was said was that the
+file stopped before finishing its tests.
+
+`harness/test_modules.py` names the shapes that are refused (`REFUSED`): a
+shape outside the list that is refused fails the gate, and one in it that is
+run is to be taken out.
 
 `Testing._spawn` names the type `Process.Exit` so that the process
 library's types come with it into a program that mentions no process
