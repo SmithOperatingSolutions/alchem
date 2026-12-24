@@ -1117,12 +1117,39 @@ def verify(compiler, part=None):
             cases = [('script_first', 'x = [1, [2]]\nIO.inspect(x)\n', 'm.exs:1:9: expected integer, found list[integer]'),
                      ('script_later', 'IO.puts("a")\nx = [1, [2]]\n', 'm.exs:2:9: expected integer, found list[integer]'),
                      ('script_tail', 'defmodule M do\n  def f, do: 1\nend\nx = [1, [2]]\nIO.inspect(x)\n', 'm.exs:4:9: expected integer, found list[integer]')]
+            # (And with statements before a module, of one line or of
+            # several, between two modules, and in a module that stands
+            # after statements: each on the line it is written on.)
+            before = 'defmodule M do\n  def f, do: 1\nend\n'
+            cases += [('script_before', 'IO.puts("a")\nx = [1, [2]]\n' + before + 'IO.inspect(x)\n', 'm.exs:2:9: expected integer, found list[integer]'),
+                      ('script_before_lines', 'y = [0,\n  0]\nx = [1, [2]]\n' + before + 'IO.inspect({x, y})\n', 'm.exs:3:9: expected integer, found list[integer]'),
+                      ('script_after_lines', 'y = [0,\n  0]\nIO.inspect(y)\n' + before + 'x = [1, [2]]\nIO.inspect(x)\n', 'm.exs:7:9: expected integer, found list[integer]'),
+                      ('script_between', before + 'IO.inspect(M.f())\ndefmodule N do\n  def g, do: 2\nend\nx = [1, [2]]\nIO.inspect(x)\n', 'm.exs:8:9: expected integer, found list[integer]'),
+                      ('script_module_after', 'y = [0,\n  0]\nIO.inspect(y)\ndefmodule M do\n  def f, do: [1, [2]]\nend\nIO.inspect(M.f())\n', 'm.exs:5:18: expected integer, found list[integer]')]
             for name, source, said in cases:
                 work = base / 'work' / name
                 work.mkdir(parents=True)
                 (work / 'm.exs').write_text(source)
                 done = subprocess.run([str(alchem), 'm.exs'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
                 assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+            # What fails as such a script runs is said on its line too, as
+            # Elixir says it (m.exs:N: (file), and m.exs:N: T.bad/1), after
+            # what the statements before it printed: the lines here are
+            # those Elixir 1.20.5 gives for the same files.
+            module = 'defmodule T do\n  def id(n), do: n\n  def bad(n) do\n    {:ok, v} = {:error, n}\n    v\n  end\nend\n'
+            runs = [('failed_before', 'IO.puts("one")\n{:ok, v} = {:error, 2}\n' + module + 'IO.inspect(T.id(v))\n', 'one\n', ['m.exs:2:1: no match of right hand side value', 'at Main.main (m.exs:2)']),
+                    ('failed_before_lines', 'x = [1,\n  2]\n{:ok, v} = {:error, x}\n' + module + 'IO.inspect(T.id(v))\n', '', ['m.exs:3:1: no match of right hand side value', 'at Main.main (m.exs:3)']),
+                    ('failed_after_lines', 'x = [1,\n  2]\nIO.inspect(x)\n' + module + 'IO.inspect(T.id(1))\n{:ok, v} = {:error, T.id(3)}\nIO.inspect(v)\n', '[1, 2]\n1\n', ['m.exs:12:1: no match of right hand side value', 'at Main.main (m.exs:12)']),
+                    ('failed_within', 'x = [1,\n  2]\nIO.inspect(x)\n' + module + 'IO.inspect(T.bad(2))\n', '[1, 2]\n', ['m.exs:7:5: no match of right hand side value', 'at T.bad (m.exs:7)', 'at Main.main (m.exs:11)']),
+                    ('ran_between', 'IO.puts("one")\nx = [1,\n  2]\n' + module + 'IO.inspect(T.id(x))\ndefmodule U do\n  def twice(n), do: n * 2\nend\nIO.inspect(U.twice(T.id(3)))\n', 'one\n[1, 2]\n6\n', [])]
+            for name, source, printed, said in runs:
+                work = base / 'work' / name
+                work.mkdir(parents=True)
+                (work / 'm.exs').write_text(source)
+                done = subprocess.run([str(alchem), 'm.exs'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
+                # (A trace names the file by the path it was read from.)
+                shown = done.stderr.replace(str(work) + '/', '')
+                assert (done.returncode != 0) == (said != []) and done.stdout == printed and all(line in shown for line in said), (name, done.stdout, done.stderr)
 
         def refused_keys():
             # A map whose keys are of several types, where it is refused

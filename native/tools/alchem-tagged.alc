@@ -1739,8 +1739,8 @@ defmodule AlchemTagged do
         inspected = placed_calls(inspecting, "IO.inspect")
         shown = placed_calls(inspecting, "inspect")
         calls = Enum.flat_map(noted, fn {_, line, column, how, _} ->
-          if how == "options" or String.starts_with?(how, "options:") do optioned_edits(text, starts, inspected, shown, line, column, if how == "options" do "" else binary_part(how, 8, byte_size(how) - 8) end) else
-          if how == "version" do versioned_edits(text, starts, line, column) else
+          if how == "options" or how == "options!" or String.starts_with?(how, "options:") do optioned_edits(text, starts, inspected, shown, line, column, if how == "options" or how == "options!" do "" else binary_part(how, 8, byte_size(how) - 8) end, how == "options!") else
+          if how == "version" do versioned_edits(text, starts, inspected, line, column) else
           if String.starts_with?(how, "fetch\u{1E}") do [] else
           case Map.get(inspected, Integer.to_string(line) <> ":" <> Integer.to_string(column)) do
             some(call) ->
@@ -1761,7 +1761,7 @@ defmodule AlchemTagged do
           end
         end)
         forms = Enum.uniq(Enum.map(calls, fn {form, _} -> form end))
-        helpers = Enum.join(Enum.map(forms, fn form -> if form == "" or form == "inspect__o" or form == "inspect__w" or form == "inspect__v" do optioned_helper(form) else if form == "inspect___" do
+        helpers = Enum.join(Enum.map(forms, fn form -> if form in ["", "inspect__o", "inspect__w", "inspect__y", "inspect__x", "inspect__v", "inspect__r", "inspect__s"] do optioned_helper(form) else if form == "inspect___" do
           "\n  def inspect___(x: a): a do\n    IO.puts(IO.laid_out(inspect(x)))\n    x\n  end\n"
         else
         if form == "inspect__a" do
@@ -1843,7 +1843,10 @@ defmodule AlchemTagged do
   # IO.inspect writes it after its label, by a function the module is
   # given. A call a value is piped into has no value written: the layout
   # is piped after it.
-  def optioned_edits(text: string, starts: map[integer, integer], inspected: map[string, AlchemJson.J], shown: map[string, AlchemJson.J], line: integer, column: integer, show: string): list[tuple[string, Edit]] do
+  # (raised: of a value that holds a rescued exception, whose text is made
+  # the struct of its kind first, Kernel._version_text: the functions
+  # inspect__x and inspect__y for inspect__w and inspect__o.)
+  def optioned_edits(text: string, starts: map[integer, integer], inspected: map[string, AlchemJson.J], shown: map[string, AlchemJson.J], line: integer, column: integer, show: string, raised: boolean): list[tuple[string, Edit]] do
     place = Integer.to_string(line) <> ":" <> Integer.to_string(column)
     io = Map.get(inspected, place)
     case (if io != none do io else Map.get(shown, place) end) do
@@ -1883,7 +1886,7 @@ defmodule AlchemTagged do
           plain = as == "10, 0, false"
           if show != "" do keyed_optioned(text, starts, args, io != none, at, open, close, comma, piped, show, of.("pretty", "false"), width, labelled, length(args) == 3 and text(AlchemJson.get(Enum.at(args, 0, AlchemJson.J.null), "Value"), "Text") == "stderr") else
           if io != none do
-            form = if limits == [] do "inspect__w" else "inspect__o" end
+            form = if limits == [] do (if raised do "inspect__x" else "inspect__w" end) else (if raised do "inspect__y" else "inspect__o" end) end
             device = Enum.at(args, 0, AlchemJson.J.null)
             err = length(args) == 3 and text(AlchemJson.get(device, "Value"), "Text") == "stderr"
             value = offset(text, starts, number(Enum.at(args, 1, AlchemJson.J.null), "Line"), number(Enum.at(args, 1, AlchemJson.J.null), "Column"))
@@ -1895,10 +1898,13 @@ defmodule AlchemTagged do
             laid = "IO.laid(" 
             tail = of.("pretty", "false") <> ", " <> width
             if piped do
-              [{"", %Edit{start: comma, stop: close - 1, text: limited}}] ++ (if pretty or not plain do [{"", %Edit{start: close, stop: close, text: (if plain do "" else " |> Kernel._inspect_as(" <> as <> ")" end) <> (if pretty do " |> IO.laid(" <> tail <> ")" else "" end)}}] else [] end)
+              [{"", %Edit{start: comma, stop: close - 1, text: limited}}] ++ (if pretty or not plain or raised do [{"", %Edit{start: close, stop: close, text: (if raised do " |> Kernel._version_text()" else "" end) <> (if plain do "" else " |> Kernel._inspect_as(" <> as <> ")" end) <> (if pretty do " |> IO.laid(" <> tail <> ")" else "" end)}}] else [] end)
             else
-              if pretty or not plain do
-                [{"", %Edit{start: at, stop: at, text: (if pretty do laid else "" end) <> (if plain do "" else "Kernel._inspect_as(" end)}}, {"", %Edit{start: comma, stop: close - 1, text: (if limits == [] do "" else ", " <> limited end) <> (if plain do "" else "), " <> as end) <> (if pretty do "), " <> tail else "" end)}}]
+              if pretty or not plain or raised do
+                # (The call's own bracket closes the outermost of them.)
+                around = (if pretty do [{laid, ", " <> tail}] else [] end) ++ (if plain do [] else [{"Kernel._inspect_as(", ", " <> as}] end) ++ (if raised do [{"Kernel._version_text(", ""}] else [] end)
+                closed = Enum.join(Enum.map(Enum.reverse(around), fn {_, given} -> given end), ")")
+                [{"", %Edit{start: at, stop: at, text: Enum.join(Enum.map(around, fn {opened, _} -> opened end), "")}}, {"", %Edit{start: comma, stop: close - 1, text: (if limits == [] do "" else ", " <> limited end) <> ")" <> closed}}]
               else [{"", %Edit{start: comma, stop: close - 1, text: if limits == [] do "" else ", " <> limited end}}] end
             end
           end
@@ -1937,16 +1943,29 @@ defmodule AlchemTagged do
       end
     end
   end
-  def versioned_edits(text: string, starts: map[integer, integer], line: integer, column: integer): list[tuple[string, Edit]] do
+  # (With label: alone, the function that writes it first: inspect__r of a
+  # string, inspect__s of an atom.)
+  def versioned_edits(text: string, starts: map[integer, integer], inspected: map[string, AlchemJson.J], line: integer, column: integer): list[tuple[string, Edit]] do
     at = offset(text, starts, line, column)
-    if at < 0 or not AlchemLexer.starts?(text, at, "IO.inspect") do [] else [{"inspect__v", %Edit{start: at, stop: at + 10, text: "inspect__v"}}] end
+    args = case Map.get(inspected, Integer.to_string(line) <> ":" <> Integer.to_string(column)) do
+      some(call) -> AlchemJson.items_of(AlchemJson.get(call, "Args"))
+      none -> []
+    end
+    options = Enum.at(args, 1, AlchemJson.J.null)
+    form = if length(args) == 2 and labelled?(options) do (if atom_labelled?(options) do "inspect__s" else "inspect__r" end) else "inspect__v" end
+    if at < 0 or not AlchemLexer.starts?(text, at, "IO.inspect") do [] else [{form, %Edit{start: at, stop: at + 10, text: form}}] end
   end
   def optioned_helper(form: string): string do
     if form == "inspect__v" do "\n  def inspect__v(x: a): a do\n    IO.puts(IO.laid_out(Kernel._version_text(inspect(x))))\n    x\n  end\n" else
+    if form == "inspect__r" do "\n  def inspect__r(x: a, o: list[tuple[atom, string]]): a do\n    IO.puts(inspect__rlabel(o) <> IO.laid_out(Kernel._version_text(inspect(x))))\n    x\n  end\n  def inspect__rlabel(o: list[tuple[atom, string]]): string do\n    case o do\n      [] -> \"\"\n      [{k, v} | rest] -> if k == :label do v <> \": \" else inspect__rlabel(rest) end\n    end\n  end\n" else
+    if form == "inspect__s" do "\n  def inspect__s(x: a, o: list[tuple[atom, atom]]): a do\n    IO.puts(inspect__slabel(o) <> IO.laid_out(Kernel._version_text(inspect(x))))\n    x\n  end\n  def inspect__slabel(o: list[tuple[atom, atom]]): string do\n    case o do\n      [] -> \"\"\n      [{k, v} | rest] -> if k == :label do Atom.to_string(v) <> \": \" else inspect__slabel(rest) end\n    end\n  end\n" else
     if form == "" do "" else
-      limited = form == "inspect__o"
-      shown = "label <> IO.laid_out(Kernel._inspect_as(inspect(x" <> (if limited do ", o" else "" end) <> "), base, lists, bins), w)"
+      limited = form == "inspect__o" or form == "inspect__y"
+      raised = form == "inspect__x" or form == "inspect__y"
+      shown = "label <> IO.laid_out(Kernel._inspect_as(" <> (if raised do "Kernel._version_text(" else "" end) <> "inspect(x" <> (if limited do ", o" else "" end) <> ")" <> (if raised do ")" else "" end) <> ", base, lists, bins), w)"
       "\n  def " <> form <> "(x: a, " <> (if limited do "o: list[tuple[atom, integer]], " else "" end) <> "label: string, w: integer, err: boolean, base: integer, lists: integer, bins: boolean): a do\n    if err do IO.puts(:stderr, " <> shown <> ") else IO.puts(" <> shown <> ") end\n    x\n  end\n"
+    end
+    end
     end
     end
   end
