@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""The time the gates take is a budget, and it only goes down.
+"""The time the gates take is a budget, and it only goes down, but by the
+owner's decision to raise it.
 
 The time is what a gate and everything it runs take of the processors, in
 seconds (verify-quick.py prints it beside each gate's time by the clock:
@@ -25,7 +26,11 @@ This requires, before anything is built (verify-quick.py runs it first):
   time takes it from somewhere, by making a gate faster, joining two that
   do the same work or removing one that no longer earns its time;
 - the two sums to be no more than they were where the change left the main
-  branch: the budget is not raised;
+  branch: the budget is not raised, but by a change that measures the times
+  again and writes what each sum was and is (raised in
+  scripts/gate-budget.json, which --refresh --room writes). That is the
+  decision of the repository's owner and no other's: room is not made to
+  let a change through;
 - time to come off only by measuring again: a gate gone, or a time lowered,
   needs the times measured in the same change (--refresh writes the
   budget's measured), for a gate's work may have gone to another gate,
@@ -69,6 +74,11 @@ medians spread far less.
     gate-budget.py --refresh --least N LOG...
                                         the same from fewer runs of a gate
                                         than three (a gate just changed)
+    gate-budget.py --refresh --room N LOG...
+                                        the same, and the two sums set a
+                                        hundredth part N over the times:
+                                        the raise the owner decided, with
+                                        what each sum was written beside it
     gate-budget.py --audit LOG...       the medians of five runs or more
                                         against the times (audit)
 
@@ -81,6 +91,7 @@ new release's name.
 import hashlib
 import importlib.util
 import json
+import math
 import re
 import statistics
 import subprocess
@@ -145,7 +156,11 @@ def problems(seconds, budget, before, gates, when, before_seconds=None, pinned=N
         if total > budget[key]:
             said.append(f'{what} take {total} s, {total - budget[key]} s over the budget of {budget[key]} s (scripts/gate-budget.json, {key}): take the time from another gate')
         if before is not None and budget[key] > before[key]:
-            said.append(f'the budget {key} is raised from {before[key]} s to {budget[key]} s: it only goes down')
+            # A raise is the owner's decision, and is written: the times
+            # measured again, and what the sum was and is.
+            named = (budget.get('raised') or {}).get(key) == [before[key], budget[key]] and budget.get('measured') != before.get('measured')
+            if not named:
+                said.append(f'the budget {key} is raised from {before[key]} s to {budget[key]} s: it only goes down, but in a change that measures the times again and says what the sum was (raised in scripts/gate-budget.json, which gate-budget.py --refresh --room writes)')
     return said
 
 
@@ -430,6 +445,32 @@ def examples():
     assert problems(gone, dict(measured, measured='y'), measured, {g: gates[g] for g in gates if g != 'b'}, when, seconds) == []
     assert any('a is lowered' in p for p in problems(dict(seconds, a=5), measured, measured, gates, when, seconds))
     assert problems(dict(seconds, a=5), dict(measured, measured='y'), measured, gates, when, seconds) == []
+    # The budget raised: only by a change that measures the times again and
+    # says what each sum was and is (raised, which --refresh --room writes).
+    # Raised with nothing said, with the times as they were, or with the
+    # sums of another raise, it is refused.
+    more = dict(seconds, a=15)
+    named = {'pull_request': 35, 'every': 335, 'measured': 'y', 'raised': {'pull_request': [30, 35], 'every': [330, 335]}}
+    assert problems(more, named, measured, gates, when, seconds) == []
+    assert sorted(p.split(':')[0] for p in problems(more, dict(named, measured='x'), measured, gates, when, seconds)) == ['the budget every is raised from 330 s to 335 s', 'the budget pull_request is raised from 30 s to 35 s']
+    assert [p.split(':')[0] for p in problems(more, dict(named, raised={'pull_request': [30, 35], 'every': [300, 335]}), measured, gates, when, seconds)] == ['the budget every is raised from 330 s to 335 s']
+    assert [p.split(':')[0] for p in problems(more, {k: v for k, v in named.items() if k != 'raised'}, measured, gates, when, seconds)] == ['the budget pull_request is raised from 30 s to 35 s', 'the budget every is raised from 330 s to 335 s']
+    # Once it is where the change left the main branch it is the budget, and
+    # goes down again from there.
+    assert problems(more, named, named, gates, when, more) == []
+    assert [p.split(':')[0] for p in problems(more, dict(named, every=336), named, gates, when, more)] == ['the budget every is raised from 335 s to 336 s']
+    # The sums with room over the times measured (--refresh --room 5): a
+    # twentieth over each, and what is raised by it written with what it was.
+    assert roomed((30, 330), {'pull_request': 30, 'every': 330}, 5) == ({'pull_request': 32, 'every': 347}, {'pull_request': [30, 32], 'every': [330, 347]})
+    assert roomed((30, 330), {'pull_request': 40, 'every': 330}, 5) == ({'pull_request': 32, 'every': 347}, {'every': [330, 347]})
+    assert roomed((30, 330), {'pull_request': 40, 'every': 400}, None) == ({'pull_request': 30, 'every': 330}, {})
+    assert roomed((30, 330), {'pull_request': 20, 'every': 400}, None) == ({'pull_request': 20, 'every': 330}, {})
+    assert roomed((30, 330), {}, None) == ({'pull_request': 30, 'every': 330}, {})
+    # What --refresh is asked: the logs, the fewest runs of a gate, the room.
+    assert asked(['a.log', 'b.log']) == (['a.log', 'b.log'], 3, None)
+    assert asked(['--least', '2', 'a.log']) == (['a.log'], 2, None)
+    assert asked(['--room', '5', '--least', '2', 'a.log']) == (['a.log'], 2, 5.0)
+    assert asked(['--least', '4', '--room', '2.5', 'a.log', 'b.log']) == (['a.log', 'b.log'], 4, 2.5)
     # The times measured again: medians of three runs or more.
     logs = [' 3.40s pass a, 10s of the processors\n90.00s pass big, 300s of the processors\n', '2026 4.00s pass a, 12s of the processors\n80.20s pass big, 280s of the processors\n', ' 3.60s pass a, 13s of the processors\n99.00s pass big, 340s of the processors\n 1.00s pass old\n']
     assert medians(logs) == {'a': 12, 'big': 300}
@@ -457,7 +498,37 @@ def check(gates, when, since='origin/main'):
         sys.exit('the time budget of the gates (scripts/gate-budget.py):\n' + '\n'.join(said))
 
 
-def refresh(paths, least=3):
+def roomed(totals, budget, room):
+    """The two sums for the times' totals (pull_request, every), and which
+    of them that raises, each with what it was: with no room, the totals
+    where they are under the budget's and the budget's where they are not
+    (it is not raised); with room, a hundredth part room over each total."""
+    sums, raised = {}, {}
+    for key, total in zip(('pull_request', 'every'), totals):
+        held = budget.get(key)
+        if room is None:
+            sums[key] = total if held is None else min(total, held)
+        else:
+            sums[key] = math.ceil(total * (100 + room) / 100)
+            if held is not None and sums[key] > held:
+                raised[key] = [held, sums[key]]
+    return sums, raised
+
+
+def asked(arguments):
+    """What --refresh is asked: (the logs, the fewest runs of a gate, the
+    room or None)."""
+    least, room, rest = 3, None, list(arguments)
+    while rest[:1] in (['--least'], ['--room']):
+        if rest[0] == '--least':
+            least = int(rest[1])
+        else:
+            room = float(rest[1])
+        rest = rest[2:]
+    return rest, least, room
+
+
+def refresh(paths, least=3, room=None):
     module = quick()
     texts = [Path(p).read_text(errors='replace') for p in paths]
     budget = json.loads(BUDGET.read_text()) if BUDGET.exists() else {}
@@ -472,10 +543,13 @@ def refresh(paths, least=3):
         sys.exit(f'no time for {", ".join(missing)}: neither in the logs nor in scripts/gate-seconds.json')
     SECONDS.write_text(json.dumps(seconds, indent=1) + '\n')
     always, every = sums(seconds, module.GATES, module.WHEN)
-    lowered = {'pull_request': min(always, budget.get('pull_request', always)), 'every': min(every, budget.get('every', every)),
+    sums_now, raised = roomed((always, every), budget, room)
+    lowered = {**sums_now,
                # What they were measured from: a time lowered or a gate gone
                # needs this to change (problems).
                'measured': hashlib.sha256(json.dumps(sorted(json.dumps(sorted(re.findall(r'\d+\.\d+s pass (\w+), (\d+)s of the processors', t))) for t in texts)).encode()).hexdigest()[:16]}
+    if raised:
+        lowered['raised'] = raised
     if budget.get('self_build'):
         lowered['self_build'] = budget['self_build']
     BUDGET.write_text(json.dumps(lowered, indent=1) + '\n')
@@ -491,8 +565,7 @@ def main():
             sys.exit('the gates take more time than scripts/gate-seconds.json says, over the last runs (scripts/gate-budget.py):\n' + '\n'.join(said))
         return print(f'the gates keep to their times over the last {len(sys.argv) - 2} runs')
     if sys.argv[1:2] == ['--refresh']:
-        least = int(sys.argv[3]) if sys.argv[2:3] == ['--least'] else 3
-        return refresh(sys.argv[4:] if sys.argv[2:3] == ['--least'] else sys.argv[2:], least)
+        return refresh(*asked(sys.argv[2:]))
     module = quick()
     check(module.GATES, module.WHEN)
     always, every = sums(json.loads(SECONDS.read_text()), module.GATES, module.WHEN)

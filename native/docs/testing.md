@@ -97,9 +97,19 @@ sum takes the time from another gate, and one that raises a sum against
 the main branch fails. Time comes off only by measuring: a change that
 removes a gate or lowers a time measures the times again too, since the
 work a gate gave up may have gone to another. `gate-budget.py --refresh
-LOG...` measures the times again from the logs of three or more runs,
-lowers the sums to what they then add up to, and writes what they were
-measured from (the budget's `measured`).
+LOG...` measures the times again from the logs of three or more runs of
+the pull request jobs (a requested or nightly run does more in some gates,
+and its times are not these), lowers the sums to what they then add up to,
+and writes what they were measured from (the budget's `measured`).
+
+A sum is raised only by the decision of the repository's owner, never to
+let a change through. `gate-budget.py --refresh --room N LOG...` writes
+it: the times measured again, each sum set a hundredth part N over what
+they add up to, and what each sum was beside what it is (the budget's
+`raised`). A sum raised without both fails. On 2026-12-24 the times were
+measured again from six runs and the sums set a twentieth over them: 4,402
+s for the gates every pull request runs, which take 4,192 s, and 5,958 s
+for all of them, which take 5,674 s.
 
 The runners are not one machine. Those of 2026-12 came at three speeds,
 the slowest taking 1.7 times the fastest over the same gates, so the times
