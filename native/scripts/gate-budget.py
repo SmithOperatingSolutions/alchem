@@ -41,13 +41,23 @@ the pinned compiler they were measured with), is the run's pace: 1 on a
 runner as fast as the times', more on a slower one. The times are kept at
 that one pace, and a run's are held to them at its own.
 
-So where the gates were run on those runners (ALCHEM_GATE_BUDGET=1),
-verify-quick.py fails a run in which a gate took far more than its time at
-the run's pace, or the gates together far more than theirs (over), and
-names the gates furthest over. One run still spreads (a gate to 1.3 times
-its median, as the gates beside it go), so a smaller rise is found over
-several: the nightly run audits the last five runs of pull requests
-(--audit), whose medians spread far less.
+A1 is one program on one processor, and the gates run four at a time: a
+job's gates took from 0.84 to 1.14 times what its A1 said, by the runner.
+So a run is held to its own gates' pace (own_pace: the median of what each
+took over its time) and to what one machine can tell of itself. Where the
+gates were run on those runners (ALCHEM_GATE_BUDGET=1), verify-quick.py
+fails a run in which
+
+- a gate took far more than its time at the run's pace (over), or
+- the compiler built from the source took more than 1.1 times the pinned
+  compiler's seconds over the same source, one after the other (slowed).
+
+What the gates took together is said and fails no run (together): one
+run's sum is its runner's as much as its gates'. One run still spreads (a
+gate to 1.3 times its median, as the gates beside it go), so a smaller
+rise, and every gate risen a little at once, is found over several: the
+nightly run audits the last five runs of pull requests (--audit), whose
+medians spread far less.
 
     gate-budget.py                      the check
     gate-budget.py --refresh LOG...     gate-seconds.json from the logs of
@@ -177,31 +187,84 @@ def paced(text, budget=None):
     return {g: t / speed for speed, gates in jobs(text, budget) for g, t in gates.items()}
 
 
-def over(took, seconds=None, speed=1.0):
-    """What a run's gates took (name: seconds) that is far over their times
-    at the run's pace (speed: pace): a gate of a minute or more half again
-    and half a minute over, a smaller one twice and a minute, the sum a
-    tenth and half a minute. At its pace one run of the pull request jobs
-    spreads that far on its own (a gate to 1.43 times its median and 1.3
-    for 99 in 100, the sum from 0.83 to 1.08 times, over the 62 jobs of
-    2026-12-10 and 11); a smaller rise kept over several runs is audit's.
-    Where the sum is over, the gates furthest over their times are named."""
+def own_pace(took, seconds=None, least=8):
+    """How slow a run is beside the times, by its own gates: the median of
+    what each took over its time, of the gates of five seconds or more (a
+    smaller one is its start more than its work). None where fewer than
+    least of them ran: a run of a few gates has no pace of its own. Held
+    between a half and two and a half, as pace is.
+
+    The pace by A1 is one program on one processor, and the gates run four
+    at a time: over the 70 jobs of 2026-12-22 to 24 a job's gates took from
+    0.84 to 1.14 times what its A1 said, by the runner. The median of some
+    fifty gates is of the run itself, and a gate grown beside the others
+    stands out from it on any runner. What it cannot tell is every gate
+    slower at once, which is the runner's doing or the compiler's: slowed
+    holds the compiler, and audit the times over five runs."""
     seconds = seconds if seconds is not None else json.loads(SECONDS.read_text())
-    said = []
-    at = f' at this runner\'s pace of {speed:.2f}' if speed != 1.0 else ''
+    ratios = [t / seconds[g] for g, t in took.items() if seconds.get(g, 0) >= 5]
+    if len(ratios) < least:
+        return None
+    return min(2.5, max(0.5, statistics.median(ratios)))
+
+
+def at_pace(seconds, speed):
+    """(' at this run's pace of N' or '', a gate's time as it is said)."""
+    at = f' at this run\'s pace of {speed:.2f}' if speed != 1.0 else ''
 
     def time(g):
         return f'{seconds.get(g, 60) * speed:.0f} s{at} ({seconds.get(g, 60)} s in scripts/gate-seconds.json)' if at else f'{seconds.get(g, 60)} s (scripts/gate-seconds.json)'
+    return at, time
+
+
+def over(took, seconds=None, speed=1.0):
+    """What a run's gates took (name: seconds) that is far over their times
+    at the run's pace (speed: own_pace, or pace where it has none): a gate
+    of a minute or more half again and half a minute, a smaller one twice
+    and a minute. At its pace one run of the pull request jobs spreads that
+    far on its own (a gate to 1.43 times its median and 1.3 for 99 in 100,
+    over the 62 jobs of 2026-12-10 and 11); a smaller rise kept over several
+    runs is audit's."""
+    seconds = seconds if seconds is not None else json.loads(SECONDS.read_text())
+    said = []
+    _, time = at_pace(seconds, speed)
     for g, t in sorted(took.items()):
         allowed = seconds.get(g, 60) * speed
         if t > (1.5 * allowed + 30 if allowed >= 60 else max(2 * allowed, allowed + 60)):
             said.append(f'{g} took {t:.0f} s, its time is {time(g)}')
-    allowed = sum(seconds.get(g, 60) for g in took) * speed
-    if sum(took.values()) > allowed * 1.1 + 30:
-        furthest = [g for g in sorted(took, key=lambda g: seconds.get(g, 60) * speed - took[g])[:5] if took[g] > seconds.get(g, 60) * speed]
-        named = ', '.join(f'{g} {took[g]:.0f} s for {seconds.get(g, 60) * speed:.0f} s' for g in furthest)
-        said.append(f'the gates took {sum(took.values()):.0f} s together, their times add up to {allowed:.0f} s{at}; furthest over: {named}')
     return said
+
+
+def together(took, seconds=None, speed=1.0):
+    """What a run's gates took together beside their times at the run's
+    pace, and the five furthest over theirs: said in every run and failing
+    none. One run's sum is its runner's as much as its gates' (it failed 13
+    of the 70 jobs of 2026-12-22 to 24 at a tenth and half a minute over, a
+    gate of them slower in none); audit reads it over five."""
+    seconds = seconds if seconds is not None else json.loads(SECONDS.read_text())
+    at, _ = at_pace(seconds, speed)
+    allowed = sum(seconds.get(g, 60) for g in took) * speed
+    furthest = [g for g in sorted(took, key=lambda g: seconds.get(g, 60) * speed - took[g])[:5] if took[g] > seconds.get(g, 60) * speed]
+    named = ', '.join(f'{g} {took[g]:.0f} s for {seconds.get(g, 60) * speed:.0f} s' for g in furthest)
+    return f'the gates took {sum(took.values()):.0f} s together, their times add up to {allowed:.0f} s{at}' + (f'; furthest over: {named}' if named else '')
+
+
+# The most of the pinned compiler's time over the source that the compiler
+# built from it may take over the same.
+SLOWER = 1.1
+
+
+def slowed(pinned, built):
+    """What says the compiler built from the source is slower than the
+    pinned one: A2's seconds (A1, the source as the pinned compiler made
+    it, compiling the source) over A1's (the pinned compiler compiling the
+    same), one after the other on one machine, more than SLOWER. None where
+    it is not, or either is not known. Over the 70 jobs of 2026-12-22 to
+    24, on runners of three speeds, it ran from 0.90 to 0.98 (0.93 in the
+    middle): the machine is in both and leaves the ratio."""
+    if not pinned or not built or built <= pinned * SLOWER:
+        return None
+    return f'the compiler built from this source took {built:.2f} s over its own source and the pinned compiler {pinned:.2f} s: {built / pinned:.2f} times, more than {SLOWER}'
 
 
 def audit(logs, seconds=None, least=5, budget=None):
@@ -320,9 +383,9 @@ def examples():
     assert [p.split(',')[0] for p in over(dict(busy, gaps=304 * 0.91 * 2), seven, own_pace(dict(busy, gaps=304 * 0.91 * 2), seven))] == ['gaps took 553 s']
     # The compiler just built beside the pinned one, over the same source on
     # the same machine: a tenth slower is said.
-    assert slower(7.42, 6.34) is None and slower(5.0, 5.5) is None
-    assert slower(5.0, 5.51) == 'the compiler built from this source took 5.51 s over its own source and the pinned compiler 5.00 s: 1.10 times, more than 1.1'
-    assert slower(None, 5.0) is None and slower(5.0, None) is None
+    assert slowed(7.42, 6.34) is None and slowed(5.0, 5.5) is None
+    assert slowed(5.0, 5.51) == 'the compiler built from this source took 5.51 s over its own source and the pinned compiler 5.00 s: 1.10 times, more than 1.1'
+    assert slowed(None, 5.0) is None and slowed(5.0, None) is None
     # A log's jobs, each with its own A1: the gates of each at the times' pace.
     log = ('  7.42s A1 (self-build, empty PATH)\n  6.34s A2 (self-build, empty PATH)\nA1==A2: 3,450,592 source bytes -> 4,093,863 compiler bytes\n'
            ' 9.00s pass big, 334s of the processors\n 1.00s pass a, 11s of the processors\n'
