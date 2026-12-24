@@ -107,10 +107,19 @@ Each refusal names the place and this file.
   `Enum` over the map takes the same work and gives Elixir's values.
 - **A set of such keys**, `MapSet.new(Map.keys(m))`: a set is a map of its
   values, and the runtime's maps are not keyed by values of several types.
-- **`inspect` with `limit:`, `base:` and the other options**, and of a
-  struct or a value that may be nil that holds such a map: the text is
-  written by a function of the value's type, which takes the options that
-  lay it out alone.
+- **`inspect` with `limit:`, `base:` and the other options**: the text
+  is written by a function of the value's type, which takes the options
+  that lay it out alone (`pretty:`, `width:` and `label:`).
+- **`inspect` of a struct that holds such a map and holds itself**, a
+  `%Link{m: map, next: link}`: the function that writes a value is made
+  from its type, and that type has no end. It is refused where it
+  stands. A struct that does not hold itself is written as Elixir writes
+  it, alone and within lists, tuples, maps and other structs, where it
+  may be nil, and in the failure of a `case` that takes no clause for
+  it.
+- **A match that fails on such a map, or on a struct that holds one**:
+  `MatchError`'s message is `pattern match failed` and does not name the
+  value.
 - **A key taken from a written list of several plain types**,
   `Enum.reduce([1, "a"], %{}, fn k, acc -> Map.put(acc, k, true) end)`:
   such a list is a union of its own shapes, as before, so that its
@@ -126,6 +135,6 @@ Each refusal names the place and this file.
   with Elixir 1.20's answer; the same file runs under Elixir as it is.
 - `native/tests/fixtures/union_keys_more_test.alc`: the Map functions with
   callbacks, term order, `inspect` of values that hold such maps, and JSON.
-- `native/tests/elixir/mixed_keys.alc` and `mixed_keys_more.alc`, with
-  their `.exs` and `.stdout`: programs whose output is compared with
-  Elixir's.
+- `native/tests/elixir/mixed_keys.alc`, `mixed_keys_more.alc` and
+  `keyed_in_struct.alc` (structs that hold such maps), with their `.exs`
+  and `.stdout`: programs whose output is compared with Elixir's.

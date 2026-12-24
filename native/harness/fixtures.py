@@ -1078,10 +1078,17 @@ def verify(compiler, part=None):
                      # that is not written: the values of plain types
                      # alone, as one read gives one type.
                      ('record_variable_key', '    m = %{a: [1], b: "x"}\n    k = :a\n    IO.inspect(m[k])\n', "m.alc:5:17: a key that is not written reads a map whose values are of several types, list[integer], string: Alchem gives such a read one type, of the values' if they are of plain types; write the key, m[:key], or a case of the key"),
-                     ('inspect_limit', keyed + '    IO.inspect(m, limit: 2)\n', 'm.alc:4:5: a map whose keys are of several types is inspected with no options, or with pretty:, width: and label:, in a map, list or tuple: found it in map[Binary.switch,atom] (spec/alchem-mixed-keys.md)')]
+                     ('inspect_limit', keyed + '    IO.inspect(m, limit: 2)\n', 'm.alc:4:5: a map whose keys are of several types is inspected with no options, or with pretty:, width: and label:, in a map, a list, a tuple or a struct that does not hold itself: found it in map[Binary.switch,atom] (spec/alchem-mixed-keys.md)')]
             for name, body, said in cases:
                 _, done = program('refused-' + name, 'defmodule M do\n  def main() do\n' + body + '  end\nend\n', ['check'], None)
                 assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+            # A struct that holds such a map and itself: inspect does not
+            # reach into it, and says so where it stands.
+            chain = ('defmodule Link do\n  defstruct [:m, :next]\nend\n\ndefmodule M do\n  def main() do\n'
+                     '    a = %Link{m: %{:a => 1, "b" => 2}, next: nil}\n    IO.inspect(%Link{m: %{:a => 3, "b" => 4}, next: a})\n  end\nend\n')
+            _, done = program('refused-keyed_chain', chain, ['check'], None)
+            said = 'm.alc:8:5: a map whose keys are of several types is inspected with no options, or with pretty:, width: and label:, in a map, a list, a tuple or a struct that does not hold itself: found it in Link.Link (spec/alchem-mixed-keys.md)'
+            assert done.returncode != 0 and said in done.stdout + done.stderr, ('keyed_chain', done.stdout, done.stderr)
 
         def refused_tested():
             # A type test, or == nil, of a value whose type each call gives
