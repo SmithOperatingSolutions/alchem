@@ -2331,6 +2331,48 @@ def verify(compiler, part=None):
             failed = ran(['run', 'f.alc'])
             assert failed[0] != 0 and failed[1] == 'a\n' and 'f.alc:4:5: no match of right hand side value' in failed[2] and 'at F.main (f.alc:4)' in failed[2], failed
 
+        def ordered_variables():
+            # A parameter no clause types, given values of several types,
+            # whose values the body orders has an order made for the type
+            # each call gives (tests/elixir/ordered_parameters). A call that
+            # gives it a type without one (a map, a struct, a function) is
+            # refused where it stands; a type variable the program writes
+            # has an order where its name starts with ord, and one that
+            # does not is told so, where the order is asked of it and where
+            # it is given to a function that asks. What the written form
+            # prints is what Elixir 1.20.5 prints for the same functions
+            # without their types.
+            def ran(arguments):
+                done = subprocess.run([str(alchem)] + arguments, capture_output=True, text=True, cwd=work, env=env, timeout=600)
+                return done.returncode, done.stdout, (done.stdout + done.stderr).replace(str(work) + '/', '')
+            work = base / 'work' / 'ordered'
+            work.mkdir(parents=True)
+            needs = ' needs values with an order (integers, floats, strings, booleans, or tuples and lists of them), which '
+            head = 'defmodule Pick do\n  def big(a, b), do: max(a, b)\nend\nIO.inspect(Pick.big(3, 7))\nIO.inspect(Pick.big("pear", "apple"))\n'
+            for name, last, said in [('map.exs', 'IO.inspect(Pick.big(%{a: 1}, %{a: 2}))\n', 'map.exs:6:12: big' + needs + 'map[atom,integer] does not have'),
+                                     ('fn.exs', 'IO.inspect(Pick.big(fn -> 1 end, fn -> 2 end))\n', 'fn.exs:6:21: a function is not expected here')]:
+                (work / name).write_text(head + last)
+                refused = ran([name])
+                assert refused[0] != 0 and refused[1] == '' and said in refused[2], (name, refused)
+            (work / 'struct.exs').write_text('defmodule P do\n  defstruct [:x]\nend\ndefmodule Pick do\n  def big(a, b), do: if(a >= b, do: a, else: b)\n  def run do\n'
+                                             '    IO.inspect(big(3, 7))\n    IO.inspect(big("pear", "apple"))\n    IO.inspect(big(%P{x: 1}, %P{x: 2}))\n  end\nend\nPick.run()\n')
+            refused = ran(['struct.exs'])
+            assert refused[0] != 0 and refused[1] == '' and 'struct.exs:9:16: big' + needs + 'P.P does not have' in refused[2], refused
+            (work / 'written.alc').write_text('defmodule Written do\n  def big(a: ord, b: ord): ord do\n    if a > b do a else b end\n  end\n'
+                                              '  def most(items: list[ord_item]): ord_item do Enum.max(items) end\n  def top(a: ord, b: ord, c: ord): ord do big(big(a, b), c) end\n'
+                                              '  def main() do\n    IO.inspect(big(3, 7))\n    IO.inspect(big("x", "y"))\n    IO.inspect(big({1, 2.5}, {1, 0.5}))\n'
+                                              '    IO.inspect(most([3, 9, 4]))\n    IO.inspect(most(["kiwi", "fig"]))\n    IO.inspect(top(3, 9, 7))\n    IO.inspect(top("b", "c", "a"))\n  end\nend\n')
+            assert ran(['run', 'written.alc'])[:2] == (0, '7\n"y"\n{1, 2.5}\n9\n"kiwi"\n9\n"c"\n'), ran(['run', 'written.alc'])
+            named = '; a type variable has an order where its name starts with ord: name it ord_t'
+            (work / 'plain.alc').write_text('defmodule Plain do\n  def big(a: t, b: t): t do\n    if a > b do a else b end\n  end\n'
+                                            '  def main() do\n    IO.inspect(big(3, 7))\n    IO.inspect(big("x", "y"))\n  end\nend\n')
+            refused = ran(['run', 'plain.alc'])
+            assert refused[0] != 0 and refused[1] == '' and 'plain.alc:3:10: ordering requires values with an order, found t' + named in refused[2], refused
+            (work / 'given.alc').write_text('defmodule Given do\n  def big(a, b) do max(a, b) end\n  def wrap(x: t, y: t): t do big(x, y) end\n'
+                                            '  def main() do\n    IO.inspect(big(3, 7))\n    IO.inspect(big("x", "y"))\n    IO.inspect(wrap(1, 2))\n    IO.inspect(wrap("a", "b"))\n  end\nend\n')
+            refused = ran(['run', 'given.alc'])
+            assert refused[0] != 0 and refused[1] == '' and 'given.alc:3:30: big' + needs + 't does not have' + named in refused[2], refused
+
         def placed_modules():
             # What is said of a module stands where it is in its file,
             # whatever stands before it there: a module within another (read
@@ -2514,7 +2556,7 @@ def verify(compiler, part=None):
         checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_docs, kept_texts, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_dotted, refused_silent, refused_not_lists, refused_indexed, refused_big, kept_nil, refused_atom_names, refused_shared, refused_builtins, refused_raised, refused_fetch_mixed, refused_with_left, refused_fetch_apart, together, regexes, flunk_marks, fetched, kv, written_keys]
         checked += [refused_tuples]
         checked += [refused_apart, refused_both_empty, refused_option_atoms, refused_defaults, refused_calendar]
-        checked += [refused_unwritten, refused_signed, refused_asked, refused_scripts, refused_doctested, refused_unnamed, imports_within, refused_requires, said_as_json, checked_directories, refused_callers, doctests, doctests_elixir, placed_modules, crlf_sources]
+        checked += [refused_unwritten, refused_signed, refused_asked, refused_scripts, refused_doctested, refused_unnamed, imports_within, refused_requires, said_as_json, checked_directories, refused_callers, doctests, doctests_elixir, placed_modules, crlf_sources, ordered_variables]
 
         # alchem fmt over the repository's own programs
         # (harness/formatted.py): each formatted in one pass that --check

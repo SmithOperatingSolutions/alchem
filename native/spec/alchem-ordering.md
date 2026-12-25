@@ -43,17 +43,30 @@ variable that needs the order gets such a comparator; every other variable
 keeps the equality-only one, and struct and sum type equality functions take
 those in registers or, past six, in an array, as before.
 
-Which variables need the order is said in the library's source: in a
-function of the library written in Alchem (`library/*.alc`) a type variable
-whose name starts with `ord` is ordered. A call of such a function must give
-the variable a type with an order, or one of the caller's own ordered
-variables, else the call does not compile (and a name with several forms
-tries its next form). Inside such a function `<`, `<=`, `>` and `>=` on
-values of an ordered variable, or of a list or tuple built from them, are the
-three-way comparison tested against 0: `x < y` is `less(x, y)`, `x <= y` is
-`not less(y, x)`. In a program's own functions a type variable
-has no order, whatever its name. A concrete tuple or list compares by
-the same three-way comparison, including in a sorter callback.
+Which variables need the order is said by their names: a type variable
+whose name starts with `ord` is ordered, in a function of the library
+written in Alchem (`library/*.alc`) and in a program's own. A call of such a
+function must give the variable a type with an order, or one of the caller's
+own ordered variables, else the call does not compile (and a name with
+several forms tries its next form). Inside such a function `<`, `<=`, `>` and
+`>=` on values of an ordered variable, or of a list or tuple built from them,
+are the three-way comparison tested against 0: `x < y` is `less(x, y)`,
+`x <= y` is `not less(y, x)`. A type variable of any other name has no
+order. A concrete tuple or list compares by the same three-way comparison,
+including in a sorter callback.
+
+A program seldom writes such a name. A parameter no clause types, which its
+calls give values of several types, is a type variable the checker names
+(`a1`); where the function's body asks the order of its values, with an
+operator, in a guard, or by giving them to a function that asks it (`max`,
+`Enum.sort`, another function of the program), the checker names it for
+that, `orda1`, and what the compiler is given says so
+(`AlchemTyping.ordered?`, `ordered_params`). A function that gives its own
+such values to one that orders them is ordered in turn. A call that gives an
+ordered variable a type without an order is refused where it stands (`big
+needs values with an order ..., which map[atom,integer] does not have`), and
+a variable the program writes under another name is told the name to write
+(`name it ord_t`).
 
 ## The library
 

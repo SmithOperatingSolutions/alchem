@@ -410,6 +410,9 @@ defmodule AlchemTyping do
   # function was used with types for its variables.
   type Note do
     needs(of: string, variable: string)
+    # That a function asks the order of values of its variable (<, max,
+    # Enum.sort), which each call must then give a type that has one.
+    orders(of: string, variable: string)
     reads(of: string, variable: string)
     # That a function flattens lists of its variable (List.flatten of a
     # list of lists of it), which must then stand for no list.
@@ -451,8 +454,47 @@ defmodule AlchemTyping do
     end
   end
 
+  # ordered: orderable, where each type variable is one that has an order,
+  # noting the variables of the current function that must have one. A
+  # variable the checker gave a parameter that no clause types (inferred)
+  # takes an order where the body asks one of it, and is named for it,
+  # orda1 (ordered_params): the compiler makes the order of such a variable
+  # for the type each call gives, as it makes equality. A variable the
+  # program writes has an order where its name starts with ord.
+  def ordered?(c: Ctx, t: string): boolean do
+    vars = tvars(t, none_strings())
+    if vars == [] do orderable?(t) else
+      own = case Map.get(c.functions, c.current) do
+        some(fun) -> Enum.flat_map(its(fun, "Params"), fn p -> if truth(p, "Inferred") do tvars(tx(p, "Type"), none_strings()) else [] end end)
+        none -> []
+      end
+      if not orderable?(subst(t, Map.new(Enum.map(vars, fn v -> {v, "integer"} end)))) or not Enum.all?(vars, fn v -> ordered_name?(v) or v in own end) do false else
+        Enum.each(vars, fn v ->
+          note(c, Note.orders(c.current, v))
+          if not ordered_name?(v) do note(c, Note.named("ordered:" <> c.current <> ":" <> v, ["yes"])) end
+        end)
+        true
+      end
+    end
+  end
+  def ordered_name?(v: string): boolean do String.starts_with?(v, "ord") end
+  # What is said of a type that has no order where one is asked.
+  def unordered(t: string): string do
+    # (Not of one the checker gave a parameter, a1: types_said.)
+    written = Enum.filter(tvars(t, none_strings()), fn v -> not ordered_name?(v) and not Regex.match?(~r/^[af][0-9]+(_[0-9]+)?$/, v) end)
+    if written == [] do "" else "; a type variable has an order where its name starts with ord: name it ord_" <> hd(written) end
+  end
+
   # instantiated.
   def used(c: Ctx, e: AlchemJson.J, fun: AlchemJson.J, names: list[string], b: map[string, string]): boolean do
+    # (An ordered variable of the function: what it stands for must have an
+    # order, the variables of this function in it too.)
+    Enum.each(names, fn n ->
+      if ordered_name?(n) do
+        note(c, Note.orders(tx(fun, "Name"), n))
+        ordered?(c, Map.get(b, n, ""))
+      end
+    end)
     if names == [] do false else
       source = case Map.get(c.functions, c.current) do
         some(caller) -> tx(caller, "Source")
@@ -506,9 +548,23 @@ defmodule AlchemTyping do
         _ -> none_yet
       end
     end))
+    orders = Enum.uniq(Enum.flat_map(notes, fn n ->
+      case n do
+        Note.orders(of, v) -> [{of, v}]
+        _ -> none_yet
+      end
+    end))
     equal = pushed(needs, uses)
     wrong = unmet(c, notes, equal, fn callee, v, typ -> if comparable?(c, typ) do "" else callee <> " needs equality for " <> v <> ", which " <> typ <> " does not support" end end)
-    if elem(wrong, 0) != "clean" do wrong else
+    # A function that asks the order of a variable, given a type that has
+    # none (a map, a struct, a function), or a variable that has none.
+    disordered = if elem(wrong, 0) != "clean" do wrong else
+      unmet(c, notes, pushed(orders, uses), fn callee, _, typ ->
+        vars = tvars(typ, none_strings())
+        if Enum.all?(vars, fn v -> ordered_name?(v) end) and orderable?(subst(typ, Map.new(Enum.map(vars, fn v -> {v, "integer"} end)))) do "" else callee <> " needs values with an order (integers, floats, strings, booleans, or tuples and lists of them), which " <> typ <> " does not have" <> unordered(typ) end
+      end)
+    end
+    if elem(disordered, 0) != "clean" do disordered else
       read = pushed(reads, uses)
       unread_wrong = unmet(c, notes, read, fn callee, v, typ ->
         blocked = unread(c, subst(typ, Map.new(Enum.map(tvars(typ, none_strings()), fn n -> {n, "integer"} end))))
@@ -6015,7 +6071,7 @@ defmodule AlchemTyping do
                   else
                     if op == "**" do (if a != "integer" and a != "float" do fail(e, "** requires integers or floats") else typed(a, next) end) else
                       if op == "==" or op == "!=" do (if not compare?(c, a) do fail(e, "function values do not support equality") else typed("boolean", next) end) else
-                        if not orderable?(a) do fail(e, "ordering requires values with an order, found " <> a) else typed("boolean", next) end
+                        if not ordered?(c, a) do fail(e, "ordering requires values with an order, found " <> a <> unordered(a)) else typed("boolean", next) end
                       end
                     end
                   end
@@ -14379,7 +14435,7 @@ defmodule AlchemTyping do
   def library_problem(c: Ctx, entry: Lib, b: map[string, string]): string do
     if Enum.any?(entry.vars, fn v -> not Map.has_key?(b, v) end) do "cannot infer the result type of " <> entry.name <> " here; annotate the binding it is assigned to" else
       equal = Enum.find(entry.equal, fn v -> not compare?(c, Map.get(b, v, "")) end)
-      order = Enum.find(entry.order, fn v -> not orderable?(Map.get(b, v, "")) end)
+      order = Enum.find(entry.order, fn v -> not ordered?(c, Map.get(b, v, "")) end)
       # (Enum.map_join of a function whose value may be nil: nothing is
       # written for nil, the library's forms of it.)
       show = Enum.find(entry.show, fn v -> not (Map.get(b, v, "") in ["string", "integer", "float", "boolean", "atom"]) and not (entry.name == "Enum.map_join" and Map.get(b, v, "") in ["option[string]", "option[integer]", "option[atom]"]) end)
@@ -14391,7 +14447,7 @@ defmodule AlchemTyping do
         some(v) -> entry.name <> " needs values that support equality, which " <> Map.get(b, v, "") <> " does not"
         none ->
           case order do
-            some(v) -> entry.name <> " needs values with an order (integers, floats, strings, booleans, or tuples and lists of them), which " <> Map.get(b, v, "") <> " does not have"
+            some(v) -> entry.name <> " needs values with an order (integers, floats, strings, booleans, or tuples and lists of them), which " <> Map.get(b, v, "") <> " does not have" <> unordered(Map.get(b, v, ""))
             none ->
               case show do
                 some(v) -> entry.name <> " needs strings, integers, floats or booleans, found " <> Map.get(b, v, "")
@@ -15566,6 +15622,17 @@ defmodule AlchemTyping do
           none -> found
         end
       end)
+      Enum.map(params, fn p -> if truth(p, "Inferred") do AlchemJson.put(p, "Type", AlchemJson.str(subst(tx(p, "Type"), bindings))) else p end end)
+    end
+  end
+  # The type variables the function's body asks the order of (ordered?) are
+  # named for it, orda1 for a1: a type variable whose name starts with ord
+  # has an order, which each call makes for the type it gives.
+  def ordered_params(params: list[AlchemJson.J], name: string, names: map[string, list[string]]): list[AlchemJson.J] do
+    vars = Enum.uniq(Enum.flat_map(params, fn p -> if truth(p, "Inferred") do tvars(tx(p, "Type"), none_strings()) else [] end end))
+    marked = Enum.filter(vars, fn v -> Map.has_key?(names, "ordered:" <> name <> ":" <> v) end)
+    if marked == [] do params else
+      bindings = Map.new(Enum.map(marked, fn v -> {v, "ord" <> v} end))
       Enum.map(params, fn p -> if truth(p, "Inferred") do AlchemJson.put(p, "Type", AlchemJson.str(subst(tx(p, "Type"), bindings))) else p end end)
     end
   end
@@ -20767,7 +20834,7 @@ defmodule AlchemTyping do
         over = (tx(p, "Type") == "atom" and (String.ends_with?(typ, "_arg") or String.ends_with?(typ, "_result"))) or (typ == message_type() and literal_told?(fun, p, i))
         if (tx(p, "Type") != "" and not over) or typ == "" do p else with_field(AlchemJson.put(p, "Type", AlchemJson.str(typ)), "Inferred", AlchemJson.bool(true)) end
       end)
-      params = shared_params(separate, n, given, names)
+      params = ordered_params(shared_params(separate, n, given, names), n, names)
       result = case Map.get(names, result_key(AlchemJson.put(fun, "Params", AlchemJson.J.list(params)))) do
         some([r]) -> if tx(fun, "Type") == "void" do r else "" end
         _ -> ""
@@ -21250,14 +21317,14 @@ defmodule AlchemTyping do
     end
     made = Enum.filter(its(program, "Types"), fn d -> truth(d, "Tagged") and Regex.match?(~r/_(result|item|arg|value)_*$/, tx(d, "Name")) and String.contains?(message, tx(d, "Name")) and num(d, "Line") > last_line.(Enum.join(Enum.drop(String.split(tx(d, "Name"), "."), -1), ".")) end)
     shaped = Enum.reduce(made, message, fn d, sofar -> String.replace(sofar, tx(d, "Name"), "(" <> Enum.join(Enum.map(its(d, "Variants"), fn v -> variant_said(v) end), " | ") <> ")") end)
-    variable = Regex.match?(~r/(expected|found|match|matches) [^:]*\b[af][0-9]+(_[0-9]+)?\b/, shaped) and not Regex.match?(~r/type variable/, shaped)
+    variable = Regex.match?(~r/(expected|found|match|matches) [^:]*\b(ord)?[af][0-9]+(_[0-9]+)?\b/, shaped) and not Regex.match?(~r/type variable/, shaped)
     if not variable do shaped else
       # (Not within the place, a03.exs:2:27.)
       place = case Regex.run(~r/^[^\n]*?:[0-9]+:[0-9]+: /, shaped) do
         some([whole | _]) -> whole
         _ -> ""
       end
-      place <> Regex.replace(~r/\b[af][0-9]+(_[0-9]+)?\b/, String.replace_prefix(shaped, place, ""), "the type each call gives") <> "; write the type of the parameter it is given, name: type"
+      place <> Regex.replace(~r/\b(ord)?[af][0-9]+(_[0-9]+)?\b/, String.replace_prefix(shaped, place, ""), "the type each call gives") <> "; write the type of the parameter it is given, name: type"
     end
   end
   def variant_said(v: AlchemJson.J): string do

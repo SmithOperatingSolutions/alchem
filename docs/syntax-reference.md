@@ -433,6 +433,7 @@ Lowercase type names are type variables.
 
 - A function is generic in the type variables of its parameters; each call picks the types.
 - Inside the function a type variable's values can be passed, stored, returned and compared, but not used in arithmetic.
+- A type variable whose name starts with ord has an order: its values are compared with <, <=, > and >= and given to max, min and Enum.sort, and each call picks a type that has one.
 - Structs and sum types take parameters in brackets: struct Pair[a, b], type Tree[t].
 - A misspelled type name is therefore read as a type variable, and a mistake shows only where a value of it is used as some other type.
 
