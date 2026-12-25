@@ -10,9 +10,14 @@ at once, or has a process of its own, or takes its time over the event
 (LIBRARY: trap.dll, made of TRAP by a C compiler; without it that is left
 out). No process is left, and nothing in %TEMP% where alchem could put it
 away. A program that leaves another one to go on, on purpose, may.
+
+Each case is named as it starts, and a run that has not ended in ten
+minutes (one takes two or three) writes where every thread stands and ends
+with a failure: a wait that never ends says which case it is and where.
 """
 from pathlib import Path
 import ctypes
+import faulthandler
 from ctypes import wintypes
 import itertools
 import os
@@ -153,6 +158,7 @@ def case(base, alchem, act, arguments, mode, how, inputs=None):
         (at / 'tests' / f'{name}_test.alc').write_text(TEST.replace('act.alc', '../act.alc') % name, newline='\n')
     environment = {**os.environ, 'ENDS_AT': at.as_posix(), 'ENDS_MODE': mode, 'TEMP': str(at / 'temp'), 'TMP': str(at / 'temp'), 'ALCHEM_CACHE': str(base / 'cache')}
     told = ('ended by', how, arguments, mode)
+    print('case', at.name, *told, flush=True)
     with (at / 'out').open('wb') as out:
         command = [str(alchem), *arguments]
         if how == 'Ctrl+C':
@@ -208,6 +214,7 @@ def main():
     if sys.argv[1] == '--in-console':
         status = in_console(sys.argv[2], sys.argv[3:])
         os._exit(status - (1 << 32) if status >> 31 else status)
+    faulthandler.dump_traceback_later(600, exit=True)
     alchem = Path(sys.argv[1]).resolve()
     library = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else None
     count = 0
