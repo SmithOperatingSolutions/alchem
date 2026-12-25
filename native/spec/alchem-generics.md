@@ -8,9 +8,8 @@ type name that is not a built-in type is a type variable.
 `def first_or(items: list[t], fallback: t): t` is generic in `t`; each call picks
 its types by matching the parameter types against the arguments, and the result
 type follows. Inside the function a value of type `t` can be passed, stored,
-returned and compared with `==` and `!=`, but not used in arithmetic or ordering
-(the library's own functions order the values of a variable they name `ord...`:
-`alchem-ordering.md`).
+returned and compared with `==` and `!=`, but not used in arithmetic, nor in
+ordering unless the variable is named for it, `ord...` (`alchem-ordering.md`).
 
 - A lambda or capture among the arguments takes its parameter types from the
   variables the other arguments settle, whatever its position.
@@ -37,7 +36,7 @@ declared type against a given one builds a substitution, which gives the
 result type and the instance's field types.
 
 Equality is the one operation that needs to know a type (with the order, for
-the library: `alchem-ordering.md`). A generic function
+a variable named `ord...`: `alchem-ordering.md`). A generic function
 therefore takes one hidden argument per type variable after its parameters: a
 comparator, which is 0 for values compared as words, 1 for strings, 12 for
 floats, or a function value taking two values (and 0 in RDX) and leaving 1 or 0. A call passes the
