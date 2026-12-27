@@ -53,6 +53,19 @@ parameters takes in RDX the address of an array of them on the caller's stack.
 A generic function whose parameters and comparators number more than six
 takes those past the sixth on the stack.
 
+A comparator compares two values of one type. `==` or `!=` of a value of one
+type variable and a value of another type is not compiled with one: the
+checker writes it `JSON.alike_key(x) == JSON.alike_key(h)`, and the compiler
+gives `JSON.alike_key`, as it gives `JSON.encode!`, the value and the
+description of its type (`alchem-json.md`), which a function takes for each
+of its type variables once one of them is described. The key is a text two
+values have alike exactly when Elixir's `==` of them is true: a number is its
+value (`i1;` for 1 and for 1.0, a float that is no whole number its own
+text), a string and an atom their bytes after their length (`s3:fig`,
+`a3:fig`, `true` and `false` the atoms), a list and a tuple their count and
+each element's key. A type it does not read (a map, a struct, a set, a
+function) is refused by the checker at the call that gives it.
+
 A generic function of the program that inspects a value of a type
 variable's type, or writes or reads it as JSON, takes after its
 comparators one more hidden argument per type variable: the address of
