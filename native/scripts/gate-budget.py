@@ -360,6 +360,15 @@ def examples():
     held = {'self_build': {'pinned': 'native-compiler-3', 'seconds_per_megabyte': 1.93}}
     slow, fast = pace(7.42, 3_450_592, held), pace(4.43, 3_450_592, held)
     assert (round(slow, 3), round(fast, 3)) == (1.114, 0.665), (slow, fast)
+    # When a gate that hangs is stopped: after five times its time, ten
+    # minutes at least, at this machine's pace where that is slower than
+    # the times'. The ARM64 runners of 2026-12-27, where the pinned
+    # compiler runs under emulation, built 4,032,718 bytes in 58.16 s, and
+    # arm64_native_functions (114 s) took 438 s to 580 s there.
+    assert stopped(114, None, None, held) == 600 and stopped(300, None, None, held) == 1500
+    assert stopped(114, 4.43, 3_450_592, held) == 600 and stopped(300, 4.43, 3_450_592, held) == 1500
+    assert round(stopped(114, 7.42, 3_450_592, held)) == 668 and round(stopped(300, 7.42, 3_450_592, held)) == 1671
+    assert stopped(114, 58.16, 4_032_718, held) == 1500 and stopped(236, 58.16, 4_032_718, held) == 2950
     assert pace(None, 3_450_592, held) == pace(7.42, None, held) == pace(7.42, 3_450_592, {}) == 1.0
     assert pace(0.5, 3_450_592, held) == 0.5 and pace(60, 3_450_592, held) == 2.5
     # A part of the gates whose times add up to 2,736 s, as the one that
