@@ -123,6 +123,9 @@ def verify(compiler):
             'b64be2b0': '6\n',
             '64c35173': 'say 1\nsay 2\n3\n{~c"\\r\\n", 13, 10}\n"31"\n["ccc", "bb", "a"]\n[{1, "a"}, {2, "b"}]\n"a"\n"bb"\n["11", "12"]\n[3, 3]\n2\n1\n',
             'b2891012': 'true\nfalse\n"2!"\n["bb", "a"]\n["ccc", "bb", "a"]\n"a"\n6\n',
+            # A reference to a function written for any type, given
+            # to Enum.map: of the type the list's elements are.
+            '35d81872': '[1, 2]\n',
         }
         accepted = {k for k in texts if k[:8] in composed}
         assert len(accepted) == len(composed)
@@ -146,7 +149,7 @@ def verify(compiler):
             # Numbers among nils, ordered: taken, as Elixir orders every
             # number before nil (Kernel._nil_min and the like).
             departed += 1
-        elif key in accepted and 'cannot infer the type of parameter 1' in held[key]:
+        elif key in accepted and ('cannot infer the type of parameter 1' in held[key] or held[key].endswith(' needs an expected function type')):
             assert seen[key] == '', (text, seen[key])
             departed += 1
         elif held[key].endswith(': ordering requires integers, floats, strings or atoms'):

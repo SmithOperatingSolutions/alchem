@@ -1815,6 +1815,10 @@ def verify(compiler, part=None):
             for name, body, text in cases:
                 _, done = program('refused-' + name, body, ['check'], None)
                 assert done.returncode != 0 and text in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+            # A reference to a function written for any type, where
+            # nothing says what it is to take: refused, with its place.
+            _, done = program('refused-generic_reference', 'defmodule M do\n  def keep(x: t): t do x end\n  def main() do\n    f = &keep/1\n    IO.puts(inspect(f.(1)))\n  end\nend\n', ['check'], None)
+            assert done.returncode != 0 and 'm.alc:4:9: reference to generic function M.keep needs an expected function type' in done.stdout + done.stderr, (done.stdout, done.stderr)
             _, done = program('two_always', 'defmodule M do\n  def same(a, b), do: a == b\n  def main() do\n    IO.inspect(same(1, "a"))\n  end\nend\n', ['run'], None)
             assert (done.returncode, done.stdout) == (0, 'false\n'), done
             # A list, a map's keys or a set searched for a number of the

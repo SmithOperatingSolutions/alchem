@@ -2499,10 +2499,7 @@ REJECTS=[('defmodule Example do\n'
   'unsupported syntax: tag needs a return type in one clause'),
  ('defmodule Example do\n'
   '  def keep(x: t): t do x end\n'
-  '  def main() do\n'
-  '    f = &keep/1\n'
-  '    IO.puts(inspect(f.(1)))\n'
-  '  end\n'
+  '  def main() do IO.puts(inspect(Enum.map([1, 2], &keep/1))) end\n'
   'end\n',
   'reference to generic function Example.keep needs an expected function type'),
  ('defmodule Example do\n'
