@@ -734,6 +734,153 @@
     Sys.poke(s + 136, b)
     e
   end
+# What == of two values of two types the program does not say asks of
+# each (JSON.alike_key(x) == JSON.alike_key(h), which the checker writes
+# for x == h in a function its calls give one type here and two there):
+# a text two values have alike exactly when Elixir's == of them is true.
+# A number is its value, 1 and 1.0 the same text and a float that is no
+# whole number its own; a string and an atom their bytes after their
+# length, true and false the atoms they are; a list and a tuple their
+# count and then each element's text. The value is in w and its type's
+# description at k, as JSON.encode!'s are.
+# (A number, a string, an atom and a boolean, which most such values are,
+# are written without the record JSON.open makes: the same texts, as one
+# of them may stand behind a type that is read the long way, a value that
+# may be nil.)
+#: alike_key/2 needs Kernel._carrying/2 akey/3 akheld/3 alike_key/2 open/1 written/1
+  def alike_key(w: integer, k: integer): string do
+    t = Sys.byte(k + 2)
+    if t == 35 do JSON.alike_key(w, Sys.peek(k + 8)) else if t == 0 do "i" <> Integer.to_string(w) <> ";" else if t == 2 or t == 22 do
+      held: string = JSON.__cast(w)
+      (if t == 2 do "s" else "a" end) <> Integer.to_string(byte_size(held)) <> ":" <> held
+    else if t == 3 do (if w != 0 do "a4:true" else "a5:false" end) else if t == 24 do
+      x: float = JSON.__cast(w)
+      whole = x >= -9223372036854775808.0 and x < 9223372036854775808.0
+      if whole and Float.from_integer(trunc(x)) == x do "i" <> Integer.to_string(trunc(x)) <> ";" else "f" <> Float.to_string(x) <> ";" end
+    else
+      # (One of several plain types, 1 or 2.5, and a value that may be nil:
+      # what it holds, where that is described in full there.)
+      inner = JSON.akheld(w, k, t)
+      if inner != 0 do JSON.alike_key(Sys.peek(w + (if t == 14 do 16 else 8 end)), inner) else
+        s = JSON.open("")
+        Sys.poke(s + 136, k)
+        Sys.poke(s + 24, JSON.akey(s, w, k))
+        r = JSON.written(s)
+        if Sys.peek(s + 24) != 0 do raise(Kernel._carrying("ArgumentError", r)) end
+        r
+      end
+    end end end end end
+  end
+# Where the description of the one value held stands, of a value of a sum
+# type that is a variant of no name with one field (t 14) or of a value
+# that may be nil and is not (t 4 and 34); 0 for any other value, and
+# where that description counts from another (node 20).
+#: akheld/3 needs big_type/1 cnt/1 cx/1 skip/2 vn/1
+  def akheld(w: integer, k: integer, t: integer): integer do
+    p = if Sys.byte(k) + Sys.byte(k + 1) == 0 do k + 7 else k + 3 end
+    if t == 4 or t == 34 do (if w == 0 or w == 4194304 or Sys.byte(p + 2) == 20 do 0 else p end) else if t != 14 or JSON.big_type(k) do 0 else
+      l = (if Sys.byte(p) == 255 do JSON.cnt(p) else Sys.byte(p) end)
+      a = (if Sys.byte(p) == 255 do p + 5 else p + 1 end)
+      v = JSON.vn(JSON.skip(JSON.cx(a + l), Sys.peek(w + 8)))
+      n = (if Sys.byte(v) == 255 do JSON.cnt(v) else Sys.byte(v) end)
+      x = (if Sys.byte(v) == 255 do v + 5 else v + 1 end)
+      c = (if Sys.byte((x + n)) == 255 do JSON.cnt((x + n)) else Sys.byte((x + n)) end)
+      if n == 0 and c == 1 and Sys.byte(JSON.cx(x + n) + 2) != 20 do JSON.cx(x + n) else 0 end
+    end end
+  end
+#: akey/3 needs akey/3 akfloat/2 akitem/5 akint/2 akparts/4 aksum/3 aktext/4 akvar/3 back/1 big_type/1 cnt/1 cx/1 dec/2 err/1 putc/2
+  def akey(s: integer, w: integer, k: integer): integer do
+    t = Sys.byte(k + 2)
+    p = if Sys.byte(k) + Sys.byte(k + 1) == 0 do k + 7 else k + 3 end
+    if t == 20 do JSON.akey(s, w, Sys.peek(s + 136) + JSON.back(k)) else if t == 35 do JSON.akvar(s, w, Sys.peek(k + 8)) else if t == 0 do JSON.akint(s, w) else if t == 24 do JSON.akfloat(s, w) else
+      if t == 2 do JSON.aktext(s, 115, w + 8, Sys.peek(w)) else if t == 22 do JSON.aktext(s, 97, w + 8, Sys.peek(w)) else if t == 3 do (if w != 0 do JSON.aktext(s, 97, Sys.addr("true"), 4) else JSON.aktext(s, 97, Sys.addr("false"), 5) end) else
+        if t == 7 do
+          JSON.putc(s, 108)
+          JSON.dec(s, Sys.peek(w))
+          JSON.putc(s, 58)
+          JSON.akitem(s, w + 8, p, 0, Sys.peek(w))
+        else if t == 5 do
+          JSON.putc(s, 116)
+          JSON.dec(s, JSON.cnt(p))
+          JSON.putc(s, 58)
+          JSON.akparts(s, w + 8, JSON.cnt(p), JSON.cx(p))
+        else if t == 4 or t == 34 do (if w == 0 or w == 4194304 do JSON.aktext(s, 97, Sys.addr("nil"), 3) else JSON.akey(s, Sys.peek(w + 8), p) end) else if t == 14 and not JSON.big_type(k) do JSON.aksum(s, w, p) else
+          JSON.err("== of two values of types the program does not say takes numbers, strings, atoms, booleans, and lists and tuples of them")
+        end end end end
+      end end end
+    end end end end
+  end
+# (A value of a sum type, as JSON.variant reads it: one of several plain
+# types, a variant of no name that holds it, is the value it holds; a
+# variant of a name is the atom, and with fields the tuple of the atom and
+# them, as Elixir writes {:circle, 2}.)
+#: aksum/3 needs akey/3 akparts/4 aktext/4 cnt/1 cx/1 dec/2 putc/2 skip/2 vn/1
+  def aksum(s: integer, w: integer, q: integer): integer do
+    l = (if Sys.byte(q) == 255 do JSON.cnt(q) else Sys.byte(q) end)
+    a = (if Sys.byte(q) == 255 do q + 5 else q + 1 end)
+    v = JSON.vn(JSON.skip(JSON.cx(a + l), Sys.peek(w + 8)))
+    n = (if Sys.byte(v) == 255 do JSON.cnt(v) else Sys.byte(v) end)
+    x = (if Sys.byte(v) == 255 do v + 5 else v + 1 end)
+    c = (if Sys.byte((x + n)) == 255 do JSON.cnt((x + n)) else Sys.byte((x + n)) end)
+    if c == 0 do JSON.aktext(s, 97, x, n) else if n == 0 and c == 1 do JSON.akey(s, Sys.peek(w + 16), JSON.cx(x + n)) else
+      JSON.putc(s, 116)
+      JSON.dec(s, c + 1)
+      JSON.putc(s, 58)
+      JSON.aktext(s, 97, x, n)
+      JSON.akparts(s, w + 16, c, JSON.cx(x + n))
+    end end
+  end
+# (Node 35, the type a type variable stands for: a node 20 inside it
+# counts from there, as in JSON.encv.)
+#: akvar/3 needs akey/3
+  def akvar(s: integer, w: integer, k: integer): integer do
+    b = Sys.peek(s + 136)
+    Sys.poke(s + 136, k)
+    e = JSON.akey(s, w, k)
+    Sys.poke(s + 136, b)
+    e
+  end
+#: akint/2 needs dec/2 putc/2
+  def akint(s: integer, w: integer): integer do
+    JSON.putc(s, 105)
+    JSON.dec(s, w)
+    JSON.putc(s, 59)
+  end
+# (A float that is a whole number an integer holds is that integer's
+# text, exactly: 9007199254740992.0 is not 9007199254740993.)
+#: akfloat/2 needs akint/2 putc/2 puts/2
+  def akfloat(s: integer, w: integer): integer do
+    x: float = JSON.__cast(w)
+    whole = x >= -9223372036854775808.0 and x < 9223372036854775808.0
+    if whole and Float.from_integer(trunc(x)) == x do JSON.akint(s, trunc(x)) else
+      JSON.putc(s, 102)
+      JSON.puts(s, Float.to_string(x))
+      JSON.putc(s, 59)
+    end
+  end
+#: aktext/4 needs dec/2 put/3 putc/2
+  def aktext(s: integer, c: integer, a: integer, n: integer): integer do
+    JSON.putc(s, c)
+    JSON.dec(s, n)
+    JSON.putc(s, 58)
+    JSON.put(s, a, n)
+  end
+# (Halved, as JSON.item: a long list costs few levels of calls.)
+#: akitem/5 needs akey/3 akitem/5
+  def akitem(s: integer, p: integer, k: integer, lo: integer, hi: integer): integer do
+    m = lo + div(hi - lo, 2)
+    if hi <= lo do 0 else if hi - lo == 1 do JSON.akey(s, Sys.peek(p + lo * 16), k) else
+      e = JSON.akitem(s, p, k, lo, m)
+      if e != 0 do e else JSON.akitem(s, p, k, m, hi) end
+    end end
+  end
+#: akparts/4 needs akey/3 akparts/4 nx/1
+  def akparts(s: integer, p: integer, c: integer, q: integer): integer do
+    if c == 0 do 0 else
+      e = JSON.akey(s, Sys.peek(p), q)
+      if e != 0 do e else JSON.akparts(s, p + 8, c - 1, JSON.nx(q)) end
+    end
+  end
 #: encs/3 needs cal/3 err/1 ints/5
   def encs(s: integer, w: integer, t: integer): integer do
     p = w + 8

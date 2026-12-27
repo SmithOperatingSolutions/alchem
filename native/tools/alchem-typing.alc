@@ -417,6 +417,10 @@ defmodule AlchemTyping do
     # That a function flattens lists of its variable (List.flatten of a
     # list of lists of it), which must then stand for no list.
     flattens(of: string, variable: string)
+    # That a function compares a value of its variable with one of another
+    # type by == or != (any_compared), which each call must then give a
+    # type JSON.alike_key reads.
+    alikes(of: string, variable: string)
     taken(caller: string, callee: string, source: string, names: list[string], types: list[string], at: AlchemJson.J)
     # An atom or a tuple that starts with one, at line and column of the
     # file source, made the variant the constructor names, as the compiler
@@ -574,14 +578,30 @@ defmodule AlchemTyping do
         # A function that flattens lists of a variable, given lists for it:
         # Elixir's List.flatten takes the values out of those too, so it
         # gives other values than its type says (write a type).
-        unmet(c, notes, pushed_bare(flats, uses), fn callee, v, typ ->
+        flat_wrong = unmet(c, notes, pushed_bare(flats, uses), fn callee, v, typ ->
           if list_elem(typ) == none and not list_held?(c, typ) and not String.starts_with?(typ, "option[list[") do "" else
             given = if list_elem(typ) == none do ", whose values may be lists" else "" end
             callee <> " flattens lists of " <> v <> ", and " <> v <> " is " <> typ <> " here" <> given <> ": Elixir's List.flatten takes the values out of those lists too, which " <> callee <> "'s type does not say; write in its type every level of lists it is given (list[list[list[" <> v <> "]]] for lists of lists of lists)"
           end
         end)
+        if elem(flat_wrong, 0) != "clean" do flat_wrong else alike_unmet(c, notes, uses) end
       end
     end
+  end
+  # A function that compares values of two types its calls give it by ==
+  # or !=, given one JSON.alike_key does not read (a map, a struct, a set,
+  # a function): refused at the call, with what to write.
+  def alike_unmet(c: Ctx, notes: list[Note], uses: list[tuple[string, string, list[tuple[string, string]]]]): tuple[string, string] do
+    none_yet: list[tuple[string, string]] = []
+    alikes = Enum.uniq(Enum.flat_map(notes, fn n ->
+      case n do
+        Note.alikes(of, v) -> [{of, v}]
+        _ -> none_yet
+      end
+    end))
+    unmet(c, notes, pushed(alikes, uses), fn callee, _, typ ->
+      if alike_read?(typ) do "" else callee <> " compares values of two types with == or !=, and is given " <> typ <> " here: == of two types the program does not say takes numbers, strings, atoms, booleans, nil, and lists and tuples of them; write the types of " <> callee <> "'s parameters, name: type" end
+    end)
   end
   # The requirements of List.flatten pushed up through generic callers: only
   # where the callee's variable stands for a variable of the caller, as
@@ -6012,8 +6032,14 @@ defmodule AlchemTyping do
               # (Or two values each of a type variable of its own, x == h
               # where a call gives a value of one type beside a list of
               # another: variables_said.)
+              # (Outside a guard, which takes no function written for
+              # it, the two are compared as Elixir compares values of
+              # any two types: each given as the text JSON.alike_key
+              # makes of it by its type, equal texts for equal values.)
+              if (op0 == "==" or op0 == "!=") and not c.guarding and any_alike?(c, right, a1, scope, next) do any_compared(c, left, right, a1, right_scope, next) else
               if (op0 == "==" or op0 == "!=") and variables_said(c, op0, left, right, a1, scope, next) != "" do error(at(e, variables_said(c, op0, left, right, a1, scope, next))) else
               if (op0 == "==" or op0 == "!=") and shared_said(c, right, a1, scope, next) != "" do error(at(e, op0 <> " of " <> shared_said(c, right, a1, scope, next))) else error(s) end
+              end
               end
               end
               end
@@ -6344,6 +6370,37 @@ defmodule AlchemTyping do
           a <> " and " <> b <> ": values of these two types are equal only where the lists, maps or sets in which they differ are empty; test that, each compared with its own empty value"
         else "" end
       none -> ""
+    end
+  end
+  # Whether a value of type a and the value right are two that
+  # JSON.alike_key compares: of two types, a type variable in one of them
+  # (a value the calls give several types), and both made of what it
+  # reads.
+  def any_alike?(c: Ctx, right: AlchemJson.J, a: string, scope: map[string, string], f: Flow): boolean do
+    case quietly(c, right, scope, "", f) do
+      some(b) -> a != b and alike_read?(a) and alike_read?(b) and (tvars(a, none_strings()) != [] or tvars(b, none_strings()) != [])
+      none -> false
+    end
+  end
+  # What JSON.alike_key reads: numbers, strings, atoms, booleans, one of
+  # those of several, a value that may be nil, lists and tuples of them,
+  # and a type variable, which a call gives one of these (alike_given).
+  def alike_read?(t: string): boolean do
+    if tvar?(t) or t in ["integer", "float", "string", "atom", "boolean", "Binary.switch"] do true else
+      {head, args} = split(t)
+      head in ["list", "tuple", "option"] and args != [] and Enum.all?(args, fn part -> alike_read?(part) end)
+    end
+  end
+  def any_compared(c: Ctx, left: AlchemJson.J, right: AlchemJson.J, a: string, scope: map[string, string], f: Flow): result[tuple[string, string, Flow], tuple[string, string]] do
+    case ex(c, right, scope, "", false, f) do
+      error(told) -> error(told)
+      ok({b, after}) ->
+        # (What each call gives the type variables compared must be what
+        # JSON.alike_key reads: alike_unmet.)
+        Enum.each(Enum.uniq(tvars(a, none_strings()) ++ tvars(b, none_strings())), fn v -> note(c, Note.alikes(c.current, v)) end)
+        present(c, left, "JSON.alike_key")
+        present(c, right, "JSON.alike_key")
+        ok({"string", "string", after})
     end
   end
   # What is said of == or != of two values each of a type variable of its
