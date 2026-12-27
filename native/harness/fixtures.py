@@ -1800,6 +1800,23 @@ def verify(compiler, part=None):
             # different elements compares none of them as never equal.)
             _, done = program('refused-apart_each', 'defmodule M do\n  def same(x, y) do\n    if x == y do 1 else 2 end\n  end\n  def main() do\n    IO.inspect({same([1, 2.0], [1.0, 2]), same([1, 2.0], [1, 2])})\n  end\nend\n', ['check'], None)
             assert done.returncode != 0 and 'm.alc:3:13: expected list[Binary.switch], found list[the type each call gives]; write the type of the parameter it is given' in done.stdout + done.stderr, done
+            # Two values the calls of a function do not always give one
+            # type, x == h where one call gives 4 beside ["fig"]: Elixir's
+            # answer there is false, which a function made once for all its
+            # calls does not give. Said with the comparison, the call that
+            # gave the two types and what to write, of == and of !=, in a
+            # guard too; a function whose calls all give two types answers
+            # as Elixir does.
+            one_function = 'is one function for all its calls; call it with values of one type, or write the types of its parameters, name: type'
+            cases = [('two_has', 'defmodule M do\n  def has?(_x, []), do: false\n  def has?(x, [h | t]), do: x == h or has?(x, t)\n  def main() do\n    IO.inspect(has?(4, [1, 3]))\n    IO.inspect(has?("kiwi", ["fig"]))\n    IO.inspect(has?(4, ["fig"]))\n  end\nend\n', f"m.alc:3:31: x == h compares two values the calls of has? do not always give one type (two at m.alc:7:21): Elixir's == of two types is false, and has? {one_function}"),
+                     ('two_differ', 'defmodule M do\n  def differ?(a, b), do: a != b\n  def main() do\n    IO.inspect(differ?(1, 2))\n    IO.inspect(differ?(1, "a"))\n  end\nend\n', f"m.alc:2:28: a != b compares two values the calls of differ? do not always give one type (two at m.alc:5:24): Elixir's != of two types is true, and differ? {one_function}"),
+                     ('two_first', 'defmodule M do\n  def same(a, b), do: a == b\n  def main() do\n    IO.inspect(same(1, "a"))\n    IO.inspect(same(1, 2))\n    IO.inspect(same("b", "a"))\n  end\nend\n', f"m.alc:2:25: a == b compares two values the calls of same do not always give one type: Elixir's == of two types is false, and same {one_function}"),
+                     ('two_guard', 'defmodule M do\n  def pick(a, b) when a == b, do: 1\n  def pick(_a, _b), do: 2\n  def main() do\n    IO.inspect(pick(1, 1))\n    IO.inspect(pick("a", 1))\n  end\nend\n', f"m.alc:2:25: a == b compares two values the calls of pick do not always give one type (two at m.alc:6:21): Elixir's == of two types is false, and pick {one_function}")]
+            for name, body, text in cases:
+                _, done = program('refused-' + name, body, ['check'], None)
+                assert done.returncode != 0 and text in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+            _, done = program('two_always', 'defmodule M do\n  def same(a, b), do: a == b\n  def main() do\n    IO.inspect(same(1, "a"))\n  end\nend\n', ['run'], None)
+            assert (done.returncode, done.stdout) == (0, 'false\n'), done
             # A list, a map's keys or a set searched for a number of the
             # other kind: never found, as Elixir's.
             _, done = program('apart_found', 'defmodule M do\n  def main() do\n    a = 1\n    b = [1.0, 2.0]\n    m = %{1 => :a}\n    f = 1.0\n    IO.inspect({a in b, Enum.member?(b, a), List.delete(b, a), b -- [a], Map.get(m, f), Map.has_key?(m, f), Map.get(m, f, :none)})\n  end\nend\n', ['run'], None)
