@@ -15572,14 +15572,31 @@ defmodule AlchemTyping do
   # variables (generic:NAME:INDEX), as a function written generic is.
   # A parameter and the argument and result positions of a callback.
   # Use the names the generalization below and fn_joined give them.
+  # (And the elements of a list, a2/1 for those of the second position's
+  # and a2/2 for the elements of those: has?(x, list) takes a value and a
+  # list of such values, element_columns.)
   def call_columns(types: list[string]): list[tuple[string, string]] do
     Enum.flat_map(Enum.with_index(types), fn {t, i} ->
       index = Integer.to_string(i + 1)
       {head, args} = split(t)
       if head == "fn" do
         Enum.map(Enum.with_index(args), fn {part, j} -> {"f" <> index <> "_" <> Integer.to_string(j), part} end)
-      else [{"a" <> index, t}] end
+      else [{"a" <> index, t}] ++ element_columns("a" <> index, t, 1) end
     end)
+  end
+  def element_columns(name: string, t: string, depth: integer): list[tuple[string, string]] do
+    case split(t) do
+      {"list", [inner]} -> [{name <> "/" <> Integer.to_string(depth), inner}] ++ element_columns(name, inner, depth + 1)
+      _ -> []
+    end
+  end
+  # The column a type variable of an inferred parameter stands in: its own
+  # name where the parameter is it, a2, and a2/1 where the parameter is a
+  # list of it, list[a2].
+  def column_of(p: AlchemJson.J, v: string): string do
+    t = tx(p, "Type")
+    depth = div(String.length(t) - String.length(v), 6)
+    if depth >= 1 and t == String.duplicate("list[", depth) <> v <> String.duplicate("]", depth) do v <> "/" <> Integer.to_string(depth) else v end
   end
   # Positions equal in the first call can share a variable until a call
   # separates them. Each split adds a key, so gathered walks again.
@@ -15614,11 +15631,13 @@ defmodule AlchemTyping do
   end
   def shared_params(params: list[AlchemJson.J], name: string, first: list[string], names: map[string, list[string]]): list[AlchemJson.J] do
     if length(first) < 2 or not Enum.any?(params, fn p -> truth(p, "Inferred") and tvars(tx(p, "Type"), none_strings()) != [] end) do params else
-      vars = Enum.flat_map(params, fn p -> if truth(p, "Inferred") do tvars(tx(p, "Type"), none_strings()) else [] end end)
-      columns = Enum.filter(call_columns(first), fn {v, t} -> v in vars and concrete?(t) end)
+      # (Each variable under the column it stands in, column_of: the
+      # elements of a list given beside a value of their type share its.)
+      vars = Map.new(Enum.flat_map(params, fn p -> if truth(p, "Inferred") do Enum.map(tvars(tx(p, "Type"), none_strings()), fn v -> {column_of(p, v), v} end) else [] end end))
+      columns = Enum.filter(call_columns(first), fn {v, t} -> Map.has_key?(vars, v) and concrete?(t) end)
       bindings = Enum.reduce(columns, none_map(), fn {a, t}, found ->
         case Enum.find(columns, fn {b, u} -> u == t and not Map.has_key?(names, "apart:" <> name <> ":" <> a <> ":" <> b) end) do
-          some({b, _}) -> Map.put(found, a, b)
+          some({b, _}) -> Map.put(found, Map.get(vars, a, a), Map.get(vars, b, b))
           none -> found
         end
       end)
