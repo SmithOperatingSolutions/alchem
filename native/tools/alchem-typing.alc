@@ -21513,7 +21513,10 @@ defmodule AlchemTyping do
   def learned_names(made: list[Note], names: map[string, list[string]]): map[string, list[string]] do
     first = Enum.reduce(made, names, fn n, sofar ->
       case n do
-        Note.named(name, types) -> if String.starts_with?(name, "late:") do sofar else (if Map.has_key?(sofar, name) do params_learned(sofar, name, types) else Map.put(sofar, name, types) end) end
+        # (Function types a walk's calls joined two at a time, fn[f1_0,
+        # integer] of one and fn[string,f1_1] of another: one type of them
+        # all, whichever call came last, fns_learned.)
+        Note.named(name, types) -> if String.starts_with?(name, "late:") do sofar else (if Map.has_key?(sofar, name) do (if String.starts_with?(name, "union:") and not Map.has_key?(names, name) do fns_learned(sofar, name, types) else params_learned(sofar, name, types) end) else Map.put(sofar, name, types) end) end
         _ -> sofar
       end
     end)
@@ -21528,6 +21531,25 @@ defmodule AlchemTyping do
         _ -> sofar
       end
     end)
+  end
+  # Two function types of one arity a walk learned for one parameter
+  # (union:NAME:INDEX), each from a call set beside the one that typed it:
+  # where they differ the position is a type variable of its own, as
+  # fn_joined names it, so the type does not depend on the calls' order.
+  def fns_learned(sofar: map[string, list[string]], name: string, types: list[string]): map[string, list[string]] do
+    was = Map.get(sofar, name, types)
+    index = case Integer.parse(List.last(String.split(name, ":"), "")) do
+      ok(k) -> k
+      error(_) -> -1
+    end
+    if index < 0 or length(was) != 1 or length(types) != 1 do sofar else
+      {head, parts} = split(hd(was))
+      {other, others} = split(hd(types))
+      if head != "fn" or other != "fn" or length(parts) != length(others) or parts == others do sofar else
+        joined = Enum.map(Enum.with_index(Enum.zip(parts, others)), fn {{a, b}, j} -> if a == b do a else "f" <> Integer.to_string(index + 1) <> "_" <> Integer.to_string(j) end end)
+        Map.put(sofar, name, ["fn[" <> Enum.join(joined, ",") <> "]"])
+      end
+    end
   end
   # A list of anything given to the parameter i of the function n: as
   # many levels of lists as genericdeep: says, list[a1] or list[list[a1]].
