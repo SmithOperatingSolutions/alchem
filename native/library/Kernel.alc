@@ -2668,6 +2668,65 @@
       end
     end
   end
+# An integer beside a float, as Elixir compares them: by their values,
+# exactly, -1, 0 or 1. The integer made a float would be rounded past
+# 2^53, where 9007199254740993 is not 9007199254740992.0, so the float's
+# whole part is compared as an integer, and then what is left of it.
+#: _whole_order/2
+  def _whole_order(i: integer, x: float): integer do
+    if x >= 9223372036854775808.0 do -1 else if x < -9223372036854775808.0 do 1 else
+      t = trunc(x)
+      if i < t do -1 else if i > t do 1 else
+        left = x - Float.from_integer(t)
+        if left > 0.0 do -1 else (if left < 0.0 do 1 else 0 end) end
+      end end
+    end end
+  end
+# a < b and the others of an integer and a float, and of a float and an
+# integer (AlchemTyping.floated).
+#: _whole_lt/2 needs _whole_order/2
+  def _whole_lt(a: integer, b: float): boolean do Kernel._whole_order(a, b) < 0 end
+#: _whole_gt/2 needs _whole_order/2
+  def _whole_gt(a: integer, b: float): boolean do Kernel._whole_order(a, b) > 0 end
+#: _whole_le/2 needs _whole_order/2
+  def _whole_le(a: integer, b: float): boolean do Kernel._whole_order(a, b) <= 0 end
+#: _whole_ge/2 needs _whole_order/2
+  def _whole_ge(a: integer, b: float): boolean do Kernel._whole_order(a, b) >= 0 end
+#: _whole_eq/2 needs _whole_order/2
+  def _whole_eq(a: integer, b: float): boolean do Kernel._whole_order(a, b) == 0 end
+#: _whole_ne/2 needs _whole_order/2
+  def _whole_ne(a: integer, b: float): boolean do Kernel._whole_order(a, b) != 0 end
+#: _float_lt/2 needs _whole_order/2
+  def _float_lt(a: float, b: integer): boolean do Kernel._whole_order(b, a) > 0 end
+#: _float_gt/2 needs _whole_order/2
+  def _float_gt(a: float, b: integer): boolean do Kernel._whole_order(b, a) < 0 end
+#: _float_le/2 needs _whole_order/2
+  def _float_le(a: float, b: integer): boolean do Kernel._whole_order(b, a) >= 0 end
+#: _float_ge/2 needs _whole_order/2
+  def _float_ge(a: float, b: integer): boolean do Kernel._whole_order(b, a) <= 0 end
+#: _float_eq/2 needs _whole_order/2
+  def _float_eq(a: float, b: integer): boolean do Kernel._whole_order(b, a) == 0 end
+#: _float_ne/2 needs _whole_order/2
+  def _float_ne(a: float, b: integer): boolean do Kernel._whole_order(b, a) != 0 end
+# Two numbers each an integer or a float, by their values: -1, 0 or 1.
+#: _number_order/2 needs _whole_order/2
+  def _number_order(a: Binary.Switch__tagged, b: Binary.Switch__tagged): integer do
+    case a do
+      Binary.Switch__tagged.__integer__1(x) ->
+        case b do
+          Binary.Switch__tagged.__integer__1(y) -> if x < y do -1 else (if x > y do 1 else 0 end) end
+          Binary.Switch__tagged.__float__1(y) -> Kernel._whole_order(x, y)
+          _ -> raise("bad argument in arithmetic expression")
+        end
+      Binary.Switch__tagged.__float__1(x) ->
+        case b do
+          Binary.Switch__tagged.__integer__1(y) -> 0 - Kernel._whole_order(y, x)
+          Binary.Switch__tagged.__float__1(y) -> if x < y do -1 else (if x > y do 1 else 0 end) end
+          _ -> raise("bad argument in arithmetic expression")
+        end
+      _ -> raise("bad argument in arithmetic expression")
+    end
+  end
 # Arithmetic and comparison of numbers each an integer or a float (what
 # a function gives whose clauses give one here and the other there), as
 # Elixir's: two integers give an integer, and a float with either a float.
@@ -2785,20 +2844,12 @@
 # by their value, an integer and a float alike, before atoms (true and
 # false among them), before strings; -1, 0 or 1. Of a value that is no
 # number, as a || 5 of an atom gives: :x == 5 is false, as Elixir's.
-#: _switch_compare/2 needs _switch_rank/1 _number_whole/1 _number_float/1 _switch_name/1
+#: _switch_compare/2 needs _switch_rank/1 _number_order/2 _switch_name/1
   def _switch_compare(a: Binary.Switch__tagged, b: Binary.Switch__tagged): integer do
     ra = Kernel._switch_rank(a)
     rb = Kernel._switch_rank(b)
     if ra != rb do (if ra < rb do -1 else 1 end) else
-      if ra == 0 do
-        case {Kernel._number_whole(a), Kernel._number_whole(b)} do
-          {some(x), some(y)} -> if x < y do -1 else (if x > y do 1 else 0 end) end
-          _ ->
-            fa = Kernel._number_float(a)
-            fb = Kernel._number_float(b)
-            if fa < fb do -1 else (if fa > fb do 1 else 0 end) end
-        end
-      else
+      if ra == 0 do Kernel._number_order(a, b) else
         na = Kernel._switch_name(a)
         nb = Kernel._switch_name(b)
         if na < nb do -1 else (if na > nb do 1 else 0 end) end
@@ -2970,18 +3021,18 @@
   end
 # Two values each of one of several plain types: numbers by value, any
 # other as it is.
-#: _switch_alike/2
+#: _switch_alike/2 needs _whole_order/2
   def _switch_alike(a: Binary.Switch__tagged, b: Binary.Switch__tagged): boolean do
     case a do
       Binary.Switch__tagged.__integer__1(x) ->
         case b do
           Binary.Switch__tagged.__integer__1(y) -> x == y
-          Binary.Switch__tagged.__float__1(y) -> Float.from_integer(x) == y
+          Binary.Switch__tagged.__float__1(y) -> Kernel._whole_order(x, y) == 0
           _ -> false
         end
       Binary.Switch__tagged.__float__1(x) ->
         case b do
-          Binary.Switch__tagged.__integer__1(y) -> x == Float.from_integer(y)
+          Binary.Switch__tagged.__integer__1(y) -> Kernel._whole_order(y, x) == 0
           Binary.Switch__tagged.__float__1(y) -> x == y
           _ -> false
         end
@@ -2989,18 +3040,18 @@
     end
   end
 # An integer or a float beside a value of one of several plain types.
-#: _alike_whole/2
+#: _alike_whole/2 needs _whole_order/2
   def _alike_whole(a: integer, b: Binary.Switch__tagged): boolean do
     case b do
       Binary.Switch__tagged.__integer__1(y) -> a == y
-      Binary.Switch__tagged.__float__1(y) -> Float.from_integer(a) == y
+      Binary.Switch__tagged.__float__1(y) -> Kernel._whole_order(a, y) == 0
       _ -> false
     end
   end
-#: _alike_float/2
+#: _alike_float/2 needs _whole_order/2
   def _alike_float(a: float, b: Binary.Switch__tagged): boolean do
     case b do
-      Binary.Switch__tagged.__integer__1(y) -> a == Float.from_integer(y)
+      Binary.Switch__tagged.__integer__1(y) -> Kernel._whole_order(y, a) == 0
       Binary.Switch__tagged.__float__1(y) -> a == y
       _ -> false
     end
@@ -3019,24 +3070,24 @@
       _ -> false
     end
   end
-#: _number_max/1 needs _number_float/1
+#: _number_max/1 needs _number_order/2
   def _number_max(l: list[Binary.Switch__tagged]): Binary.Switch__tagged do
     case l do
       [] -> raise("empty error")
       [x] -> x
       [x | rest] ->
         most = Kernel._number_max(rest)
-        if Kernel._number_float(most) > Kernel._number_float(x) do most else x end
+        if Kernel._number_order(most, x) > 0 do most else x end
     end
   end
-#: _number_min/1 needs _number_float/1
+#: _number_min/1 needs _number_order/2
   def _number_min(l: list[Binary.Switch__tagged]): Binary.Switch__tagged do
     case l do
       [] -> raise("empty error")
       [x] -> x
       [x | rest] ->
         least = Kernel._number_min(rest)
-        if Kernel._number_float(least) < Kernel._number_float(x) do least else x end
+        if Kernel._number_order(least, x) < 0 do least else x end
     end
   end
 #: _number_sum/1 needs _number_add/2
@@ -5656,17 +5707,12 @@
       _ -> ""
     end
   end
-#: _switch_le?/2 needs _switch_rank/1 _number_whole/1 _number_float/1 _switch_name/1
+#: _switch_le?/2 needs _switch_rank/1 _number_order/2 _switch_name/1
   def _switch_le?(a: Binary.Switch__tagged, b: Binary.Switch__tagged): boolean do
     ra = Kernel._switch_rank(a)
     rb = Kernel._switch_rank(b)
     if ra != rb do ra < rb else
-      if ra == 0 do
-        case {Kernel._number_whole(a), Kernel._number_whole(b)} do
-          {some(x), some(y)} -> x <= y
-          _ -> Kernel._number_float(a) <= Kernel._number_float(b)
-        end
-      else
+      if ra == 0 do Kernel._number_order(a, b) <= 0 else
         Kernel._switch_name(a) <= Kernel._switch_name(b)
       end
     end
