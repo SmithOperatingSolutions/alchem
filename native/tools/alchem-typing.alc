@@ -8913,11 +8913,72 @@ defmodule AlchemTyping do
                 made_type(c, List.last(its(t, "Args"), nojson()), acc_name, inner, f)
               else known end
             end)
-          else made_type(c, made, acc_name, inner, f) end
+          else
+            direct = made_type(c, made, acc_name, inner, f)
+            # (Or the first of its ways out that is such a call, the
+            # accumulator as it is on another: if has?(x, acc), do: acc,
+            # else: add(x, acc). Not what a way out puts onto it itself,
+            # [:two | acc] here and [x | acc] there: values of several
+            # types, which the list's union holds.)
+            if direct != "" do direct else
+              Enum.reduce([made | tail_exprs(finals(its(reducer, "Body"), "return"))], "", fn t, known ->
+                if known != "" do known else given_made(c, t, acc_name, inner, f) end
+              end)
+            end
+          end
       end
     end
     end
     end
+  end
+  # insert(x, acc) as what the function gives: the accumulator given to a
+  # function of the program without types, which makes the next one. Of
+  # what that function puts into an empty list it is given (filled_types),
+  # or of what its clause for the empty list gives (empty_given).
+  def given_made(c: Ctx, e: AlchemJson.J, acc: string, scope: map[string, string], f: Flow): string do
+    args = its(e, "Args")
+    found = case Map.get(c.functions, tx(e, "Name")) do
+      some(fun) -> some(fun)
+      none -> Map.get(c.functions, module_of_current(c) <> "." <> tx(e, "Name"))
+    end
+    place = Enum.find_index(args, fn a -> tx(a, "Kind") == "name" and tx(a, "Name") == acc end)
+    case {found, place} do
+      {some(fun), some(k)} ->
+        p = Enum.at(its(fun, "Params"), k, nojson())
+        if tx(e, "Kind") != "call" or length(its(fun, "Params")) != length(args) or not (tx(p, "Type") == "" or truth(p, "Inferred")) do "" else
+          ts = handed_types(c, fun, args, k, scope, f)
+          if Enum.any?(Enum.with_index(ts), fn {t, n} -> n != k and t == "" end) do "" else
+            own = Enum.at(filled_types(c, e, fun, ts, false, f), k, "")
+            if own != "" do own else empty_given(c, fun, k, ts, f) end
+          end
+        end
+      _ -> ""
+    end
+  end
+  # What a function gives from an empty list: the clause whose pattern
+  # there is [], def insert(x, []), do: [x], its other parameters of the
+  # types the call gives.
+  def empty_given(c: Ctx, fun: AlchemJson.J, k: integer, ts: list[string], f: Flow): string do
+    within = %Ctx{c | current: tx(fun, "Name")}
+    gave = Enum.flat_map(started_forms(fun), fn {patterns, body} ->
+      own = Enum.at(patterns, k, nojson())
+      if tx(own, "Kind") != "list" or its(own, "Children") != [] do [] else
+        inner = Enum.reduce(Enum.zip(patterns, ts), none_map(), fn {p, t}, scope -> started_bound(c, p, t, scope) end)
+        statements = case body do
+          AlchemJson.J.list(items) -> items
+          _ -> [body]
+        end
+        last = List.last(statements, nojson())
+        value = if AlchemJson.null?(g(last, "Expr")) do last else g(last, "Expr") end
+        case quietly(within, value, inner, "", f) do
+          # (Of the type variables of the function walked too, whose calls
+          # give it several types: list[a1] in def isort(list).)
+          some(t) -> if (concrete?(t) or of_own?(c, t)) and String.starts_with?(t, "list[") do [t] else [] end
+          none -> []
+        end
+      end
+    end)
+    hd(gave ++ [""])
   end
   # %{} or [] a reduce starts from, given &f/2 of a function of the program
   # whose types are inferred (Enum.reduce(xs, [], &push/2)): what f's last
