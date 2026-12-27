@@ -15614,7 +15614,9 @@ defmodule AlchemTyping do
   def separated(c: Ctx, fun: AlchemJson.J, args: list[AlchemJson.J], scope: map[string, string], f: Flow): boolean do
     name = tx(fun, "Name")
     first = Map.get(c.names, "params:" <> name, none_strings())
-    if not c.gathering or length(first) < 2 or length(first) != length(args) or Map.has_key?(scope, "#columns") do false else
+    # (Where a result is learned too, inferring: a function whose result
+    # waits for the one it calls is walked no other way until then.)
+    if (not c.gathering and not f.inferring) or length(first) < 2 or length(first) != length(args) or Map.has_key?(scope, "#columns") do false else
       columns = call_columns(first)
       if length(Enum.uniq(Enum.map(columns, fn {_, t} -> t end))) == length(columns) do false else
         local = Map.put(Map.put(scope, "#columns", ""), "#guess-fn", "")
@@ -15626,11 +15628,13 @@ defmodule AlchemTyping do
         end)
         now = Map.new(call_columns(types))
         Enum.each(columns, fn {a, t} ->
+          # (Types of the type variables of the function walked too: its
+          # own calls set a1 and a2 apart, and so what it gives them to.)
           left = Map.get(now, a, "")
-          if concrete?(left) do
+          if concrete?(left) or of_own?(c, left) do
             Enum.each(columns, fn {b, u} ->
               right = Map.get(now, b, "")
-              if t == u and a != b and left != right and concrete?(right) do
+              if t == u and a != b and left != right and (concrete?(right) or of_own?(c, right)) do
                 note(c, Note.named("apart:" <> name <> ":" <> a <> ":" <> b, ["yes"]))
               end
             end)
@@ -15682,7 +15686,7 @@ defmodule AlchemTyping do
   # list of values given here would be.
   def empties_noted(c: Ctx, fun: AlchemJson.J, args: list[AlchemJson.J], scope: map[string, string], f: Flow): boolean do
     params = its(fun, "Params")
-    if not c.gathering or length(args) != length(params) or not Enum.any?(args, fn a -> empty_literal?(a) end) do false else
+    if length(args) != length(params) or not Enum.any?(args, fn a -> empty_literal?(a) end) do false else
       ts = Enum.map(args, fn a ->
         if empty_literal?(a) do "" else
           case quietly(c, a, Map.put(scope, "#guess-fn", ""), "", f) do
@@ -15692,11 +15696,13 @@ defmodule AlchemTyping do
         end
       end)
       other = Enum.any?(Enum.zip(ts, params), fn {t, p} -> t != "" and t != tx(p, "Type") end)
-      if not other or not Enum.all?(ts, fn t -> t == "" or concrete?(t) end) do false else
+      # (Those may be of the type variables of the function walked, which
+      # gives its own values on: onto(list, []) in def rev(list).)
+      if not other or not Enum.all?(ts, fn t -> t == "" or concrete?(t) or of_own?(c, t) end) do false else
         filled = filled_types(c, nojson(), fun, ts, false, f)
         Enum.each(Enum.with_index(Enum.zip(args, params)), fn {{a, p}, i} ->
           made = Enum.at(filled, i, "")
-          if empty_literal?(a) and truth(p, "Inferred") and concrete?(tx(p, "Type")) and concrete?(made) and made != tx(p, "Type") do mixed_noted(c, fun, a, i, scope, f, [made, tx(p, "Type")]) end
+          if empty_literal?(a) and truth(p, "Inferred") and concrete?(tx(p, "Type")) and (concrete?(made) or of_own?(c, made)) and made != tx(p, "Type") do mixed_noted(c, fun, a, i, scope, f, [made, tx(p, "Type")]) end
         end)
         true
       end
@@ -16390,7 +16396,11 @@ defmodule AlchemTyping do
             # (Nor where an earlier walk gave a map of atoms to integers for
             # a record not known yet, one that may be nil.)
             placeholder = tx(p, "Type") == "option[map[atom,integer]]"
-            if t != tx(p, "Type") and concrete?(t) and not nil_taken and not placeholder do mixed_noted(c, fun, a, i, scope, f, [t, tx(p, "Type")]) else false end
+            # (Or a value of the type variable of the function walked, which
+            # its own calls give several types: what it gives on is of
+            # several types too, pair(x, list) in def wrap(x, list).)
+            passed = of_own?(c, t) and concrete?(tx(p, "Type")) and tx(fun, "Name") != c.current
+            if t != tx(p, "Type") and (concrete?(t) or passed) and not nil_taken and not placeholder do mixed_noted(c, fun, a, i, scope, f, [t, tx(p, "Type")]) else false end
           end
           end
           end
