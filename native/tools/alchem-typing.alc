@@ -20881,6 +20881,11 @@ defmodule AlchemTyping do
         # number of arguments, def encode(n), do: encode(n, ""): that one's
         # is learned on a later walk.)
         own = Enum.any?(calls_within(AlchemJson.J.list(body)), fn call -> calls_function?(call, fun) end)
+        # (Or one that gives [] and, on another way out, its own call to a
+        # function without types, insert(h, isort(t)): of what that one
+        # makes of an empty list, empty_presumed.)
+        onward = if own and String.ends_with?(message, "empty list requires an expected list type") do empty_presumed(c, fun, clause_flow()) else "" end
+        if onward != "" do block(%Ctx{c | gathering: false}, body, scope, "?", %Flow{clause_flow() | inferring: true, infer: onward, shaping: true}) else
         if not own or not String.contains?(message, "cannot infer the result of " <> local_name(fun) <> " here yet") do error({kind, message}) else
           # (Of one that gives [] or %{} and nothing else: that is what no
           # type is known of, empty_noted.)
@@ -20892,7 +20897,40 @@ defmodule AlchemTyping do
           block(%Ctx{c | gathering: false}, body, scope, "?", %Flow{clause_flow() | inferring: true, infer: presumed, shaping: true})
           end
         end
+        end
     end
+  end
+  # What a function that ends in g(..., its own call, ...) gives where its
+  # other way out is []: as g makes of an empty list it is given there, g a
+  # function of the program without types (filled_types, empty_given). The
+  # names of each clause of the types its parameters have. "" where no
+  # way out says.
+  def empty_presumed(c: Ctx, fun: AlchemJson.J, f: Flow): string do
+    types = Enum.map(its(fun, "Params"), fn p -> tx(p, "Type") end)
+    found = Enum.flat_map(started_forms(fun), fn {patterns, body} ->
+      inner = Enum.reduce(Enum.zip(patterns, types), none_map(), fn {p, t}, scope -> started_bound(c, p, t, scope) end)
+      statements = case body do
+        AlchemJson.J.list(items) -> items
+        _ -> [body]
+      end
+      Enum.flat_map(tail_exprs(returns_of(statements)), fn e ->
+        args = its(e, "Args")
+        case {Map.get(c.functions, tx(e, "Name")), Enum.find_index(args, fn a -> tx(a, "Kind") == "call" and calls_function?(a, fun) end)} do
+          {some(other), some(k)} ->
+            p = Enum.at(its(other, "Params"), k, nojson())
+            if tx(e, "Kind") != "call" or tx(other, "Name") == tx(fun, "Name") or length(its(other, "Params")) != length(args) or not (tx(p, "Type") == "" or truth(p, "Inferred")) do [] else
+              ts = handed_types(c, other, args, k, inner, f)
+              if Enum.any?(Enum.with_index(ts), fn {t, n} -> n != k and t == "" end) do [] else
+                own = Enum.at(filled_types(c, e, other, ts, false, f), k, "")
+                made = if own != "" do own else empty_given(c, other, k, ts, f) end
+                if made == "" do [] else [made] end
+              end
+            end
+          _ -> []
+        end
+      end)
+    end)
+    hd(found ++ [""])
   end
 
   def describe_type(t: string): string do if t == "void" do "nothing" else t end end
