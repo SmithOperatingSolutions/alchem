@@ -17,6 +17,7 @@ defmodule TwoTypesEqual do
 
   def any_has?(x, lists), do: Enum.any?(lists, fn l -> has?(x, l) end)
   def both?(x, y, list), do: has?(x, list) and has?(y, list)
+  def pair_in?(x, y, list), do: has?({x, y}, list)
 
   def main do
     IO.inspect(has?(4, [1, 3]))
@@ -52,6 +53,10 @@ defmodule TwoTypesEqual do
     IO.inspect(any_has?(2, [[1.0], [2.0]]))
     IO.inspect(both?(1, "a", [1.0, 2.0]))
     IO.inspect(both?(:a, :b, [:b, :a]))
+    IO.inspect(pair_in?(1, "a", [{1.0, "a"}]))
+    IO.inspect(pair_in?("a", 1, [{1.0, "a"}]))
+    IO.inspect(has?([1, "a"], [[2, "b"], [1.0, "a"]]))
+    IO.inspect(has?([:a, 2], [[2.0, :a], [:a, 2.0]]))
   end
 end
 
