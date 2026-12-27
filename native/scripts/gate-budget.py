@@ -178,6 +178,15 @@ def pace(built, source, budget=None):
     return min(2.5, max(0.5, built / (source / 1e6) / held))
 
 
+def stopped(seconds, built, source, budget=None):
+    """The seconds after which a gate that has not ended is stopped as one
+    that hangs: five times its time (seconds), ten minutes at least, at
+    this machine's pace where that is slower than the times' (pace: never
+    more than two and a half times). No measure of the gate: one that ends
+    is held to its time by over()."""
+    return max(600, 5 * seconds) * max(1.0, pace(built, source, budget))
+
+
 def jobs(text, budget=None):
     """The jobs a log holds, one or several one after another (the audit's
     logs hold a run's two parts): for each, (its pace, {gate: seconds}). A
@@ -367,7 +376,7 @@ def examples():
     # arm64_native_functions (114 s) took 438 s to 580 s there.
     assert stopped(114, None, None, held) == 600 and stopped(300, None, None, held) == 1500
     assert stopped(114, 4.43, 3_450_592, held) == 600 and stopped(300, 4.43, 3_450_592, held) == 1500
-    assert round(stopped(114, 7.42, 3_450_592, held)) == 668 and round(stopped(300, 7.42, 3_450_592, held)) == 1671
+    assert round(stopped(114, 7.42, 3_450_592, held)) == 669 and round(stopped(300, 7.42, 3_450_592, held)) == 1671
     assert stopped(114, 58.16, 4_032_718, held) == 1500 and stopped(236, 58.16, 4_032_718, held) == 2950
     assert pace(None, 3_450_592, held) == pace(7.42, None, held) == pace(7.42, 3_450_592, {}) == 1.0
     assert pace(0.5, 3_450_592, held) == 0.5 and pace(60, 3_450_592, held) == 2.5
