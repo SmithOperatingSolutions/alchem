@@ -8968,7 +8968,7 @@ defmodule AlchemTyping do
     # (&[&1 | &2], the function of two it stands for.)
     if empty and tx(reducer, "Kind") == "capture" and num(g(reducer, "Value"), "Integer") == 2 and not chunk do
       case fn_parts(fn_param) do
-        some({[first | _], _}) -> if resolved?(first, vars, b) do made_type(c, g(reducer, "Left"), "&2", Map.put(scope, "&1", instantiate(first, vars, b)), f) else "" end
+        some({[first | _], _}) -> if resolved?(first, vars, b) do capture_made(c, g(reducer, "Left"), Map.put(scope, "&1", instantiate(first, vars, b)), f) else "" end
         _ -> ""
       end
     else
@@ -9018,6 +9018,12 @@ defmodule AlchemTyping do
     end
     end
     end
+  end
+  # (&push(&1, &2): what it makes of &2 itself, else what the function
+  # of the program it gives &2 to makes of it, given_made.)
+  def capture_made(c: Ctx, body: AlchemJson.J, scope: map[string, string], f: Flow): string do
+    direct = made_type(c, body, "&2", scope, f)
+    if direct != "" do direct else given_made(c, body, "&2", scope, f) end
   end
   # insert(x, acc) as what the function gives: the accumulator given to a
   # function of the program without types, which makes the next one. Of
@@ -9091,7 +9097,9 @@ defmodule AlchemTyping do
     if length(its(fun, "Params")) == 2 and written != "" and not truth(List.last(its(fun, "Params"), nojson()), "Inferred") and concrete?(written) do written else
     if element == "" or length(its(fun, "Params")) != 2 do "" else
       made = Enum.map(started_forms(fun), fn {patterns, body} -> form_made(c, patterns, body, element, f) end)
-      hd(Enum.filter(made, fn m -> m != "" end) ++ [""])
+      # (Or what its clause for the empty list gives, def insert(x, []),
+      # do: [x]: empty_given.)
+      hd(Enum.filter(made, fn m -> m != "" end) ++ [empty_given(c, fun, 1, [element, ""], f)])
     end
     end
   end
@@ -9289,11 +9297,12 @@ defmodule AlchemTyping do
       some({ps, _}) -> length(ps) == arity
       none -> false
     end)
-    if tx(e, "Kind") != "funcref" or Map.has_key?(c.functions, n) or arity < 0 or arity > 16 or not known do e else
-      args = Enum.map(Enum.with_index(List.duplicate(0, arity)), fn {_, i} -> expression("name", e, [{"Name", AlchemJson.str("&" <> Integer.to_string(i + 1))}]) end)
-      call = expression("call", e, [{"Name", AlchemJson.str(n)}, {"Args", AlchemJson.J.list(args)}])
-      expression("capture", e, [{"Left", call}, {"Value", object([{"Kind", AlchemJson.str("integer")}, {"Integer", AlchemJson.int(arity)}])}])
-    end
+    if tx(e, "Kind") != "funcref" or Map.has_key?(c.functions, n) or arity < 0 or arity > 16 or not known do e else captured(e, n, arity) end
+  end
+  def captured(e: AlchemJson.J, n: string, arity: integer): AlchemJson.J do
+    args = Enum.map(Enum.with_index(List.duplicate(0, arity)), fn {_, i} -> expression("name", e, [{"Name", AlchemJson.str("&" <> Integer.to_string(i + 1))}]) end)
+    call = expression("call", e, [{"Name", AlchemJson.str(n)}, {"Args", AlchemJson.J.list(args)}])
+    expression("capture", e, [{"Left", call}, {"Value", object([{"Kind", AlchemJson.str("integer")}, {"Integer", AlchemJson.int(arity)}])}])
   end
 
   # reference: for a reference to a function of several forms, the form
@@ -9394,6 +9403,7 @@ defmodule AlchemTyping do
                 case picked do
                   none -> fail(e, local_name(fun0) <> " is defined for arguments of several types, and a reference to it needs an expected function type: one of " <> form_list(c, n))
                   some(fun) ->
+                    if called_reference?(c, e, fun, want) do ex(c, captured(e, n, length(its(fun, "Params"))), scope, whole_want(c, want), false, f) else
                     if untyped?(fun) do untyped_reference(c, e, fun, want, f) else
                     if tx(fun, "Type") == "void" do void_reference(c, e, n, fun, f) else
                       op = tx(e, "Op")
@@ -9407,15 +9417,23 @@ defmodule AlchemTyping do
                         shared = Enum.any?(Map.keys(c.functions), fn k -> k != n and String.starts_with?(k, base <> "/") end)
                         if names == [] and shared do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), Enum.join([base, Enum.join(Enum.map(its(fun, "Params"), fn q -> "=" <> tx(q, "Type") end), "\u{1D}"), tx(fun, "Type")], "\u{1E}"), -78)) end
                         if names == [] do typed(t, f) else
-                          case (if want == "" do none else unify(t, want, names, none_map()) end) do
+                          case (if want == "" do none else reference_bound(t, want, names) end) do
                             none -> fail(e, "reference to generic function " <> tx(fun, "Name") <> " needs an expected function type")
                             some(b) -> if not resolved?(t, names, b) do fail(e, "reference to generic function " <> tx(fun, "Name") <> " needs an expected function type") else
                               used(c, e, fun, names, b)
-                              typed(instantiate(t, names, b), f)
+                              made = instantiate(t, names, b)
+                              # (The compiler is given the function that
+                              # calls it, of the types it stands for
+                              # here, -78: it takes no reference to a
+                              # function of any type where a function of
+                              # the library is given one.)
+                              reference_typed(c, e, base, made)
+                              typed(made, f)
                             end
                           end
                         end
                       end
+                    end
                     end
                     end
                 end
@@ -9461,6 +9479,59 @@ defmodule AlchemTyping do
       error(_) -> made
     end
   end
+  # &f/2 of a function without written types, where what it is to take is
+  # a value of any type, the function walked given several, and its
+  # parameters are not of any type so far: as its call with them,
+  # &f(&1, &2), which says of f's parameters what a call does. (Only with
+  # a type variable among them: no call with one is taken as it stands by
+  # a parameter of one type, so none is typed so where the types are
+  # settled, and what the call would write is not written here.)
+  def called_reference?(c: Ctx, e: AlchemJson.J, fun: AlchemJson.J, want: string): boolean do
+    params = its(fun, "Params")
+    case fn_parts(want) do
+      some({ps, _}) ->
+        tx(e, "Kind") == "funcref" and inferable?(fun) and length(ps) == length(params) and Enum.all?(params, fn q -> tx(q, "Type") == "" or truth(q, "Inferred") end) and Enum.all?(ps, fn p -> concrete?(p) or of_own?(c, p) end) and Enum.any?(Enum.zip(ps, params), fn {p, q} -> other_given?(p, tx(q, "Type")) end)
+      none -> false
+    end
+  end
+  def other_given?(p: string, held: string): boolean do
+    not concrete?(p) and (held == "" or concrete?(held))
+  end
+  # (What it is to give is asked of it only where that is known: the b of
+  # Enum.map's fn[a, b] is what it gives.)
+  def whole_want(c: Ctx, want: string): string do
+    case fn_parts(want) do
+      some({ps, r}) -> "fn[" <> Enum.join(ps ++ [if concrete?(r) or of_own?(c, r) do r else "?" end], ",") <> "]"
+      none -> want
+    end
+  end
+  # What a reference to a function of any type stands for where a function
+  # type is expected: as the whole of it says, else as its parameters do
+  # (Enum.map's fn[integer, b], whose b the function's result is to give).
+  def reference_bound(t: string, want: string, names: list[string]): option[map[string, string]] do
+    case unify(t, want, names, none_map()) do
+      some(b) -> some(b)
+      none ->
+        case fn_parts(t) do
+          some({own, _}) ->
+            case fn_parts(want) do
+              some({wanted, _}) -> if length(own) != length(wanted) do none else params_bound(Enum.zip(own, wanted), names, none_map()) end
+              none -> none
+            end
+          none -> none
+        end
+    end
+  end
+  def params_bound(pairs: list[tuple[string, string]], names: list[string], b: map[string, string]): option[map[string, string]] do
+    case pairs do
+      [] -> some(b)
+      [{own, wanted} | rest] ->
+        case unify(own, wanted, names, b) do
+          some(next) -> params_bound(rest, names, next)
+          none -> none
+        end
+    end
+  end
   def reference_typed(c: Ctx, e: AlchemJson.J, n: string, t: string): boolean do
     case fn_parts(t) do
       some({ps, r}) -> note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), Enum.join([n, Enum.join(Enum.map(ps, fn p -> "=" <> p end), "\u{1D}"), r], "\u{1E}"), -78))
@@ -9477,6 +9548,29 @@ defmodule AlchemTyping do
         some(fun) -> untyped?(fun)
         none -> false
       end
+    end
+  end
+  # A reference to a function of the program of any type, where what it
+  # is to take is known: Enum.map(list, &twice/1), whose result the
+  # function gives. (Or to one a call gave one type so far, where it is
+  # to take a value of any type: called_reference?.)
+  def generic_named?(c: Ctx, arg: AlchemJson.J, param: string, vars: list[string], b: map[string, string]): boolean do
+    if tx(arg, "Kind") != "funcref" do false else
+      case Map.get(c.functions, tx(arg, "Name")) do
+        some(fun) ->
+          case fn_parts(param) do
+            some({ps, _}) -> length(ps) == length(its(fun, "Params")) and Enum.all?(ps, fn p -> resolved?(p, vars, b) end) and (generic(fun) != [] or (Enum.all?(its(fun, "Params"), fn q -> truth(q, "Inferred") end) and Enum.any?(ps, fn p -> not concrete?(instantiate(p, vars, b)) end)))
+            none -> false
+          end
+        none -> false
+      end
+    end
+  end
+  # (What it is to take, and what it gives where that is known.)
+  def reference_want(param: string, vars: list[string], b: map[string, string]): string do
+    case fn_parts(param) do
+      some({ps, r}) -> "fn[" <> Enum.join(Enum.map(ps, fn p -> instantiate(p, vars, b) end) ++ [if resolved?(r, vars, b) do instantiate(r, vars, b) else "?" end], ",") <> "]"
+      none -> instantiate(param, vars, b)
     end
   end
   # A type of no hole and no type variable in it (a type variable is one
@@ -9608,7 +9702,7 @@ defmodule AlchemTyping do
       case sofar do
         error(s) -> error(s)
         ok({b, now}) ->
-          expected = if resolved?(param, vars, b) do instantiate(param, vars, b) else (if untyped_named?(c, arg) do instantiate(param, vars, b) else optional_listed(c, arg, param, scope, now) end) end
+          expected = if resolved?(param, vars, b) do instantiate(param, vars, b) else (if untyped_named?(c, arg) do instantiate(param, vars, b) else (if generic_named?(c, arg, param, vars, b) do reference_want(param, vars, b) else optional_listed(c, arg, param, scope, now) end) end) end
           kind = tx(arg, "Kind")
           # (An argument taken as another was, Enum.member?(fetches, x):
           # a fetch's result and a value that may be nil stay apart.)
@@ -13289,7 +13383,7 @@ defmodule AlchemTyping do
               expected1 = if entry.name == "Enum.into" and expected0 == "" and its(chosen, "Args") == [] and its(chosen, "Keys") == [] do into_target(chosen, Map.get(b, "a", "")) else expected0 end
               # &f/1 of a function whose types are inferred: the parameters
               # known so far (untyped_reference).
-              expected2 = if expected1 == "" and untyped_named?(c, chosen) do instantiate(param, vars, b) else expected1 end
+              expected2 = if expected1 == "" and untyped_named?(c, chosen) do instantiate(param, vars, b) else (if expected1 == "" and generic_named?(c, chosen, param, vars, b) do reference_want(param, vars, b) else expected1 end) end
               # (A case, if, cond or try of plain values of several types
               # given as it is, IO.inspect(try ... end): as when bound.)
               expected3 = blocked_argument(c, chosen, expected2, scope, now)
