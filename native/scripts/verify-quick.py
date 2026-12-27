@@ -315,9 +315,12 @@ def run_gate(name,frontend,backend,compiler):
     # A gate that hangs fails alone, named, with what it was still running,
     # instead of holding the whole run until scripts/limited ends it: its
     # limit is five times its time in scripts/gate-seconds.json, at least
-    # ten minutes (ALCHEM_GATE_SECONDS sets one for every gate).
+    # ten minutes, at this machine's pace where it is the slower one
+    # (scripts/gate-budget.py, stopped: the ARM64 runners run the pinned
+    # compiler under emulation, and a gate takes four times its time
+    # there). ALCHEM_GATE_SECONDS sets one for every gate.
     seconds=json.loads((ROOT/'scripts/gate-seconds.json').read_text())
-    limit=float(os.environ.get('ALCHEM_GATE_SECONDS') or max(600,5*seconds.get(name,60)))
+    limit=float(os.environ.get('ALCHEM_GATE_SECONDS') or load('gate-budget').stopped(seconds.get(name,60),BUILT.get('seconds'),BUILT.get('source')))
     # The gate is run by a process that says, when the gate is over, what
     # the gate and everything it ran took of the processors: the measure of
     # the gates' budget (scripts/gate-budget.py), which the other gates
