@@ -9335,6 +9335,17 @@ defmodule AlchemTyping do
   def concrete?(t: string): boolean do
     t != "" and not holed?(t) and tvars(t, none_strings()) == []
   end
+  # Whether a type is whole but for type variables the checker gave the
+  # parameters of the function walked: what one of its ways out gives,
+  # which a call of itself gives too.
+  def of_own?(c: Ctx, t: string): boolean do
+    vars = tvars(t, none_strings())
+    own = case Map.get(c.functions, c.current) do
+      some(fun) -> Enum.flat_map(its(fun, "Params"), fn p -> if truth(p, "Inferred") do tvars(tx(p, "Type"), none_strings()) else [] end end)
+      none -> []
+    end
+    t != "" and not holed?(t) and vars != [] and Enum.all?(vars, fn v -> v in own end)
+  end
   def used_hint(c: Ctx, written: AlchemJson.J, f: Flow): boolean do
     case Map.get(c.functions, tx(written, "Name")) do
       some(fun) ->
@@ -15659,7 +15670,36 @@ defmodule AlchemTyping do
     if not Enum.any?(Enum.with_index(its(fun, "Params")), fn {p, i} -> truth(p, "Inferred") or literal_told?(fun, p, i) end) do false else
       separated(c, fun, args, scope, f)
       Enum.each(Enum.with_index(Enum.zip(args, its(fun, "Params"))), fn {{a, p}, i} -> generic_arg(c, fun, a, p, i, scope, f) end)
+      empties_noted(c, fun, args, scope, f)
       true
+    end
+  end
+  # An empty list given to a parameter another call typed with a list of
+  # values, beside arguments of other types than that call's: of what the
+  # function puts into it given these (filled_types, as where no call has
+  # typed it yet), [h | acc] of rev([1, 2], []) where another call is
+  # rev(["a"], ["z"]). A type of its own beside the other call's, as a
+  # list of values given here would be.
+  def empties_noted(c: Ctx, fun: AlchemJson.J, args: list[AlchemJson.J], scope: map[string, string], f: Flow): boolean do
+    params = its(fun, "Params")
+    if not c.gathering or length(args) != length(params) or not Enum.any?(args, fn a -> empty_literal?(a) end) do false else
+      ts = Enum.map(args, fn a ->
+        if empty_literal?(a) do "" else
+          case quietly(c, a, Map.put(scope, "#guess-fn", ""), "", f) do
+            some(t) -> t
+            none -> "?"
+          end
+        end
+      end)
+      other = Enum.any?(Enum.zip(ts, params), fn {t, p} -> t != "" and t != tx(p, "Type") end)
+      if not other or not Enum.all?(ts, fn t -> t == "" or concrete?(t) end) do false else
+        filled = filled_types(c, nojson(), fun, ts, false, f)
+        Enum.each(Enum.with_index(Enum.zip(args, params)), fn {{a, p}, i} ->
+          made = Enum.at(filled, i, "")
+          if empty_literal?(a) and truth(p, "Inferred") and concrete?(tx(p, "Type")) and concrete?(made) and made != tx(p, "Type") do mixed_noted(c, fun, a, i, scope, f, [made, tx(p, "Type")]) end
+        end)
+        true
+      end
     end
   end
   # A parameter calls give arguments of different types: of the union its
@@ -16423,10 +16463,17 @@ defmodule AlchemTyping do
           # it, or of one not known yet while a result is inferred (one
           # calls the other): what is expected there, or what the other
           # clauses gave. The last walk, of every type learned, checks it.
-          own = if tx(fun, "Type") == "void" and (tx(fun, "Name") == c.current or next.inferring) do
-            if concrete?(want) do want else
-              if next.yield != "" and concrete?(next.yield) do next.yield else
-                if next.infer != "" and (concrete?(next.infer) or (want == next.infer and String.starts_with?(want, "result[") and (tx(fun, "Name") == c.current or turns_with?(c, tx(fun, "Name")) or only_fails?(fun)))) do next.infer else "" end
+          # (Or, of the function itself, a value of its own type variable,
+          # which its calls give several types: what is expected there,
+          # [x | repeat(x, n - 1)], or another way out gives, def
+          # final([x]), do: x. of_own?.)
+          itself = tx(fun, "Name") == c.current
+          own = if tx(fun, "Type") == "void" and (itself or next.inferring) do
+            if concrete?(want) or (itself and of_own?(c, want)) do want else
+              if next.yield != "" and (concrete?(next.yield) or (itself and of_own?(c, next.yield))) do next.yield else
+                if next.infer != "" and (concrete?(next.infer) or (want == next.infer and String.starts_with?(want, "result[") and (tx(fun, "Name") == c.current or turns_with?(c, tx(fun, "Name")) or only_fails?(fun)))) do next.infer else
+                  if itself and of_own?(c, next.infer) do next.infer else "" end
+                end
               end
             end
           else "" end
