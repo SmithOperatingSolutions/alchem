@@ -5690,8 +5690,8 @@ defmodule AlchemTyping do
     plain = x <> " == " <> y
     if a == "float" and b == "float" do (if strict do some({"Kernel._same_float(" <> x <> ", " <> y <> ")", true}) else some({plain, false}) end) else
     if a == "Binary.switch" and b == "Binary.switch" do (if strict do some({"Kernel._number_same(" <> x <> ", " <> y <> ")", false}) else some({"Kernel._switch_alike(" <> x <> ", " <> y <> ")", true}) end) else
-    if a == "integer" and b == "float" do some({if strict do "false" else "Float.from_integer(" <> x <> ") == " <> y end, true}) else
-    if a == "float" and b == "integer" do some({if strict do "false" else x <> " == Float.from_integer(" <> y <> ")" end, true}) else
+    if a == "integer" and b == "float" do some({if strict do "false" else "Kernel._whole_eq(" <> x <> ", " <> y <> ")" end, true}) else
+    if a == "float" and b == "integer" do some({if strict do "false" else "Kernel._float_eq(" <> x <> ", " <> y <> ")" end, true}) else
     if (a == "integer" or a == "float") and b == "Binary.switch" do some({alike_beside(a, x, y, strict), true}) else
     if a == "Binary.switch" and (b == "integer" or b == "float") do some({alike_beside(b, y, x, strict), true}) else
     alike_parts(c, a, b, x, y, strict, deep)
@@ -6234,11 +6234,12 @@ defmodule AlchemTyping do
       nil_first = if above do op in [">", ">="] else op in ["<", "<="] end
       nil_second = not nil_first
       both = op in ["<=", ">="]
-      # (An integer beside a float is compared as a float.)
+      # (An integer beside a float is compared with it by their values,
+      # exactly: Kernel._whole_order, -1, 0 or 1, beside 0.)
       l0 = if switch do "Kernel._switch_" <> a <> "(Kernel._present(l0__))" else (if left_maybe do "Kernel._present(l0__)" else "l0__" end) end
       r0 = if right_switch do "Kernel._switch_" <> a <> "(Kernel._present(r0__))" else (if right_maybe do "Kernel._present(r0__)" else "r0__" end) end
-      l = if numbers and a == "integer" and b == "float" do "Float.from_integer(" <> l0 <> ")" else l0 end
-      r = if numbers and a == "float" and b == "integer" do "Float.from_integer(" <> r0 <> ")" else r0 end
+      l = if numbers and a == "integer" and b == "float" do "Kernel._whole_order(" <> l0 <> ", " <> r0 <> ")" else (if numbers and a == "float" and b == "integer" do "0" else l0 end) end
+      r = if numbers and a == "integer" and b == "float" do "0" else (if numbers and a == "float" and b == "integer" do "Kernel._whole_order(" <> r0 <> ", " <> l0 <> ")" else r0 end) end
       body = if a == "atom" do
         (if left_maybe do "Kernel._nil_atom(l0__)" else "l0__" end) <> " " <> op <> " " <> (if right_maybe do "Kernel._nil_atom(r0__)" else "r0__" end)
       else
@@ -7790,6 +7791,23 @@ defmodule AlchemTyping do
     divided = op == "/" and numbers
     mixed = numbers and a != b and op in ["+", "-", "*", "**", "==", "!=", "<", ">", "<=", ">="]
     if not divided and not mixed do {a, b} else
+    # (Compared, an integer and a float are compared by their values as
+    # they are, Kernel._whole_lt and the others, the operator a comma,
+    # -77: the integer made a float is rounded past 2^53. One written that
+    # a float holds exactly is made a float as before.)
+    if mixed and op in ["==", "!=", "<", ">", "<=", ">="] and not held_whole?(if a == "integer" do g(e, "Left") else g(e, "Right") end) do
+      named = case op do
+        "==" -> "eq"
+        "!=" -> "ne"
+        "<" -> "lt"
+        ">" -> "gt"
+        "<=" -> "le"
+        _ -> "ge"
+      end
+      present(c, e, "Kernel." <> (if a == "integer" do "_whole_" else "_float_" end) <> named)
+      note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), op, -77))
+      {"float", "float"}
+    else
       # An operand that is itself an operation stands at its operator, not
       # where it starts: it is noted at this one's, with its side (-33).
       Enum.each([{g(e, "Left"), a, "left"}, {g(e, "Right"), b, "right"}], fn {side, typ, which} ->
@@ -7801,6 +7819,12 @@ defmodule AlchemTyping do
       end)
       {"float", "float"}
     end
+    end
+  end
+  # An integer written that a float holds exactly, up to 2^53.
+  def held_whole?(e: AlchemJson.J): boolean do
+    v = g(e, "Value")
+    tx(e, "Kind") == "literal" and tx(v, "Kind") == "integer" and num(v, "Integer") <= 9007199254740992 and num(v, "Integer") >= -9007199254740992
   end
   def with_errors(types: map[string, Decl]): map[string, Decl] do
     Enum.reduce(AlchemParse.elixir_errors(), types, fn {name, message}, acc ->
