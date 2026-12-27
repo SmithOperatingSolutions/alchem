@@ -15757,6 +15757,14 @@ defmodule AlchemTyping do
         answering = String.ends_with?(tx(fun, "Name"), "__probe_reply") and Enum.all?(given, fn t -> concrete?(t) end)
         # (An integer here and a float there: a number, number_value.)
         numbers = Enum.all?(given, fn t -> t in ["integer", "float", "Binary.switch"] end)
+        # (A tuple, a list or a map given where integers and floats made
+        # it a number: no number holds it, so the type variable stands
+        # over that, generic-over:, inferred.)
+        # (Not where the clauses tell the plain values apart, def kind(v)
+        # when is_binary(v): those are tested as the program runs, and a
+        # value that may be nil is one of them.)
+        built = Enum.any?(given, fn t -> concrete?(t) and elem(split(t), 0) in ["tuple", "list", "map"] end)
+        if "Binary.switch" in given and built and not shape_told?(fun, i) do note(c, Note.named("generic-over:" <> key, ["a"])) end
         if replies or numbers do note(c, Note.named("union:" <> key, ["Binary.switch"])) else
           if answering do Enum.all?(given, fn t -> note(c, Note.named("replytype:" <> key <> "\u{1F}" <> t, [t])) end) else note(c, Note.named("generic:" <> key, ["a"])) end
         end
@@ -20888,7 +20896,10 @@ defmodule AlchemTyping do
           some([u]) -> (mixed or Map.has_key?(names, "genericlist:" <> n <> ":" <> Integer.to_string(i))) and Map.has_key?(names, "nil-param:" <> n <> ":" <> Integer.to_string(i)) and (String.starts_with?(u, "option[") or String.starts_with?(u, "list[option["))
           _ -> false
         end
-        typ = case (if nil_joined do none else Map.get(names, "union:" <> n <> ":" <> Integer.to_string(i)) end) do
+        # (Or a number, integers here and floats there, that another call
+        # gives a tuple: a type variable, of any of them, mixed_noted.)
+        over_number = mixed and Map.has_key?(names, "generic-over:" <> n <> ":" <> Integer.to_string(i)) and Map.get(names, "union:" <> n <> ":" <> Integer.to_string(i)) == some(["Binary.switch"])
+        typ = case (if nil_joined or over_number do none else Map.get(names, "union:" <> n <> ":" <> Integer.to_string(i)) end) do
           some([union]) -> union
           _ -> if mixed do "a" <> Integer.to_string(i + 1) else (if Map.has_key?(names, "genericlist:" <> n <> ":" <> Integer.to_string(i)) do (if Map.has_key?(names, "genericoption:" <> n <> ":" <> Integer.to_string(i)) and not Map.has_key?(names, "genericplain:" <> n <> ":" <> Integer.to_string(i)) do "list[option[a" <> Integer.to_string(i + 1) <> "]]" else deep_list(names, n, i) end) else (case Map.get(names, "atoms:" <> n <> ":" <> Integer.to_string(i)) do
             some([atoms]) -> atoms
