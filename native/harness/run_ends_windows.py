@@ -46,8 +46,9 @@ ACT = '''defmodule Act do
   def at(name), do: System.get_env("ENDS_AT", "") <> "/" <> name
 
   def ready() do
-    File.write!(at("ready.new"), System.pid())
-    File.rename(at("ready.new"), at("ready"))
+    own = at("ready." <> System.pid() <> ".new")
+    File.write!(own, System.pid())
+    File.rename(own, at("ready"))
   end
 
   def act() do
@@ -213,7 +214,12 @@ def case(base, alchem, act, arguments, mode, how, inputs=None):
             if mode == 'parent':
                 until(lambda: any(name.lower() == 'ping.exe' for name in below(process.pid).values()), 10, said)
             started = below(process.pid)
-            assert int((at / 'ready').read_text()) in started, (told, started)
+            # (Each program writes its number to a file of its own before
+            # it is named ready: two test files run at once, -jobs 2, wrote
+            # to one, and their numbers written over each other, 10236 and
+            # 264 as 26436, are no process's.)
+            held = (at / 'ready').read_text()
+            assert held.isdigit() and int(held) in started, (told, 'ready holds', held, started)
         if how == 'TerminateProcess':
             process.kill()
         elif how == 'Ctrl+Break':
