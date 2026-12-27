@@ -11,6 +11,11 @@ at once, or has a process of its own, or takes its time over the event
 out). No process is left, and nothing in %TEMP% where alchem could put it
 away. A program that leaves another one to go on, on purpose, may.
 
+A process counts as started by another only if it was created no earlier:
+Windows gives the number of a process that has ended to a new one, and the
+system's own processes, started by one long gone, would else be taken for
+the case's and ended with it.
+
 Each case is named as it starts, and a run that has not ended in ten
 minutes (one takes two or three) writes where every thread stands and ends
 with a failure: a wait that never ends says which case it is and where.
@@ -131,11 +136,42 @@ def running():
     return found
 
 
+def born(number):
+    """When a process was created (100 ns since 1601); None for one that cannot be asked, which is the system's or has ended."""
+    kernel = ctypes.WinDLL('kernel32')
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel.OpenProcess(0x1000, False, number)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return None
+    created, ended, system, user = (wintypes.FILETIME() for _ in range(4))
+    asked = kernel.GetProcessTimes(handle, ctypes.byref(created), ctypes.byref(ended), ctypes.byref(system), ctypes.byref(user))
+    kernel.CloseHandle(handle)
+    return (created.dwHighDateTime << 32) + created.dwLowDateTime if asked else None
+
+
 def below(number):
-    """The processes a process started, and theirs."""
-    everyone, found, new = running(), {}, {number}
+    """The processes a process started, and theirs.
+
+    Windows keeps with each process the number of the one that started it,
+    and gives that number to a new process once its owner has ended: a
+    process is below another only if it was created no earlier. (Else
+    winlogon.exe and csrss.exe, whose starter ended long ago, stand below
+    whichever process was given its number, are found left when the case
+    ends, and are then ended with what the case started.)
+    """
+    everyone, found, new, births = running(), {}, {number}, {number: born(number)}
     while new:
-        new = {n for n, (parent, _) in everyone.items() if parent in new and n not in found and n != number}
+        children = {}
+        for n, (parent, _) in everyone.items():
+            if parent in new and n not in found and n != number:
+                at = born(n)
+                if at is not None and births[parent] is not None and at >= births[parent]:
+                    children[n] = at
+        births.update(children)
+        new = set(children)
         found.update({n: everyone[n][1] for n in new})
     return found
 
