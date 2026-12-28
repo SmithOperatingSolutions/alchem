@@ -134,4 +134,4 @@ Some of this changes behaviour:
 
 What the table still lists as missing is either impossible here, such as macros that compute and Hex packages, or follows from static types, such as heterogeneous keyword lists and dynamic `apply`.
 
-The weekly Compiler reach run (`native/scripts/compiler-reach.py`) measures the share of the compiler's functions the gates reach and holds it above a floor; `native/harness/library_coverage.py` does the same for the library.
+The weekly Compiler reach run (`native/scripts/compiler-reach.py`) measures the share of the compiler's functions the gates reach and holds it above a floor; `native/harness/library_coverage.py` does the same for the library. `native/scripts/tools-reach.py` measures on request, statement by statement, what the gates run of the front end and the commands (`native/tools`).
