@@ -19,10 +19,6 @@ defmodule AlchemModules do
   def spans(text: string): list[tuple[string, integer, integer]] do
     spans_scanned(text, AlchemLexer.scan(text))
   end
-  # (kept: what scan gave of a text before, used where it is this text.)
-  def spans_kept(text: string, kept: AlchemLexer.Scanned): list[tuple[string, integer, integer]] do
-    spans_scanned(text, elem(AlchemLexer.scan_kept(text, kept), 0))
-  end
   def spans_scanned(text: string, scanned: result[tuple[list[AlchemLexer.Token], list[AlchemLexer.Comment]], string]): list[tuple[string, integer, integer]] do
     case scanned do
       error(_) -> line_spans(text)
@@ -124,7 +120,7 @@ defmodule AlchemModules do
   # types the checker writes into a module push those after it down. So
   # before a text is changed in such a way each module's first line is given
   # its line in the file at its end, in blanks and tabs, which nothing that
-  # reads the text sees; unit_of puts the module back there and takes the
+  # reads the text sees; unit puts the module back there and takes the
   # mark off. A module with none, in a text that has some, was made here.
   def line_mark(line: integer): string do "\t \t\t" <> mark_bits(line, 24) end
   def mark_bits(n: integer, left: integer): string do
@@ -233,9 +229,6 @@ defmodule AlchemModules do
   end
   # Whether a file of one module ends with Elixir's call of its main, which
   # is read as the file without it.
-  def called?(text: string): boolean do
-    called_of?(spans(text), text)
-  end
   def called_of?(all: list[tuple[string, integer, integer]], text: string): boolean do
     if length(all) != 1 do false else
       names = Enum.map(all, fn {n, _, _} -> written_name(n) end)
@@ -321,11 +314,8 @@ defmodule AlchemModules do
 
   # The text of module name of a file of several, at path (the file's own,
   # or dir/file.alc/Name.alc), and none where the file has no such module.
-  def unit(text: string, name: string, own: boolean, base: string): option[string] do
-    unit_of(spans(text), text, name, own, base)
-  end
   # (all: the text's spans, found once for all that is asked of it.)
-  def unit_of(all: list[tuple[string, integer, integer]], text: string, name: string, own: boolean, base: string): option[string] do
+  def unit(all: list[tuple[string, integer, integer]], text: string, name: string, own: boolean, base: string): option[string] do
     case Enum.find(all, fn {n, _, _} -> n == name end) do
       none -> none
       some({_, first, last}) ->
@@ -521,10 +511,9 @@ defmodule AlchemModules do
   # only those of a function that binds the name (name =, name <-, or a
   # parameter) are. A call some(...), an atom, a key, a field and a def's
   # name are left as they are.
-  def options_renamed(text: string, script: boolean): string do elem(options_renamed_kept(text, script, AlchemLexer.unscanned()), 0) end
   # (kept: what scan gave of a text before, used where it is this
   # text: AlchemLexer.scan_kept.)
-  def options_renamed_kept(text: string, script: boolean, kept: AlchemLexer.Scanned): tuple[string, AlchemLexer.Scanned] do
+  def options_renamed(text: string, script: boolean, kept: AlchemLexer.Scanned): tuple[string, AlchemLexer.Scanned] do
     if not String.contains?(text, "some") and not String.contains?(text, "none") do {text, kept} else
       {scanned, now} = AlchemLexer.scan_kept(text, kept)
       made = case scanned do
@@ -714,7 +703,7 @@ defmodule AlchemModules do
               # (An assignment, a block or arms where an expression stands are
               # written as statements first, as all below read them:
               # AlchemPlaced.)
-              {text0, kept0} = AlchemPlaced.placed_kept(undebugged, AlchemLexer.unscanned())
+              {text0, kept0} = AlchemPlaced.placed(undebugged, AlchemLexer.unscanned())
               # (fn(x) -> ... end is fn x -> ... end to all that reads it:
               # AlchemLexer.unbracketed.)
               # (And a default that is no constant is given by a clause of
@@ -735,10 +724,10 @@ defmodule AlchemModules do
               # hd(fs).run.(x), is bracketed: AlchemLexer.fields_called.)
               # (Each step given what the one before lexed, kept.)
               {text1, kept1} = AlchemLexer.formed_kept(AlchemTagged.received_bindings(if String.contains?(text0, "_receive") do AlchemLexer.outside_texts(text0, fn(t: string): string do receives_bracketed(t) end) else text0 end), kept0)
-              {text2, kept2} = AlchemLexer.nil_elsed_kept(text1, kept1)
-              {text3, kept3} = AlchemLexer.semicolon_defined_kept(text2, kept2)
-              {text4, kept4} = AlchemLexer.atoms_quoted_kept(text3, kept3)
-              {text, kept} = options_renamed_kept(native_text(AlchemLexer.fields_called(text4)), String.ends_with?(p, ".exs"), kept4)
+              {text2, kept2} = AlchemLexer.nil_elsed(text1, kept1)
+              {text3, kept3} = AlchemLexer.semicolon_defined(text2, kept2)
+              {text4, kept4} = AlchemLexer.atoms_quoted(text3, kept3)
+              {text, kept} = options_renamed(native_text(AlchemLexer.fields_called(text4)), String.ends_with?(p, ".exs"), kept4)
               extra = imported_dotted(text, p, given)
               # (These read and write the text by its look: none of them
               # sees what a string or a comment says, outside_texts, but
@@ -761,7 +750,7 @@ defmodule AlchemModules do
         all = spans_scanned(text, scanned)
         if not several_of?(all, text) and not called_of?(all, text) do ok({text, kept}) else
           base = List.last(String.split(path, "/"), path)
-          case unit_of(all, text, primary_of(all, text), true, base) do
+          case unit(all, text, primary_of(all, text), true, base) do
             some(made) -> ok({made, kept})
             none -> ok({text, kept})
           end
@@ -775,7 +764,7 @@ defmodule AlchemModules do
               base = List.last(String.split(file, "/"), file)
               {scanned, kept} = AlchemLexer.scan_kept(text, kept0)
               all = spans_scanned(text, scanned)
-              case (if several_of?(all, text) do unit_of(all, text, name, false, base) else none end) do
+              case (if several_of?(all, text) do unit(all, text, name, false, base) else none end) do
                 some(made) -> ok({made, kept})
                 none -> error(why)
               end
@@ -1815,20 +1804,6 @@ defmodule AlchemModules do
       end
     end)
     _ = word
-    parts ++ [current]
-  end
-  def top_split(s: string, sep: string): list[string] do
-    {parts, current, _, _} = Enum.reduce(String.graphemes(s), {[], "", 0, false}, fn ch, {done, cur, depth, quoted} ->
-      if quoted do {done, cur <> ch, depth, ch != "\""} else
-        if ch == "\"" do {done, cur <> ch, depth, true} else
-          if ch in ["(", "[", "{"] do {done, cur <> ch, depth + 1, false} else
-            if ch in [")", "]", "}"] do {done, cur <> ch, depth - 1, false} else
-              if ch == sep and depth == 0 do {done ++ [cur], "", depth, false} else {done, cur <> ch, depth, false} end
-            end
-          end
-        end
-      end
-    end)
     parts ++ [current]
   end
   # Enum.zip or List.zip of a list of lists, |> Enum.map(&Tuple.to_list/1):
