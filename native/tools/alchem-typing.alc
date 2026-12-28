@@ -17434,7 +17434,7 @@ defmodule AlchemTyping do
             none -> tvar?(inner) or inner == "Binary.switch"
           end
           if text == "" do fail(e, if n == "is_function" do "is_function takes a value and a number of arguments, written out or a name" else n <> " takes a value and the name of a module" end) else
-            if apart do fail(e, n <> " of a " <> describe_type(typ) <> ", which may hold values of several types: test it with " <> n <> "(value) in a case or a clause, x when " <> n <> "(x) -> ...") else
+            if apart and not (n == "is_function" and unbuilt?(c, inner)) do fail(e, n <> " of a " <> describe_type(typ) <> ", which may hold values of several types: test it with " <> n <> "(value) in a case or a clause, x when " <> n <> "(x) -> ...") else
               if maybe and tx(hd(args), "Kind") != "name" do fail(hd(args), n <> " of a value that may be nil takes a name: bind the value first") else
                 note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), said, -10))
                 typed("boolean", f1)
@@ -17455,6 +17455,24 @@ defmodule AlchemTyping do
         some(d) -> d.kind == "struct" and undotted(d.local) == module
         none -> false
       end
+    end
+  end
+  # Whether no value of a union the checker made is a function, a pid or a
+  # port: every variant is a tagged one (an atom, a tuple that starts with
+  # one) or holds a value of a type that is built otherwise. A test of how
+  # such a value is built (is_function, is_pid, is_port) is false of it, as
+  # Elixir's: a clause that asks is passed over.
+  def unbuilt?(c: Ctx, typ: string): boolean do
+    {head, _} = split(typ)
+    case Map.get(c.types, head) do
+      some(d) -> d.tagged and Enum.all?(Enum.with_index(d.variants), fn {v, i} -> v.tag != "" or otherwise_built?(c, typ, i) end)
+      none -> false
+    end
+  end
+  def otherwise_built?(c: Ctx, typ: string, i: integer): boolean do
+    case field_types(c, typ, i) do
+      some({_, [only]}) -> elem(split(only), 0) in ["integer", "float", "string", "atom", "boolean", "list", "map", "tuple", "set"] or built_struct?(c, elem(split(only), 0))
+      _ -> false
     end
   end
   def type_test(c: Ctx, e: AlchemJson.J, n: string, arg: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
@@ -17479,9 +17497,13 @@ defmodule AlchemTyping do
         end
         mixed = variants != none and (Enum.any?(elem_or(variants), fn v -> String.starts_with?(v.name, "__") end) or ((n == "is_atom" or n == "is_tuple" or n == "is_nil") and not atoms and not tuples))
         if typ == "Binary.switch" and n in ["is_integer", "is_float", "is_binary", "is_bitstring", "is_boolean", "is_atom", "is_number"] and said_ok(c, e, "Kernel._switch_" <> n) do typed("boolean", f1) else
+        # (A test of how a value is built, where none the union holds is
+        # built so: false, unbuilt?.)
+        if mixed and n in ["is_function", "is_pid", "is_port"] and unbuilt?(c, typ) and note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "false", -10)) do typed("boolean", f1) else
         # (A message of the program: tested by its variant where the value is,
-        # AlchemMessages' TEST__.)
-        if mixed and typ == message_type() and n != "is_function" and said_ok(c, e, "AlchemMessages." <> n <> "__") do typed("boolean", f1) else
+        # AlchemMessages' TEST__, which AlchemTagged.messages_tested writes
+        # for these tests.)
+        if mixed and typ == message_type() and n in ["is_integer", "is_float", "is_number", "is_binary", "is_bitstring", "is_atom", "is_boolean", "is_list", "is_map", "is_tuple", "is_nil", "is_struct", "is_exception"] and said_ok(c, e, "AlchemMessages." <> n <> "__") do typed("boolean", f1) else
         if mixed do fail(e, n <> " of a " <> typ <> " depends on its variant; test it in a case: x when " <> n <> "(x) -> ...") else
           # (A value whose type each call gives, a type variable: what it is
           # is not known when compiling, unknown_tested.)
@@ -17515,6 +17537,7 @@ defmodule AlchemTyping do
           end
           end
           end
+        end
         end
         end
     end
