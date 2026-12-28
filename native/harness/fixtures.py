@@ -1959,6 +1959,15 @@ def verify(compiler, part=None):
             for name, call, said in cases:
                 _, done = program('refused-' + name, f'defmodule M do\n  def main() do\n    IO.inspect({call})\n  end\nend\n', ['check'], None)
                 assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+            # Elixir's references, which are integers here, said so where
+            # one is asked for; and Keyword.keyword? of a value whose type
+            # does not say whether it is a keyword list.
+            for name, call, said in [('reference_tested', 'is_reference(1)', 'm.alc:3:16: is_reference is not here: a reference is an integer (Process.monitor gives one), so is_integer is the test of one'),
+                                     ('reference_made', 'make_ref()', 'm.alc:3:16: make_ref is not here: a reference is an integer (Process.monitor gives one)')]:
+                _, done = program('refused-' + name, f'defmodule M do\n  def main() do\n    IO.inspect({call})\n  end\nend\n', ['check'], None)
+                assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+            _, done = program('refused-keyword_several', 'defmodule M do\n  def ask(x) when is_list(x), do: Keyword.keyword?(x)\n  def ask(_), do: false\n  def main() do\n    IO.inspect({ask([a: 1]), ask("a"), ask([1])})\n  end\nend\n', ['check'], None)
+            assert done.returncode != 0 and 'm.alc:2:35: Keyword.keyword? of a AlchemMessages.message is not known when compiling: its values are of several types; ask it of a value of one type' in done.stdout + done.stderr, (done.stdout, done.stderr)
 
         def settled():
             work, done = program('settled', UNSETTLED, ['fmt'], None)
