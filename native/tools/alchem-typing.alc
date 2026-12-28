@@ -17713,7 +17713,42 @@ defmodule AlchemTyping do
   # IO.puts of one value where what it gives is read: Elixir's :ok, by
   # Kernel._puts, or Kernel._puts_integer and the rest for a value of
   # another type the statement writes as to_string does.
+  # Keyword.keyword?(value): whether it is a list of pairs whose first
+  # values are atoms, which the value's type says: true of a list of such
+  # pairs and of the empty list, false of a value of any other type, and
+  # the compiler is given that (-10), as a type test's answer. Of a value
+  # whose type does not say, one that each call gives or one of several,
+  # refused where it stands.
+  def keyword_asked(c: Ctx, e: AlchemJson.J, arg: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    empty = tx(arg, "Kind") == "list" and its(arg, "Args") == [] and null?(arg, "Tail")
+    typed_arg = if empty do typed("list[tuple[atom,integer]]", f) else one(c, arg, scope, "", f) end
+    case typed_arg do
+      error(s) -> error(s)
+      ok({typ, f1}) ->
+        {head, parts} = split(typ)
+        inner = if head == "list" and length(parts) == 1 do hd(parts) else "" end
+        {pair, held} = split(inner)
+        keyed = pair == "tuple" and length(held) == 2 and hd(held) in ["atom", "boolean"]
+        unsaid = not keyed and (not concrete?(typ) or head == "option" or several_typed?(c, typ) or (head == "list" and several_typed?(c, inner)))
+        if unsaid do fail(e, "Keyword.keyword? of a " <> describe_type(typ) <> " is not known when compiling: its values are of several types; ask it of a value of one type") else
+          note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if keyed do "true" else "false" end, -10))
+          typed("boolean", f1)
+        end
+    end
+  end
+  # (A union: one the checker made of what the calls give, or one of the
+  # program's own.)
+  def several_typed?(c: Ctx, typ: string): boolean do
+    case Map.get(c.types, elem(split(typ), 0)) do
+      some(d) -> d.tagged
+      none -> false
+    end
+  end
   def unknown_call(c: Ctx, e: AlchemJson.J, n: string, args: list[AlchemJson.J], scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    if n == "Keyword.keyword?" and length(args) == 1 do keyword_asked(c, e, hd(args), scope, f) else
+    # (Elixir's references: a monitor's is an integer here, and nothing
+    # else makes one, docs/elixir-parity.md.)
+    if n in ["is_reference", "make_ref"] do fail(e, n <> " is not here: a reference is an integer (Process.monitor gives one), so is_integer is the test of one, and System.unique_integer gives a value no other call gives") else
     if n != "IO.puts" or length(args) != 1 do undefined(c, e, n, length(args)) else
       case kind_of(c, hd(args), scope, "", false, f) do
         error(stop) -> error(stop)
@@ -17730,6 +17765,8 @@ defmodule AlchemTyping do
             else fail(e, "IO.puts requires a string") end
           end
       end
+    end
+    end
     end
   end
   def undefined(c: Ctx, e: AlchemJson.J, n: string, arity: integer): result[tuple[string, Flow], tuple[string, string]] do
