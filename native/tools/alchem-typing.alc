@@ -21843,13 +21843,19 @@ defmodule AlchemTyping do
     end
     Enum.at(Map.get(names, "params:" <> hd(parts), none_strings()), index, "") == "atom"
   end
+  def told_over?(sofar: map[string, list[string]], name: string, types: list[string]): boolean do
+    String.starts_with?(name, "union:") and types == [message_type()] and Map.get(sofar, name, types) == ["Binary.switch"]
+  end
   def learned_names(made: list[Note], names: map[string, list[string]]): map[string, list[string]] do
     first = Enum.reduce(made, names, fn n, sofar ->
       case n do
         # (Function types a walk's calls joined two at a time, fn[f1_0,
         # integer] of one and fn[string,f1_1] of another: one type of them
         # all, whichever call came last, fns_learned.)
-        Note.named(name, types) -> if String.starts_with?(name, "late:") do sofar else (if Map.has_key?(sofar, name) do (if String.starts_with?(name, "union:") and not Map.has_key?(names, name) do fns_learned(sofar, name, types) else params_learned(sofar, name, types) end) else Map.put(sofar, name, types) end) end
+        # (A switch two calls' plain values made of a parameter, 3 and "a",
+        # that another call gives a list, a map or a tuple: of the
+        # program's messages, told_given, whichever call came first.)
+        Note.named(name, types) -> if String.starts_with?(name, "late:") do sofar else (if Map.has_key?(sofar, name) do (if told_over?(sofar, name, types) do Map.put(sofar, name, types) else (if String.starts_with?(name, "union:") and not Map.has_key?(names, name) do fns_learned(sofar, name, types) else params_learned(sofar, name, types) end) end) else Map.put(sofar, name, types) end) end
         _ -> sofar
       end
     end)
@@ -21860,7 +21866,9 @@ defmodule AlchemTyping do
         Note.named(late, types) when String.starts_with?(late, "late:") ->
           name = String.replace_prefix(late, "late:", "")
           # (That nil was given: not of a parameter an atom types.)
+          if told_over?(sofar, name, types) do Map.put(sofar, name, types) else
           if Map.has_key?(sofar, name) or (String.starts_with?(name, "nil-param:") and atom_typed?(first, String.replace_prefix(name, "nil-param:", ""))) do sofar else Map.put(sofar, name, types) end
+          end
         _ -> sofar
       end
     end)
