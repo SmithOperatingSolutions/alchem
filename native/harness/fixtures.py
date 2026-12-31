@@ -1966,6 +1966,18 @@ def verify(compiler, part=None):
                                      ('reference_made', 'make_ref()', 'm.alc:3:16: make_ref is not here: a reference is an integer (Process.monitor gives one)')]:
                 _, done = program('refused-' + name, f'defmodule M do\n  def main() do\n    IO.inspect({call})\n  end\nend\n', ['check'], None)
                 assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+            # A function given to a parameter that another call gives a
+            # value that is no function, said with what to write; nil after
+            # a function among what a function gives, with the @spec; and
+            # a function that may be nil compared with nil.
+            beside = ': one call gives this parameter a function and another gives it a value that is not a function, which is not taken; give the function a function of its own (def run(f) when is_function(f)), or give every call a function (fn -> value end)'
+            for name, source, said in [('fn_beside', 'defmodule M do\n  def kind(x) when is_function(x), do: :function\n  def kind(x) when is_integer(x), do: :integer\n  def kind(_), do: :other\n  def main() do\n    IO.inspect({kind(fn -> 1 end), kind(3), kind("a")})\n  end\nend\n', 'm.alc:2:20: is_function(x)' + beside),
+                                       ('fn_beside_counted', 'defmodule M do\n  def run(x) when is_function(x, 0), do: x.()\n  def run(x), do: x\n  def main() do\n    IO.inspect({run(fn -> 1 end), run(3)})\n  end\nend\n', 'm.alc:2:19: is_function(x, n)' + beside),
+                                       ('fn_beside_built', 'defmodule M do\n  def shape(x) when is_function(x), do: :function\n  def shape(x) when is_list(x), do: :list\n  def shape(_), do: :plain\n  def main() do\n    IO.inspect({shape(fn -> 1 end), shape([1, 2]), shape(7)})\n  end\nend\n', ': a function given here' + beside),
+                                       ('fn_then_nil', 'defmodule M do\n  def pick(1), do: fn x -> x + 1 end\n  def pick(_), do: nil\n  def main() do\n    IO.inspect(is_nil(pick(2)))\n  end\nend\n', 'm.alc:3:20: expected fn[integer,integer], found atom: a function here and nil there; write what it gives, @spec name(...) :: (integer -> integer) | nil'),
+                                       ('fn_nil_compared', 'defmodule M do\n  def main() do\n    handlers = %{add: fn a -> a + 1 end}\n    g = Map.get(handlers, :none)\n    IO.inspect(g == nil)\n  end\nend\n', 'm.alc:5:18: a function that may be nil is not compared with nil: write is_nil(f), or not is_nil(f), which asks the same')]:
+                _, done = program('refused-' + name, source, ['check'], None)
+                assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
             _, done = program('refused-keyword_several', 'defmodule M do\n  def ask(x) when is_list(x), do: Keyword.keyword?(x)\n  def ask(_), do: false\n  def main() do\n    IO.inspect({ask([a: 1]), ask("a"), ask([1])})\n  end\nend\n', ['check'], None)
             assert done.returncode != 0 and 'm.alc:2:35: Keyword.keyword? of a AlchemMessages.message is not known when compiling: its values are of several types; ask it of a value of one type' in done.stdout + done.stderr, (done.stdout, done.stderr)
 
