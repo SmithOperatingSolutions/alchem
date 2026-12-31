@@ -250,7 +250,7 @@ noted atom and tuple as its constructor (`Request__tagged.add__1(5)`,
 `ok(n)`); each type that names a union by its new name, and each that an
 `@type name :: type` stands for, or that Elixir spells (`integer()`,
 `String.t()`, `list(t)`), as the compiler reads it. The parser notes where
-every type is written for this (`AlchemParse.parse_spans`). Every line
+every type is written for this (`AlchemParse.parse_expressions`). Every line
 stays where it was. `inspect` writes a value of a type named `__tagged` as
 Elixir does, `{:add, 5}` and `:read` (`ni_tagged`, and `ins_tagged` in
 `spec/integer-parse-x86_64.s`).
