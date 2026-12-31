@@ -34,6 +34,13 @@ anything is built (scripts/verify-quick.py runs lint() first):
   Enum.split/2 is Enum.max/2 in a program that calls that, and the
   compiler's own nowhere else. `Kernel.max(n, 0)` is Kernel's always.
 
+One rule is not of what the compiler refuses:
+
+- `uncalled`: a function of a tools module that nothing calls, by its name
+  in its own file or by its module's from another file, a script or the
+  harness. The compiler takes it and nothing runs it, so no gate shows
+  what it does: it is to be taken out, or called.
+
 verify(compiler) is the gate: it shows that each rule is a real one. The
 compiler refuses each rule's example and takes the same example put right;
 a rule whose example it takes has outlived its reason and is to go. (The
@@ -371,10 +378,54 @@ def problems(root=ROOT):
     return out
 
 
+# What starts a tool: main, and the entry scripts/tools-reach.py gives its
+# counting copy of the command.
+ENTRIES={'main','cover_main'}
+
+
+def uncalled(root=ROOT):
+    """Every function of tools/*.alc that nothing calls, as lines
+    `path:line: uncalled: message`. A name in a string or a field of the
+    same name counts as a call: what is said here is called by nothing."""
+    def code(text):
+        return '\n'.join(line for line in text.split('\n') if not line.lstrip().startswith('#'))
+    chain=re.compile(r'(?<![\w.])[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*[?!]?')
+    def named(text):
+        """How often each name stands alone, and each after a module's."""
+        alone={};after={}
+        for word in chain.findall(text):
+            head,_,last=word.rpartition('.')
+            if head:after[(head,last)]=after.get((head,last),0)+1
+            else:alone[last]=alone.get(last,0)+1
+        return alone,after
+    tools={path:code(path.read_text()) for path in sorted((root/'tools').glob('*.alc'))}
+    around=[code(path.read_text()) for pattern in ('scripts/*.alc','scripts/*.py','harness/*.py','implementations/alchem/*.alc') for path in sorted(root.glob(pattern))]
+    far={}
+    for text in list(tools.values())+around:
+        for key,count in named(text)[1].items():far[key]=far.get(key,0)+count
+    out=[]
+    for path,text in tools.items():
+        module=re.search(r'^defmodule ([\w.]+)',text,re.M)
+        if not module:continue
+        alone=named(text)[0];defined={};first={}
+        for found in re.finditer(r'^  defp? ([a-z_]\w*[?!]?)',text,re.M):
+            defined[found[1]]=defined.get(found[1],0)+1
+            first.setdefault(found[1],found.start())
+        written=path.read_text()
+        for name,count in defined.items():
+            if name in ENTRIES or alone.get(name,0)>count or far.get((module[1],name)):continue
+            line=written.count('\n',0,re.search(r'^  defp? '+re.escape(name)+r'(?![\w?!])',written,re.M).start())+1
+            out.append(f'tools/{path.name}:{line}: uncalled: nothing calls {module[1]}.{name}')
+    return out
+
+
 def lint(root=ROOT):
     found=problems(root)
     if found:
         raise SystemExit('\n'.join(found)+f'\n{len(found)} place(s) the compiler would refuse with no place of its own (harness/tools_lint.py says why)')
+    idle=uncalled(root)
+    if idle:
+        raise SystemExit('\n'.join(idle)+f'\n{len(idle)} function(s) of the tools that nothing calls: no gate shows what they do (harness/tools_lint.py says why)')
 
 
 # One example per rule: (rule, library?, what is refused, the line, the same put right).
@@ -446,6 +497,15 @@ def examples_checked():
         (Path(top)/'tools').mkdir();(Path(top)/'library').mkdir()
         (Path(top)/'tools/example.alc').write_text(HEAD+EXAMPLES[4][2]+TAIL)
         (Path(top)/'library/Example.alc').write_text('#: twice/1\n  def twice(n: integer): integer do\n    x = n\n    x = Example.once(x)\n    x\n  end\n#: once/1\n  def once(n: integer): integer do n end\n')
+        # A function nothing calls; one called by its name; one called by its
+        # module's name from a script; and a name in a comment is no call.
+        (Path(top)/'scripts').mkdir()
+        (Path(top)/'tools/idle.alc').write_text('defmodule Idle do\n  def used(n: integer): integer do n end\n  # (left is not what kept calls.)\n  def left(n: integer): integer do n end\n'
+                                                '  def far(n: integer): integer do n end\n  def kept(n: integer): integer do used(n) end\n  def main() do\n    IO.puts(inspect(kept(1)))\n  end\nend\n')
+        assert uncalled(Path(top))==['tools/idle.alc:4: uncalled: nothing calls Idle.left','tools/idle.alc:5: uncalled: nothing calls Idle.far'],uncalled(Path(top))
+        (Path(top)/'scripts/far-dump.alc').write_text('defmodule FarDump do\n  import "../tools/idle.alc"\n  def main() do\n    IO.puts(inspect(Idle.far(1)))\n  end\nend\n')
+        assert uncalled(Path(top))==['tools/idle.alc:4: uncalled: nothing calls Idle.left'],uncalled(Path(top))
+        (Path(top)/'tools/idle.alc').unlink()
         assert problems(Path(top))==['tools/example.alc:2: reserved: `main` is bound in f/1; the compiler reads it as a word of its own',
                                      'library/Example.alc:4: bound twice: `x` is bound in twice/1 where the function already holds that name',
                                      'library/Example.alc:1: needs: twice/1 calls Example.once/1, which its #: line does not name'],problems(Path(top))
