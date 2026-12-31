@@ -858,7 +858,7 @@ See also: alchem syntax option-result, alchem syntax with
 
 list[T]: immutable, written [1, 2, 3].
 
-- A list's elements are of one type; integers and floats together make a list of numbers, [1, 2.5]. A list of several types bound to a name, such as [1, "a"], is refused: give its elements one type, a tuple or a sum type.
+- A list's elements are of one type; integers and floats together make a list of numbers, [1, 2.5]. A list of plain values of several types, such as [1, "a", nil], holds each as it is, as Elixir's does.
 - [head | tail] is a pattern; build with [value | list], ++ or Enum.
 - Enum.at(list, index) reads a position from 0 and gives nil past the end; a list is not indexed with [ ], as Elixir's Access indexes no list.
 - length(list), hd(list), tl(list). The Enum module works on every enumerable; List has positional updates.
