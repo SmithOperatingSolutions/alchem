@@ -4060,7 +4060,10 @@ defmodule AlchemTyping do
   def listed_known(c: Ctx, e: AlchemJson.J, scope: map[string, string], given0: string, f: Flow, known: list[option[string]]): result[tuple[string, Flow], tuple[string, string]] do
     items = its(e, "Args")
     given = if given0 == "" and (atoms_with_booleans?(c, items, scope, f) or booleans_onto_atoms?(c, e, scope, f)) do "atom" else given0 end
-    noting = given == "" and not Map.has_key?(scope, "bound@" <> spot(e))
+    # (A list bound to a name is noted at its binding where a value of it
+    # is tagged, listed_noted; one of plain values alone, x = [1, "a", 2.5],
+    # is noted here as one written anywhere else is.)
+    noting = given == "" and (not Map.has_key?(scope, "bound@" <> spot(e)) or (length(items) >= 2 and plainly_listed?(Enum.map(items, fn i -> shape_of(c, i, scope, f) end))))
     values = Enum.filter(items, fn a -> not nil_literal?(a) end)
     asked = length(items) >= 2 and ((noting and null?(e, "Right")) or (given == "" and null?(e, "Tail") and (values == [] or length(values) == length(items))))
     quiet = if known != [] or not asked do known else Enum.map(items, fn i -> quietly(c, i, scope, "", f) end) end
@@ -4068,7 +4071,13 @@ defmodule AlchemTyping do
       _ -> list_items(c, e, scope, nil_listed_known(c, e, scope, given, f, quiet), f)
     end
   end
-  # [true, :a, nil] with no type expected: atoms, true and false (and nil),
+  # Whether a list's shapes are plain ones alone, an atom written among
+  # numbers, strings or booleans being of the type atom (listed_noted): no
+  # tagged value among them.
+  def plainly_listed?(shapes: list[string]): boolean do
+    plain = Enum.any?(shapes, fn sh -> sh in ["integer", "float", "string", "boolean"] end)
+    plain and Enum.all?(shapes, fn sh -> sh in ["integer", "float", "string", "boolean", "atom", "nil"] or (String.starts_with?(sh, ":") and not String.contains?(sh, "{")) end)
+  end
   # a list of atoms, as Elixir's booleans are atoms (ex_typed gives each
   # boolean its atom).
   # [true | atoms]: booleans put onto a list of atoms.
@@ -4102,9 +4111,21 @@ defmodule AlchemTyping do
     values = Enum.filter(items, fn a -> not nil_literal?(a) end)
     if given != "" or not null?(e, "Tail") do given else
     if values == [] or length(values) == length(items) do optional_items_known(c, items, scope, given, f, known) else
+      # (Plain values of several types among the nils, [1, "a", nil, 2.5]:
+      # a list of values of several plain types, where nil is the atom it
+      # is, as [1, "a", :b] is: not one of options of the first's type,
+      # which the second is not.)
+      plain = Enum.uniq(Enum.map(values, fn a ->
+        case quietly(c, a, scope, "", f) do
+          some(t) -> if t in ["integer", "float", "string", "boolean", "atom"] do t else "" end
+          none -> ""
+        end
+      end))
+      if length(plain) >= 2 and not ("" in plain) do given else
       case quietly(c, hd(values), scope, "", f) do
         some(t) -> if concrete?(t) and t != "atom" and not String.starts_with?(t, "option[") do "option[" <> t <> "]" else given end
         none -> given
+      end
       end
     end
     end
@@ -4152,7 +4173,12 @@ defmodule AlchemTyping do
     # values of several plain types, [-3, "hi", :ok], a union of them.)
     plains = ["integer", "float", "string", "boolean"]
     plain = Enum.any?(shapes0, fn sh -> sh in plains end)
-    shapes = if not plain do shapes0 else Enum.uniq(Enum.map(shapes0, fn sh -> if String.starts_with?(sh, ":") and not String.contains?(sh, "{") do "atom" else sh end end)) end
+    # (nil among plain values of several types, [1, "a", nil]: the atom
+    # it is, as :ok there is. Among values of one type it makes them ones
+    # that may be nil, below.)
+    beside_nil = Enum.uniq(Enum.flat_map(Enum.zip(given, each), fn {v, sh} -> if nil_literal?(v) do [] else [sh] end end))
+    nil_atom = length(beside_nil) >= 2
+    shapes = if not plain do shapes0 else Enum.uniq(Enum.map(shapes0, fn sh -> if (String.starts_with?(sh, ":") and not String.contains?(sh, "{")) or (sh == "nil" and nil_atom) do "atom" else sh end end)) end
     all_plain = Enum.all?(shapes, fn sh -> sh in ["integer", "float", "string", "boolean", "atom"] end) and Enum.sort(shapes) != ["float", "integer"]
     # (Values of one type among nils, [1, nil, 3]: an option of it, as
     # nil_listed has them, not a union that happens to hold both.)
@@ -5264,6 +5290,14 @@ defmodule AlchemTyping do
     case quietly(c, g(e, "Right"), scope, "", f) do
       none -> none
       some(b) ->
+        # (b one that may be nil itself, of a boolean, a string or a
+        # number: nil, false, or what b gives, Kernel._and_atom_maybe_string
+        # and the others.)
+        maybe = case held_type(b) do
+          some(inner) -> if inner in ["boolean", "string", "integer", "float"] do {"Kernel._and_atom_maybe_" <> inner, if inner == "boolean" do "option[boolean]" else "option[Binary.switch]" end} else (if inner == "Binary.switch" do {"Kernel._and_atom_maybe_switch", "option[Binary.switch]"} else {"", ""} end) end
+          none -> {"", ""}
+        end
+        if maybe != {"", ""} do some(and_made(c, e, scope, f, maybe)) else
         if not concrete?(b) or b == "void" or b == "atom" or held_type(b) != none do none else
           case atom_and_made(b, false) do
             {"", _} -> some(fail(e, atom_and_said(b)))
@@ -5277,6 +5311,18 @@ defmodule AlchemTyping do
                   end
               end
           end
+        end
+        end
+    end
+  end
+  def and_made(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow, how: tuple[string, string]): result[tuple[string, Flow], tuple[string, string]] do
+    {made, typ} = how
+    case ex(c, g(e, "Left"), scope, "", false, f) do
+      error(s) -> error(s)
+      ok({_, f1}) ->
+        case ex(c, g(e, "Right"), scope, "", false, f1) do
+          error(s) -> error(s)
+          ok({_, f2}) -> if lazy(c, e, made, "&&", "") do typed(typ, f2) else fail(e, atom_and_said(typ)) end
         end
     end
   end
