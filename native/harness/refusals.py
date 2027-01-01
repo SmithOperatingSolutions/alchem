@@ -257,6 +257,10 @@ def verify(compiler):
             # points put into a string or given to to_string: taken, as
             # Elixir takes them.
             departed += 1
+        elif held[key] and seen[key] == '' and 'Gen.one_of([' in text and re.search(r': expected generator\[(integer|float|string|boolean|atom)\], found generator\[(integer|float|string|boolean|atom)\]$', held[key]):
+            # Generators of plain values of several types given to
+            # Gen.one_of: taken, and it gives a value of one of them.
+            departed += 1
         elif held[key] and '~s(' in text and ': interpolation requires' in held[key]:
             # What stands in a #{...} of a sigil has its own column.
             departed += 1
