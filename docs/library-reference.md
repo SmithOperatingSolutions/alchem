@@ -3310,7 +3310,7 @@ List.flatten(list[list[a]]) -> list[a]
 List.flatten(list[list[a]], list[a]) -> list[a]
 ```
 
-Takes out every level of lists, however deep: a list of lists of lists of integers gives a list of integers, and a list of integers itself. With a tail, puts it after the values as it is.
+Takes out every level of lists, however deep: a list of lists of lists of integers gives a list of integers, and a list of integers itself. A list written with values at different depths, [1, [2, [3]]], or one of values of several types, is taken apart the same. With a tail, puts it after the values as it is.
 
 ```elixir
 alx> List.flatten([[1], [2, 3]])
@@ -15492,7 +15492,7 @@ IO.ANSI.format(string) -> string
 IO.ANSI.format(list[list[atom | string | integer]]) -> string
 ```
 
-Joins Elixir's list of names, strings and characters, [:red, "alert"], each name as its escape sequence, with a reset at the end where there was a name. It may be a list of such lists instead. A list that holds names or texts beside lists is refused. With false the sequences are left out; without the second argument that is asked of IO.ANSI.enabled?(). Alchem also takes name: text pairs, where text: is written as it is and the text beside any other name is not.
+Joins Elixir's list of names, strings and characters, [:red, "alert"], each name as its escape sequence, with a reset at the end where there was a name. It may be a list of such lists instead, or hold names and texts beside lists of them, nested as deep as written. With false the sequences are left out; without the second argument that is asked of IO.ANSI.enabled?(). Alchem also takes name: text pairs, where text: is written as it is and the text beside any other name is not.
 
 ```elixir
 alx> IO.ANSI.format([:red, "alert"], true)

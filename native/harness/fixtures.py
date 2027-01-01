@@ -1258,15 +1258,12 @@ def verify(compiler, part=None):
                      ('undigits_stream', 'Integer.undigits(Stream.map([1], fn d -> d end))', 'm.alc:3:33: expected list[integer], found stream[integer]: Enum.to_list makes a list of it'),
                      ('flatten_stream', 'List.flatten(Stream.map([[1]], fn d -> d end))', 'argument type mismatch for List.flatten: expected list[list[a]], found stream[list[integer]]: Enum.to_list makes a list of it'),
                      # List.flatten takes out every level of lists, as
-                     # Elixir's does, of a list of one type: lists nested
-                     # to different depths (a list of values of several
-                     # types, whose lists it does not take apart), and nil
-                     # beside lists (of which Elixir's keeps nil and takes
-                     # out the lists), are refused with why, as is a tail
-                     # of another type.
-                     ('flatten_mixed', 'List.flatten([1, [2, [3]]])', "m.alc:3:29: List.flatten of a list of values of several types, whose values may be lists: Elixir's takes the values out of those lists too, which Alchem's does not; make each value a list first (a case of what it may be) and flatten that"),
-                     ('flatten_shallow', 'List.flatten([[[1]], [2]])', "m.alc:3:29: List.flatten of a list of values of several types, whose values may be lists: Elixir's takes the values out of those lists too, which Alchem's does not; make each value a list first (a case of what it may be) and flatten that"),
-                     ('flatten_nil', 'List.flatten([nil, [1]])', "m.alc:3:29: List.flatten of lists that hold nil beside lists, list[option[list[integer]]]: Elixir's keeps each nil and takes the values out of the lists beside it, which Alchem's does not; write [] where nil stands"),
+                     # Elixir's does, lists nested to different depths
+                     # among them (tests/fixtures/flat_mixes_test.alc):
+                     # of a list not written there, nil beside lists (of
+                     # which Elixir's keeps nil and takes out the lists)
+                     # is refused with why, as is a tail of another type.
+                     ('flatten_nil', 'List.flatten(Enum.reverse([nil, [1]]))', "m.alc:3:29: List.flatten of lists that hold nil beside lists, list[option[list[integer]]]: Elixir's keeps each nil and takes the values out of the lists beside it, which Alchem's does not; write [] where nil stands"),
                      ('flatten_tail', 'List.flatten([[1]], [[2]])', 'm.alc:3:37: expected integer, found list[integer]: List.flatten puts its tail after the values as it is, so the tail is a list of those values'),
                      ('zip_stream', 'List.zip(Stream.map([[1]], fn d -> d end))', 'argument type mismatch for List.zip: expected list[list[a]], found stream[list[integer]]: Enum.to_list makes a list of it'),
                      ('zip_ranges', 'List.zip([1..2, 3..4])', 'argument type mismatch for List.zip: expected list[a], found Range: Enum.to_list makes a list of it'),

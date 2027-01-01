@@ -1178,7 +1178,7 @@ defmodule AlchemTagged do
         "    " <> name <> "(" <> Enum.join(Enum.map(Enum.with_index(types), fn {typ, i} -> "e" <> Integer.to_string(i + 1) <> ": " <> compiled_type(typ, "", tables) end), ", ") <> ")"
       end
     end)
-    "defmodule AlchemMessages do\n  type Message__tagged do\n" <> Enum.join(variants, "\n") <> "\n  end\n" <> messages_read(written, tables) <> messages_tested(written, raised) <> messages_alike(alike) <> "end\n"
+    "defmodule AlchemMessages do\n  type Message__tagged do\n" <> Enum.join(variants, "\n") <> "\n  end\n" <> messages_read(written, tables) <> messages_tested(written, raised) <> messages_switched(Enum.map(String.split(written, "\u{1D}"), fn v -> String.split(v, "\u{1F}") end)) <> messages_flat(Enum.map(String.split(written, "\u{1D}"), fn v -> String.split(v, "\u{1F}") end), tables) <> messages_alike(alike) <> "end\n"
   end
   # alike__ and unlike__: == and != of two messages, as Elixir's. Two
   # variants that differ in their numbers alone (a list of integers and
@@ -1215,11 +1215,85 @@ defmodule AlchemTagged do
         # (A struct is the variant of one value whose type is a module's;
         # an exception, one a defexception declares or Elixir has.)
         structed = String.starts_with?(name, "__") and length(types) == 1 and struct_written?(hd(types))
+        switched = length(types) == 1 and hd(types) == "Binary.switch" and String.starts_with?(name, "__")
         answer = if test == "is_struct" do structed else (if test == "is_exception" do structed and List.last(String.split(hd(types), "."), "") in raised else message_kind_tested?(message_kind(name, types), test, name) end) end
+        # (One of the plain union held as it is: by what it holds.)
+        if switched do "      Message__tagged." <> name <> "(v) -> " <> switch_tested(test) <> "\n" else
         "      Message__tagged." <> name <> held <> " -> " <> (if answer do "true" else "false" end) <> "\n"
+        end
       end)
       "  def " <> test <> "__(m: Message__tagged): boolean do\n    case m do\n" <> Enum.join(arms, "") <> "    end\n  end\n"
     end), "") <> messages_truthy(parts) <> messages_atom(parts) <> messages_sized(parts)
+  end
+  # flat__: List.flatten of a list of messages, as Elixir's: the values of
+  # the lists among them, and of the lists among those, in their place
+  # (AlchemTyping.flat_messages). A list of values of one type is taken
+  # apart by a function of its own, flat__NAME, each value made the variant
+  # that holds it, which the checker has made sure there is.
+  def messages_flat(parts: list[list[string]], tables: list[Declared]): string do
+    taken = Enum.filter(parts, fn part -> flat_taken?(parts, part) end)
+    if taken == [] do "" else
+      arms = Enum.map(taken, fn part ->
+        name = hd(part)
+        "      Message__tagged." <> name <> "(v) -> " <> (if flat_own?(flat_inner(part)) do "flat__(v)" else "flat_" <> name <> "(v)" end) <> "\n"
+      end)
+      each = Enum.map(Enum.filter(taken, fn part -> not flat_own?(flat_inner(part)) end), fn part ->
+        name = hd(part)
+        "  def flat_" <> name <> "(xs: " <> compiled_type(Enum.at(part, 1, ""), "", tables) <> "): list[Message__tagged] do\n    case xs do\n      [] -> []\n      [x | rest] -> flat_one__(" <> (if flat_inner(part) == "Binary.switch" do "of_switch__" else "Message__tagged." <> flat_holder(parts, flat_inner(part)) end) <> "(x)) ++ flat_" <> name <> "(rest)\n    end\n  end\n"
+      end)
+      "  def flat_one__(m: Message__tagged): list[Message__tagged] do\n    case m do\n" <> Enum.join(arms, "") <> "      _ -> [m]\n    end\n  end\n" <>
+        "  def flat__(ms: list[Message__tagged]): list[Message__tagged] do\n    case ms do\n      [] -> []\n      [m | rest] -> flat_one__(m) ++ flat__(rest)\n    end\n  end\n  def flat_tail__(ms: list[Message__tagged], tail: list[Message__tagged]): list[Message__tagged] do\n    flat__(ms) ++ tail\n  end\n" <> Enum.join(each, "")
+    end
+  end
+  # A variant that holds a list (its name, then the one type), whose
+  # values are messages or of a type a variant holds.
+  def flat_taken?(parts: list[list[string]], part: list[string]): boolean do
+    length(part) == 2 and String.starts_with?(hd(part), "__") and String.starts_with?(Enum.at(part, 1, ""), "list[") and (flat_own?(flat_inner(part)) or flat_holder(parts, flat_inner(part)) != "")
+  end
+  def flat_inner(part: list[string]): string do
+    typ = Enum.at(part, 1, "")
+    String.slice(typ, 5, byte_size(typ) - 6)
+  end
+  def flat_own?(typ: string): boolean do
+    typ == "AlchemMessages.message" or String.ends_with?(typ, "Message__tagged")
+  end
+  # The variant that holds one value of a type: "" where none does.
+  def flat_holder(parts: list[list[string]], typ: string): string do
+    case Enum.find(parts, fn part -> length(part) == 2 and Enum.at(part, 1, "") == typ and String.starts_with?(hd(part), "__") end) do
+      some(part) -> hd(part)
+      none -> ""
+    end
+  end
+  def switch_tested(test: string): string do
+    kinds = case test do
+      "is_integer" -> ["integer"]
+      "is_float" -> ["float"]
+      "is_number" -> ["integer", "float"]
+      "is_binary" -> ["string"]
+      "is_bitstring" -> ["string"]
+      "is_boolean" -> ["boolean"]
+      "is_atom" -> ["atom", "boolean", "nil"]
+      "is_nil" -> ["nil"]
+      _ -> []
+    end
+    if kinds == [] do "false" else Enum.join(Enum.map(kinds, fn k -> "switch_kind__(v) == \"" <> k <> "\"" end), " or ") end
+  end
+  # of_switch__: one of the plain union made a message, the variant of
+  # what it holds where the messages have one, and held as it is where
+  # they have none; switch_kind__, what one holds, for the tests of one
+  # held so, and switch_truthy__.
+  def messages_switched(parts: list[list[string]]): string do
+    case Enum.find(parts, fn part -> length(part) == 2 and Enum.at(part, 1, "") == "Binary.switch" and String.starts_with?(hd(part), "__") end) do
+      none -> ""
+      some(held) ->
+        arms = Enum.map(["string", "integer", "float", "boolean", "atom"], fn typ ->
+          made = flat_holder(parts, typ)
+          if made == "" do "" else "      Binary.Switch__tagged.__" <> typ <> "__1(v) -> Message__tagged." <> made <> "(v)\n" end
+        end)
+        "  def of_switch__(s: Binary.Switch__tagged): Message__tagged do\n    case s do\n" <> Enum.join(arms, "") <> "      _ -> Message__tagged." <> hd(held) <> "(s)\n    end\n  end\n" <>
+          "  def switch_kind__(s: Binary.Switch__tagged): string do\n    case s do\n      Binary.Switch__tagged.__string__1(_) -> \"string\"\n      Binary.Switch__tagged.__integer__1(_) -> \"integer\"\n      Binary.Switch__tagged.__float__1(_) -> \"float\"\n      Binary.Switch__tagged.__boolean__1(_) -> \"boolean\"\n      Binary.Switch__tagged.__atom__1(a) -> if a == :nil do \"nil\" else (if a == :true or a == :false do \"boolean\" else \"atom\" end) end\n    end\n  end\n" <>
+          "  def switch_truthy__(s: Binary.Switch__tagged): boolean do\n    case s do\n      Binary.Switch__tagged.__boolean__1(b) -> b\n      Binary.Switch__tagged.__atom__1(a) -> a != :nil and a != :false\n      _ -> true\n    end\n  end\n"
+    end
   end
   # truthy__: whether a message stands as a condition, as Elixir's does:
   # false for nil and false, sent as they are or held as an atom or a
@@ -1228,7 +1302,7 @@ defmodule AlchemTagged do
     arms = Enum.map(parts, fn [name | types] ->
       held = if types == [] do "" else "(" <> Enum.join(Enum.map(Enum.with_index(types), fn {_, i} -> if i == 0 do "v" else "_" end end), ", ") <> ")" end
       answer = if name == "nil__0" or name == "false__0" do "false" else
-        if name == "__boolean__1" do "v" else (if name == "__atom__1" do "v != :nil" else "true" end) end
+        if name == "__boolean__1" do "v" else (if name == "__atom__1" do "v != :nil" else (if types == ["Binary.switch"] and String.starts_with?(name, "__") do "switch_truthy__(v)" else "true" end) end) end
       end
       shown = if answer == "true" or answer == "false" do String.replace(held, "(v", "(_") else held end
       "      Message__tagged." <> name <> shown <> " -> " <> answer <> "\n"
