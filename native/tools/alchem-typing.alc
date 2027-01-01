@@ -9028,19 +9028,68 @@ defmodule AlchemTyping do
     end
     end
   end
-  # &f/1 where f takes a number that is an integer or a float and what
-  # it is given to gives it integers (or floats): the type it has there,
-  # and the compiler is given the function that makes each a number and
-  # calls f (-78: the name, the types it takes there, its result).
-  def number_reference(c: Ctx, arg: AlchemJson.J, found: string, expected: string): option[string] do
+  # &f/1 where a parameter of f is a union its calls made, of plain values
+  # (a number that is an integer or a float, a string too) or of the
+  # program's messages, and what it is given to gives it values of one of
+  # the union's types, Enum.map([1, 2], &kind/1): the type it has there,
+  # and the compiler is given the function that makes each one of the
+  # union and calls f (-78: the name, the types it takes there, its
+  # result; a type as it is after =, of the plain union bare, of another
+  # after ! and the constructor that makes it).
+  def number_reference(c: Ctx, arg: AlchemJson.J, found: string, expected: string, scope: map[string, string], f: Flow): option[string] do
     case {fn_parts(found), fn_parts(expected)} do
       {some({ps, r}), some({eps, _})} ->
-        fits = tx(arg, "Kind") == "funcref" and length(ps) == length(eps) and "Binary.switch" in ps and Enum.all?(Enum.zip(ps, eps), fn {p, e} -> p == e or (p == "Binary.switch" and e in ["integer", "float"]) end)
+        # (Of a type of its own so far, what one call or another reference
+        # gave it: what it is given here is told as its call with it
+        # tells it, &f(&1), and as a call's argument is, told_given, so
+        # the walks make the parameter a union that holds it.)
+        learned = tx(arg, "Kind") == "funcref" and length(ps) == length(eps) and reference_learned(c, arg, ps, eps, expected, scope, f)
+        made = Enum.map(Enum.zip(ps, eps), fn {p, e} -> union_given(c, p, e) end)
+        fits = learned and not ("" in made) and Enum.any?(made, fn m -> not String.starts_with?(m, "=") end)
         if not fits do none else
-          note(c, Note.tagged(current_source(c), num(arg, "Line"), num(arg, "Column"), Enum.join([tx(arg, "Name"), Enum.join(Enum.map(Enum.zip(ps, eps), fn {p, e} -> if p == e do "=" <> e else e end end), "\u{1D}"), r], "\u{1E}"), -78))
+          note(c, Note.tagged(current_source(c), num(arg, "Line"), num(arg, "Column"), Enum.join([tx(arg, "Name"), Enum.join(made, "\u{1D}"), r], "\u{1E}"), -78))
           some("fn[" <> Enum.join(eps ++ [r], ",") <> "]")
         end
       _ -> none
+    end
+  end
+  # (True whatever was learned: it is asked for what it notes.)
+  def reference_learned(c: Ctx, arg: AlchemJson.J, ps: list[string], eps: list[string], expected: string, scope: map[string, string], f: Flow): boolean do
+    called = Enum.all?(eps, fn e -> concrete?(e) end) and reference_called(c, arg, expected, scope, f)
+    told = reference_told(c, arg, ps, eps)
+    called or told or true
+  end
+  def reference_called(c: Ctx, arg: AlchemJson.J, expected: string, scope: map[string, string], f: Flow): boolean do
+    case Map.get(c.functions, tx(arg, "Name")) do
+      some(fun) ->
+        params = its(fun, "Params")
+        if not Enum.all?(params, fn q -> tx(q, "Type") == "" or truth(q, "Inferred") end) do false else
+          case ex(c, captured(arg, tx(arg, "Name"), length(params)), scope, whole_want(c, expected), false, f) do
+            ok(_) -> true
+            error(_) -> false
+          end
+        end
+      none -> false
+    end
+  end
+  def reference_told(c: Ctx, arg: AlchemJson.J, ps: list[string], eps: list[string]): boolean do
+    case Map.get(c.functions, tx(arg, "Name")) do
+      some(fun) -> Enum.any?(Enum.map(Enum.with_index(Enum.zip(ps, eps)), fn {{p, e}, i} -> p == message_type() and e != p and concrete?(e) and told_given(c, fun, arg, i, e) end), fn said -> said end)
+      none -> false
+    end
+  end
+  # How a value of type e is given to a parameter of type p, as -78 writes
+  # it: "" where it is not.
+  def union_given(c: Ctx, p: string, e: string): string do
+    if p == e do "=" <> e else
+      if p == "Binary.switch" and e in ["integer", "float", "string", "boolean", "atom"] do e else
+        if p != message_type() or not concrete?(e) do "" else
+          case plain_variant(c, p, e) do
+            some({d, i}) -> "!" <> written_constructor(c, d, i) <> "\u{1F}" <> e
+            none -> ""
+          end
+        end
+      end
     end
   end
   def emptied(c: Ctx, arg: AlchemJson.J, args: list[AlchemJson.J], entry: Lib, scope: map[string, string], vars: list[string], b: map[string, string], f: Flow): string do
@@ -9488,7 +9537,7 @@ defmodule AlchemTyping do
                 case picked do
                   none -> fail(e, local_name(fun0) <> " is defined for arguments of several types, and a reference to it needs an expected function type: one of " <> form_list(c, n))
                   some(fun) ->
-                    if called_reference?(c, e, fun, want) do ex(c, captured(e, n, length(its(fun, "Params"))), scope, whole_want(c, want), false, f) else
+                    if told_reference?(e, fun, want) or called_reference?(c, e, fun, want) do (if told_reference?(e, fun, want) do told_reference(c, e, fun, scope, want, f) else ex(c, captured(e, n, length(its(fun, "Params"))), scope, whole_want(c, want), false, f) end) else
                     if untyped?(fun) do untyped_reference(c, e, fun, want, f) else
                     if tx(fun, "Type") == "void" do void_reference(c, e, n, fun, f) else
                       op = tx(e, "Op")
@@ -9577,6 +9626,35 @@ defmodule AlchemTyping do
       some({ps, _}) ->
         tx(e, "Kind") == "funcref" and inferable?(fun) and length(ps) == length(params) and Enum.all?(params, fn q -> tx(q, "Type") == "" or truth(q, "Inferred") end) and Enum.all?(ps, fn p -> concrete?(p) or of_own?(c, p) end) and Enum.any?(Enum.zip(ps, params), fn {p, q} -> other_given?(p, tx(q, "Type")) end)
       none -> false
+    end
+  end
+  # &f/1 of a function whose clauses tell the values of a parameter apart
+  # by what they are (def small?(x) when is_integer(x), and when
+  # is_binary(x)), given where it is to take values of one type: as its
+  # call with them, &small?(&1), which tells the parameter that type as
+  # any call does, so that references with integers here and strings
+  # there make it the union their calls would. Where the parameter is a
+  # union, the compiler is given the function that makes the value one of
+  # it and calls f (-78, union_given).
+  def told_reference?(e: AlchemJson.J, fun: AlchemJson.J, want: string): boolean do
+    params = its(fun, "Params")
+    case fn_parts(want) do
+      some({ps, _}) ->
+        tx(e, "Kind") == "funcref" and length(ps) == length(params) and Enum.all?(ps, fn p -> concrete?(p) end) and Enum.all?(params, fn q -> tx(q, "Type") == "" or truth(q, "Inferred") end) and Enum.any?(Enum.with_index(params), fn {_, i} -> shape_told?(fun, i) end)
+      none -> false
+    end
+  end
+  def told_reference(c: Ctx, e: AlchemJson.J, fun: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case ex(c, captured(e, tx(e, "Name"), length(its(fun, "Params"))), scope, whole_want(c, want), false, f) do
+      error(s) -> error(s)
+      ok({t, next}) ->
+        case {fn_parts(want), fn_parts(t)} do
+          {some({ps, _}), some({_, r})} ->
+            made = Enum.map(Enum.zip(Enum.map(its(fun, "Params"), fn q -> tx(q, "Type") end), ps), fn {held, p} -> union_given(c, held, p) end)
+            if concrete?(r) and not ("" in made) and Enum.any?(made, fn m -> not String.starts_with?(m, "=") end) do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), Enum.join([tx(e, "Name"), Enum.join(made, "\u{1D}"), r], "\u{1E}"), -78)) end
+            typed(t, next)
+          _ -> typed(t, next)
+        end
     end
   end
   def other_given?(p: string, held: string): boolean do
@@ -13524,7 +13602,7 @@ defmodule AlchemTyping do
                       none ->
                         # (&f/1 of a function of a number, given integers or
                         # floats: the function of them, number_reference.)
-                        case number_reference(c, arg, t, instantiate(param, vars, b)) do
+                        case number_reference(c, arg, t, instantiate(param, vars, b), scope, now) do
                           some(adapted) ->
                             case unify(param, adapted, vars, b) do
                               some(b1) -> ok({b1, next})
