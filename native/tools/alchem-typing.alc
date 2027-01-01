@@ -1141,7 +1141,7 @@ defmodule AlchemTyping do
   end
 
   def note_plain(c: Ctx, e: AlchemJson.J, d: Decl, index: integer, kind: string): boolean do
-    note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), written_constructor(c, d, index) <> "\u{1E}" <> kind, -2))
+    note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), made_constructor(c, d, index) <> "\u{1E}" <> kind, -2))
   end
 
   # An atom, or a tuple that starts with one, taken apart into the atom and
@@ -2567,7 +2567,7 @@ defmodule AlchemTyping do
         # integer(): that one, as switch_given has it.)
         if t == "Binary.switch" and want in ["string", "integer", "float", "boolean", "atom"] do "Kernel._switch_" <> want <> "(" <> x <> ")" else
           case plain_variant(c, want, t) do
-            some({d, index}) -> written_constructor(c, d, index) <> "(" <> x <> ")"
+            some({d, index}) -> made_constructor(c, d, index) <> "(" <> x <> ")"
             none ->
               if not same_built?(t, want) or head == "map" or deep > 3 do "" else
                 if head == "list" do
@@ -4051,7 +4051,10 @@ defmodule AlchemTyping do
     # (A list bound to a name is noted at its binding where a value of it
     # is tagged, listed_noted; one of plain values alone, x = [1, "a", 2.5],
     # is noted here as one written anywhere else is.)
-    noting = given == "" and (not Map.has_key?(scope, "bound@" <> spot(e)) or (length(items) >= 2 and untagged_listed?(Enum.map(items, fn i -> shape_of(c, i, scope, f) end))))
+    noting = given == "" and (not Map.has_key?(scope, "bound@" <> spot(e)) or (length(items) >= 2 and untagged_listed?(Enum.map(items, fn i ->
+      sh = shape_of(c, i, scope, f)
+      if sh == "" do written_shape(c, i, scope, f) else sh end
+    end))))
     values = Enum.filter(items, fn a -> not nil_literal?(a) end)
     asked = length(items) >= 2 and ((noting and null?(e, "Right")) or (given == "" and null?(e, "Tail") and (values == [] or length(values) == length(items))))
     quiet = if known != [] or not asked do known else Enum.map(items, fn i -> quietly(c, i, scope, "", f) end) end
@@ -4151,7 +4154,11 @@ defmodule AlchemTyping do
     # each a value typed again, are not asked. Each value's shape is asked
     # once.)
     if length(given) < 2 or not null?(e, "Right") do false else
-    each = if length(known) == length(given) do Enum.map(Enum.zip(given, known), fn {v, q} -> shape_given(c, v, scope, f, q) end) else Enum.map(given, fn v -> shape_of(c, v, scope, f) end) end
+    each0 = if length(known) == length(given) do Enum.map(Enum.zip(given, known), fn {v, q} -> shape_given(c, v, scope, f, q) end) else Enum.map(given, fn v -> shape_of(c, v, scope, f) end) end
+    # (A list written among them that is itself of several types,
+    # [1, "a", [2, "b"]]: a list of the program's messages, as it is typed
+    # where it stands.)
+    each = Enum.map(Enum.zip(given, each0), fn {v, sh} -> if sh == "" do written_shape(c, v, scope, f) else sh end end)
     shapes0 = Enum.uniq(each)
     # (Atoms among plain values are of the type atom, as in listed_noted;
     # values of several plain types, [-3, "hi", :ok], a union of them.)
@@ -4190,6 +4197,19 @@ defmodule AlchemTyping do
           end
       end
     end
+    end
+  end
+  # The shape of a list written out that has none as it stands, its values
+  # of several types, or lists of such: a list of the program's messages,
+  # or of lists of them. "" where a value of it has no shape.
+  def written_shape(c: Ctx, v: AlchemJson.J, scope: map[string, string], f: Flow): string do
+    items = its(v, "Args")
+    if tx(v, "Kind") != "list" or not null?(v, "Right") or items == [] do "" else
+      shapes = Enum.uniq(Enum.map(items, fn w ->
+        sh = shape_of(c, w, scope, f)
+        if sh == "" do written_shape(c, w, scope, f) else sh end
+      end))
+      if "" in shapes do "" else (if length(shapes) == 1 do "list[" <> hd(shapes) <> "]" else "list[" <> message_type() <> "]" end) end
     end
   end
   def built_listed(c: Ctx, e: AlchemJson.J, given: list[AlchemJson.J], each: list[string]): boolean do
@@ -5594,7 +5614,7 @@ defmodule AlchemTyping do
           Enum.reduce(Enum.with_index(d.variants), start, fn {v, i}, sofar ->
             case {sofar, field_types(c, u, i)} do
               {some(terms), some({_, types})} ->
-                made = written_constructor(c, d, i)
+                made = made_constructor(c, d, i)
                 if v.tag == "" do
                   if types == [plain] do some(terms ++ ["(" <> un <> " == " <> made <> "(" <> pn <> "))"]) else (if length(types) == 1 and held_alike?(c, hd(types), plain) do none else some(terms) end) end
                 else
@@ -9112,7 +9132,7 @@ defmodule AlchemTyping do
       if p == "Binary.switch" and e in ["integer", "float", "string", "boolean", "atom"] do e else
         if p != message_type() or not concrete?(e) do "" else
           case plain_variant(c, p, e) do
-            some({d, i}) -> "!" <> written_constructor(c, d, i) <> "\u{1F}" <> e
+            some({d, i}) -> "!" <> made_constructor(c, d, i) <> "\u{1F}" <> e
             none -> ""
           end
         end
@@ -12878,6 +12898,9 @@ defmodule AlchemTyping do
     # (Options written as Elixir writes them, max_children: 2, are Elixir's,
     # though each is a number, as the classic form's in brackets are.)
     if first.key == "DynamicSupervisor.start_link/1" and tx(hd(its(e, "Args")), "Op") == "keywords" do ok(List.last(entries, first)) else
+    # (IO.ANSI.format's names and texts nested to different depths: the
+    # form that takes lists of them, which flat_levelled makes of it.)
+    if first.name == "IO.ANSI.format" and elem(flat_planned(c, hd(its(e, "Args")), scope, f, true), 0) != "" do ok(ansi_lists(entries, first)) else
     if told_by_result?(first.key) do ok(result_form(c, e, entries, scope, f)) else
     if first.name == "Enum.chunk_while" do
       if Enum.any?(Enum.drop(its(e, "Args"), 2), fn a ->
@@ -12885,6 +12908,13 @@ defmodule AlchemTyping do
       end) do ok(List.last(entries, first)) else ok(first) end
     else overload_by_arguments(c, e, first, entries, scope, f) end
     end
+    end
+    end
+  end
+  def ansi_lists(entries: list[Lib], first: Lib): Lib do
+    case Enum.find(entries, fn entry -> hd(entry.params ++ [""]) == "list[list[Binary.switch]]" end) do
+      some(entry) -> entry
+      none -> first
     end
   end
   # The functions whose entries differ in what the function given gives,
@@ -13370,7 +13400,7 @@ defmodule AlchemTyping do
         error(s) -> error(s)
         ok({t, next}) -> typed(String.slice(t, 12, String.length(t) - 14), next)
       end
-    else library_plain(c, e, entry, scope, want, f) end
+    else (if entry.name == "List.flatten" and flat_messages?(c, e, scope, f) do flat_messages(c, e, scope, f) else library_plain(c, e, entry, scope, want, f) end) end
     end
     end
     end
@@ -13555,7 +13585,13 @@ defmodule AlchemTyping do
             # (An if or a case whose ways out are functions, or a function
             # given to then, whose own calls what it is given.)
             opened = if i == 0 and entry.name in ["then", "Kernel.then"] do piped_function(c, args, scope, now) else open_function(arg, param, vars, b) end
-            got0 = if opened != "" do ex(c, arg, Map.put(scope, "#invoked", ""), opened, false, now) else
+            # (List.flatten of a list written with values beside lists of
+            # them, or lists of different depths: levelled, flat_levelled.)
+            # (And IO.ANSI.format's list of names and texts, which Elixir
+            # takes nested to any depths, [[:red, "a"], "b"]: levelled so,
+            # each name and text one of the plain union.)
+            levelled = if entry.name == "List.flatten" and i == 0 do flat_levelled(c, arg, scope, now, false) else (if entry.name == "IO.ANSI.format" and i == 0 do flat_levelled(c, written_arg, scope, now, true) else (if entry.name == "Gen.one_of" and i == 0 do generators_joined(c, arg, scope, now) else "" end) end) end
+            got0 = if levelled != "" do typed(levelled, now) else if opened != "" do ex(c, arg, Map.put(scope, "#invoked", ""), opened, false, now) else
             if referenced do maybe_reference(c, written_arg, tx(written_arg, "Name"), lambda_argument(c, arg, if truthy_ref do Map.put(plain_scope, "#open-result", "") else plain_scope end, param, vars, b, now)) else
             if kind == "lambda" or kind == "capture" do lambda_argument(c, arg, dropped_scope(Map.put(scope, "#hinted", "," <> Enum.join(Map.keys(b00), ",") <> ","), param, entry.params, entry.result), param, vars, b, now) else
               chosen = chosen_reference(c, arg, param, vars, b)
@@ -13603,6 +13639,7 @@ defmodule AlchemTyping do
               end
               end
               end
+            end
             end
             end
             end
@@ -13965,6 +14002,192 @@ defmodule AlchemTyping do
     case Map.get(c.types, head) do
       some(d) -> Enum.any?(Enum.with_index(d.variants), fn {v, i} -> v.tag == "" and headed_field?(c, t, i, "list") end)
       none -> false
+    end
+  end
+  # List.flatten([1, [2, [3]]]), a list written with values at different
+  # depths, which Elixir's list holds and a list of one type does not:
+  # each value is made a list of what is at the bottom, so the list is
+  # one of lists and flatten takes it. A value as it is goes in a list of
+  # its own, [v]; a list of them stands; a deeper one, and a list written
+  # there that is levelled itself, is flattened where it stands. Plain
+  # values of several types at the bottom, [1, "a", [2, ["b"]]], are each
+  # made one of the plain union on the way. Gives the type the list is
+  # then, list[list[T]], or "" where it is not such a list: of one type
+  # and one depth already, or of values that are not plain and differ.
+  def flat_levelled(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow, named: boolean): string do
+    {made, several} = flat_planned(c, e, scope, f, named)
+    if made != "" do Enum.each(its(e, "Args"), fn v -> flat_level(c, v, scope, f, several) end) end
+    made
+  end
+  # (What it would be made, and whether each value is made one of the
+  # plain union: nothing is noted.)
+  def flat_planned(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow, named: boolean): tuple[string, boolean] do
+    items = its(e, "Args")
+    if tx(e, "Kind") != "list" or not null?(e, "Right") or length(items) < 2 do {"", false} else
+      leaves = flat_leaves(Enum.map(items, fn v -> flat_leaf(c, v, scope, f) end))
+      depths = Enum.uniq(Enum.map(Enum.filter(items, fn v -> flat_leaf(c, v, scope, f) != "[]" end), fn v -> flat_depth(c, v, scope, f) end))
+      # (named: names and texts alone, at two depths or more; each is
+      # made one of the union whether or not both are there.)
+      plain = Enum.all?(leaves, fn l -> l in ["integer", "float", "string", "boolean", "atom"] end)
+      several = if named do plain and length(depths) >= 2 and Enum.all?(leaves, fn l -> l in ["string", "atom"] end) else length(leaves) >= 2 and plain end
+      if "" in leaves or leaves == [] or (named and not several) or (length(leaves) >= 2 and not several) or (not several and length(depths) < 2) do {"", false} else
+        {"list[list[" <> (if several do "Binary.switch" else hd(leaves) end) <> "]]", several}
+      end
+    end
+  end
+  # The types at the bottom of values, each once: "" among them where one
+  # has none to give.
+  def flat_leaves(given: list[string]): list[string] do
+    Enum.uniq(Enum.flat_map(Enum.filter(given, fn l -> l != "[]" end), fn l -> if l == "" do [""] else String.split(l, "|") end end))
+  end
+  # The type at the bottom of a value given to it, several joined by |: ""
+  # where there is none to give (a value that may be nil, one of the
+  # program's messages), "[]" for an empty list, which holds none.
+  def flat_leaf(c: Ctx, v: AlchemJson.J, scope: map[string, string], f: Flow): string do
+    if empty_literal?(v) and tx(v, "Kind") == "list" do "[]" else
+      if flat_written?(v) do
+        below = flat_leaves(Enum.map(its(v, "Args"), fn w -> flat_leaf(c, w, scope, f) end))
+        if "" in below do "" else (if below == [] do "[]" else Enum.join(below, "|") end) end
+      else
+        if nil_literal?(v) do "atom" else
+          case quietly(c, v, scope, "", f) do
+            some(t) ->
+              leaf = flat_innermost(t)
+              if not concrete?(leaf) or leaf == message_type() or leaf == "Binary.switch" or String.starts_with?(leaf, "option[") or leaf == "void" do "" else leaf end
+            none -> ""
+          end
+        end
+      end
+    end
+  end
+  # A list written out, with no tail: its values are looked at one by one.
+  def flat_written?(v: AlchemJson.J): boolean do
+    tx(v, "Kind") == "list" and null?(v, "Right") and its(v, "Args") != []
+  end
+  # How many lists a value is within: 0 for one as it is.
+  def flat_depth(c: Ctx, v: AlchemJson.J, scope: map[string, string], f: Flow): integer do
+    if flat_written?(v) do
+      1 + Enum.max([0 | Enum.map(Enum.filter(its(v, "Args"), fn w -> flat_leaf(c, w, scope, f) != "[]" end), fn w -> flat_depth(c, w, scope, f) end)])
+    else
+      if nil_literal?(v) do 0 else
+        case quietly(c, v, scope, "", f) do
+          some(t) -> flat_deep(t)
+          none -> 0
+        end
+      end
+    end
+  end
+  def flat_deep(t: string): integer do
+    case list_elem(t) do
+      some(x) -> 1 + flat_deep(x)
+      none -> 0
+    end
+  end
+  # One value of the list made a list of what is at the bottom (several:
+  # each of them one of the plain union).
+  def flat_level(c: Ctx, v: AlchemJson.J, scope: map[string, string], f: Flow, several: boolean): boolean do
+    if empty_literal?(v) and tx(v, "Kind") == "list" do true else
+      if flat_written?(v) do
+        inner = Enum.filter(its(v, "Args"), fn w -> flat_leaf(c, w, scope, f) != "[]" end)
+        depths = Enum.uniq(Enum.map(inner, fn w -> flat_depth(c, w, scope, f) end))
+        if several or length(depths) >= 2 do
+          # (Levelled itself, then flattened.)
+          Enum.each(its(v, "Args"), fn w -> flat_level(c, w, scope, f, several) end)
+          present(c, v, "List.flatten")
+        else
+          # (Values as they are: the list of them stands. Lists of one
+          # depth: flattened where it stands.)
+          if depths == [0] do true else present(c, v, "List.flatten") end
+        end
+      else
+        made = if several do "Binary.Switch__tagged.__" <> flat_leaf(c, v, scope, f) <> "__1" else "" end
+        case flat_depth(c, v, scope, f) do
+          # (nil is made one of the union as it is wherever one is
+          # expected, and stands in the list of its own so.)
+          0 -> if nil_literal?(v) do flat_nil(c, v, scope, f) else present(c, v, "\u{1C}[" <> made <> "(\u{1D})]") end
+          1 -> if several do present(c, v, "\u{1C}Enum.map(\u{1D}, fn v0__ -> " <> made <> "(v0__) end)") else true end
+          _ -> if several do present(c, v, "\u{1C}Enum.map(List.flatten(\u{1D}), fn v0__ -> " <> made <> "(v0__) end)") else present(c, v, "List.flatten") end
+        end
+      end
+    end
+  end
+  # List.flatten of a list of the program's messages, one bound to a name
+  # or given by a call, whose values may be lists: taken apart as the
+  # program runs, by AlchemMessages.flat__ (-4), and a list of messages
+  # still. Each list among the messages holds values whose type is one of
+  # them too (message:#T), so a value taken out of it is one.
+  def flat_messages?(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
+    args = its(e, "Args")
+    length(args) in [1, 2] and flat_levelled_quiet?(hd(args)) and quietly(c, hd(args), scope, "", f) == some("list[" <> message_type() <> "]")
+  end
+  # (Not a list written there with values at different depths of one type:
+  # flat_levelled has it, and gives a list of that type.)
+  def flat_levelled_quiet?(arg: AlchemJson.J): boolean do
+    not flat_written?(arg)
+  end
+  def flat_messages(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case ex(c, hd(its(e, "Args")), scope, "", false, f) do
+      error(s) -> error(s)
+      ok({t, next}) ->
+        held = flat_held(c)
+        # (With a tail, a list of messages too, put after them as it is.)
+        case its(e, "Args") do
+          [_, tail] ->
+            case ex(c, tail, scope, t, false, next) do
+              error(s) -> error(s)
+              ok({tt, later}) -> if tt != t do fail(tail, "expected a list of values of several types, found " <> tt <> ": List.flatten puts its tail after the values as it is, so the tail is a list of those values") else (if (held or true) and said_ok(c, e, "AlchemMessages.flat_tail__") do typed(t, later) else typed(t, later) end) end
+            end
+          _ -> if (held or true) and said_ok(c, e, "AlchemMessages.flat__") do typed(t, next) else typed(t, next) end
+        end
+    end
+  end
+  # Each list among the messages: the type of its values noted as one of
+  # them, where it is not yet. Whether any was noted.
+  def flat_held(c: Ctx): boolean do
+    case Map.get(c.types, message_type()) do
+      some(d) ->
+        noted = Enum.map(Enum.with_index(d.variants), fn {v, i} ->
+          inner = if v.tag != "" do "" else
+            case field_types(c, message_type(), i) do
+              some({_, [only]}) ->
+                case list_elem(only) do
+                  some(x) -> x
+                  none -> ""
+                end
+              _ -> ""
+            end
+          end
+          inner != "" and inner != message_type() and concrete?(inner) and plain_variant(c, message_type(), inner) == none and note(c, Note.named("message:#" <> inner, [inner]))
+        end)
+        Enum.any?(noted, fn n -> n end)
+      none -> false
+    end
+  end
+  # Gen.one_of([Gen.integer(), Gen.boolean()]), generators of plain values
+  # of several types written in its list: each is made one of values of
+  # the plain union (Gen.map), so the one it gives makes an integer here
+  # and a boolean there. "" where they are of one type, or of others.
+  def generators_joined(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): string do
+    items = its(e, "Args")
+    if tx(e, "Kind") != "list" or not null?(e, "Right") or length(items) < 2 do "" else
+      made = Enum.map(items, fn v ->
+        case quietly(c, v, scope, "", f) do
+          some(t) ->
+            {head, parts} = split(t)
+            if head == "generator" and length(parts) == 1 and hd(parts) in ["integer", "float", "string", "boolean", "atom"] do hd(parts) else "" end
+          none -> ""
+        end
+      end)
+      if "" in made or length(Enum.uniq(made)) < 2 do "" else
+        Enum.each(Enum.zip(items, made), fn {v, t} -> present(c, v, "\u{1C}Gen.map(\u{1D}, fn v0__ -> Binary.Switch__tagged.__" <> t <> "__1(v0__) end)") end)
+        "list[generator[Binary.switch]]"
+      end
+    end
+  end
+  def flat_nil(c: Ctx, v: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
+    case ex(c, v, scope, "Binary.switch", false, f) do
+      ok(_) -> present(c, v, "Kernel._listed")
+      error(_) -> false
     end
   end
   def flat_innermost(t: string): string do
@@ -17656,7 +17879,9 @@ defmodule AlchemTyping do
         if typ == "Binary.switch" and n in ["is_integer", "is_float", "is_binary", "is_bitstring", "is_boolean", "is_atom", "is_number", "is_nil"] and said_ok(c, e, "Kernel._switch_" <> n) do typed("boolean", f1) else
         # (A test of how a value is built, where none the union holds is
         # built so: false, unbuilt?.)
-        if mixed and n in ["is_function", "is_pid", "is_port"] and unbuilt?(c, typ) and note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "false", -10)) do typed("boolean", f1) else
+        # (The plain union holds an integer, a float, a text, a boolean or
+        # an atom: it is no list, map or tuple either.)
+        if ((typ == "Binary.switch" and n in ["is_list", "is_map", "is_tuple", "is_function", "is_pid", "is_port", "is_struct", "is_exception"]) or (mixed and n in ["is_function", "is_pid", "is_port"] and unbuilt?(c, typ))) and note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "false", -10)) do typed("boolean", f1) else
         # (A message of the program: tested by its variant where the value is,
         # AlchemMessages' TEST__, which AlchemTagged.messages_tested writes
         # for these tests.)
@@ -21664,6 +21889,15 @@ defmodule AlchemTyping do
   # where it is another of one tag (a message's, tag_altK).
   def given_tag(v: Variant): string do
     if v.tag == "" do v.name else (if String.starts_with?(v.name, v.tag <> "_alt") do v.name else v.tag end) end
+  end
+  # What makes a value one of a union: the variant's constructor, and for
+  # one of the plain union made a message of the program, the function
+  # that makes it the message of what it holds (an integer the variant of
+  # integers, AlchemTagged.messages_switched), so a test of its type and a
+  # clause for it find it as they find one given plainly.
+  def made_constructor(c: Ctx, d: Decl, index: integer): string do
+    written = written_constructor(c, d, index)
+    if String.ends_with?(written, "Message__tagged." <> AlchemTagged.variant_name("__Binary_switch", 1)) do "AlchemMessages.of_switch__" else written end
   end
   def written_constructor(c: Ctx, d: Decl, index: integer): string do
     chosen = Enum.at(d.variants, index, %Variant{name: "", fields: []})
