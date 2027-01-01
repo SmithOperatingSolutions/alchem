@@ -1114,18 +1114,18 @@ def verify(compiler, part=None):
             # A script's place is the file's own, on its first line too,
             # where its statements are read as a module's main: with no
             # module, and after the modules of one.
-            cases = [('script_first', 'x = [1, [2]]\nIO.inspect(x)\n', 'm.exs:1:9: expected integer, found list[integer]'),
-                     ('script_later', 'IO.puts("a")\nx = [1, [2]]\n', 'm.exs:2:9: expected integer, found list[integer]'),
-                     ('script_tail', 'defmodule M do\n  def f, do: 1\nend\nx = [1, [2]]\nIO.inspect(x)\n', 'm.exs:4:9: expected integer, found list[integer]')]
+            cases = [('script_first', 'x = [1, fn -> 2 end]\nIO.inspect(x)\n', 'm.exs:1:9: expected integer, found fn[integer]'),
+                     ('script_later', 'IO.puts("a")\nx = [1, fn -> 2 end]\n', 'm.exs:2:9: expected integer, found fn[integer]'),
+                     ('script_tail', 'defmodule M do\n  def f, do: 1\nend\nx = [1, fn -> 2 end]\nIO.inspect(x)\n', 'm.exs:4:9: expected integer, found fn[integer]')]
             # (And with statements before a module, of one line or of
             # several, between two modules, and in a module that stands
             # after statements: each on the line it is written on.)
             before = 'defmodule M do\n  def f, do: 1\nend\n'
-            cases += [('script_before', 'IO.puts("a")\nx = [1, [2]]\n' + before + 'IO.inspect(x)\n', 'm.exs:2:9: expected integer, found list[integer]'),
-                      ('script_before_lines', 'y = [0,\n  0]\nx = [1, [2]]\n' + before + 'IO.inspect({x, y})\n', 'm.exs:3:9: expected integer, found list[integer]'),
-                      ('script_after_lines', 'y = [0,\n  0]\nIO.inspect(y)\n' + before + 'x = [1, [2]]\nIO.inspect(x)\n', 'm.exs:7:9: expected integer, found list[integer]'),
-                      ('script_between', before + 'IO.inspect(M.f())\ndefmodule N do\n  def g, do: 2\nend\nx = [1, [2]]\nIO.inspect(x)\n', 'm.exs:8:9: expected integer, found list[integer]'),
-                      ('script_module_after', 'y = [0,\n  0]\nIO.inspect(y)\ndefmodule M do\n  def f, do: [1, [2]]\nend\nIO.inspect(M.f())\n', 'm.exs:5:18: expected integer, found list[integer]')]
+            cases += [('script_before', 'IO.puts("a")\nx = [1, fn -> 2 end]\n' + before + 'IO.inspect(x)\n', 'm.exs:2:9: expected integer, found fn[integer]'),
+                      ('script_before_lines', 'y = [0,\n  0]\nx = [1, fn -> 2 end]\n' + before + 'IO.inspect({x, y})\n', 'm.exs:3:9: expected integer, found fn[integer]'),
+                      ('script_after_lines', 'y = [0,\n  0]\nIO.inspect(y)\n' + before + 'x = [1, fn -> 2 end]\nIO.inspect(x)\n', 'm.exs:7:9: expected integer, found fn[integer]'),
+                      ('script_between', before + 'IO.inspect(M.f())\ndefmodule N do\n  def g, do: 2\nend\nx = [1, fn -> 2 end]\nIO.inspect(x)\n', 'm.exs:8:9: expected integer, found fn[integer]'),
+                      ('script_module_after', 'y = [0,\n  0]\nIO.inspect(y)\ndefmodule M do\n  def f, do: [1, fn -> 2 end]\nend\nIO.inspect(M.f())\n', 'm.exs:5:18: expected integer, found fn[integer]')]
             for name, source, said in cases:
                 work = base / 'work' / name
                 work.mkdir(parents=True)
@@ -1259,11 +1259,13 @@ def verify(compiler, part=None):
                      ('flatten_stream', 'List.flatten(Stream.map([[1]], fn d -> d end))', 'argument type mismatch for List.flatten: expected list[list[a]], found stream[list[integer]]: Enum.to_list makes a list of it'),
                      # List.flatten takes out every level of lists, as
                      # Elixir's does, of a list of one type: lists nested
-                     # to different depths, and nil beside lists (of which
-                     # Elixir's keeps nil and takes out the lists), are
-                     # refused with why, as is a tail of another type.
-                     ('flatten_mixed', 'List.flatten([1, [2, [3]]])', "m.alc:3:37: expected integer, found list[integer]: a list holds values of one type, so List.flatten is given lists nested to one depth, not values beside lists of them as Elixir's may be"),
-                     ('flatten_shallow', 'List.flatten([[[1]], [2]])', "m.alc:3:38: expected list[integer], found integer: a list holds values of one type, so List.flatten is given lists nested to one depth, not values beside lists of them as Elixir's may be"),
+                     # to different depths (a list of values of several
+                     # types, whose lists it does not take apart), and nil
+                     # beside lists (of which Elixir's keeps nil and takes
+                     # out the lists), are refused with why, as is a tail
+                     # of another type.
+                     ('flatten_mixed', 'List.flatten([1, [2, [3]]])', "m.alc:3:29: List.flatten of a list of values of several types, whose values may be lists: Elixir's takes the values out of those lists too, which Alchem's does not; make each value a list first (a case of what it may be) and flatten that"),
+                     ('flatten_shallow', 'List.flatten([[[1]], [2]])', "m.alc:3:29: List.flatten of a list of values of several types, whose values may be lists: Elixir's takes the values out of those lists too, which Alchem's does not; make each value a list first (a case of what it may be) and flatten that"),
                      ('flatten_nil', 'List.flatten([nil, [1]])', "m.alc:3:29: List.flatten of lists that hold nil beside lists, list[option[list[integer]]]: Elixir's keeps each nil and takes the values out of the lists beside it, which Alchem's does not; write [] where nil stands"),
                      ('flatten_tail', 'List.flatten([[1]], [[2]])', 'm.alc:3:37: expected integer, found list[integer]: List.flatten puts its tail after the values as it is, so the tail is a list of those values'),
                      ('zip_stream', 'List.zip(Stream.map([[1]], fn d -> d end))', 'argument type mismatch for List.zip: expected list[list[a]], found stream[list[integer]]: Enum.to_list makes a list of it'),
@@ -2377,9 +2379,9 @@ def verify(compiler, part=None):
             written('t_test.alc', 'defmodule TTest do\n  test "adds" do\n    assert 1 + 1 == 2\n  end\nend\n')
             tested = ran(['test', 't_test.alc'])
             assert tested[0] == 0 and '1 test, 0 failures' in tested[1], tested
-            written('e.alc', 'defmodule E do\n  def main do\n    x = [1, [2]]\n    IO.inspect(x)\n  end\nend\n')
+            written('e.alc', 'defmodule E do\n  def main do\n    x = [1, fn -> 2 end]\n    IO.inspect(x)\n  end\nend\n')
             refused = ran(['run', 'e.alc'])
-            assert refused[0] != 0 and 'e.alc:3:13: expected integer, found list[integer]' in refused[1] + refused[2], refused
+            assert refused[0] != 0 and 'e.alc:3:13: expected integer, found fn[integer]' in refused[1] + refused[2], refused
             written('f.alc', 'defmodule F do\n  def main do\n    IO.puts("a")\n    {:ok, v} = {:error, 1}\n    IO.inspect(v)\n  end\nend\n')
             failed = ran(['run', 'f.alc'])
             assert failed[0] != 0 and failed[1] == 'a\n' and 'f.alc:4:5: no match of right hand side value' in failed[2] and 'at F.main (f.alc:4)' in failed[2], failed
