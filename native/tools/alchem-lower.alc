@@ -364,8 +364,35 @@ defmodule AlchemLower do
         named = if present?(pattern) and tx(pattern, "Kind") == "name" do tx(pattern, "Name") else (if present?(pattern) do "" else tx(p, "Name") end) end
         (present?(pattern) and tx(pattern, "Kind") in ["list", "map", "tuple"]) or (named != "" and type_tested?(g(clause, "Guard"), named))
       end)
-      length(kinds) >= 2 and built
+      # (Or literals of one kind and a test of another type, def f(:a)
+      # and def f(n) when is_integer(n), or a list, a map or a tuple
+      # written for it: several types as well.)
+      other = length(kinds) == 1 and Enum.any?(Enum.zip(group, params), fn {clause, p} ->
+        pattern = g(p, "Pattern")
+        named = if present?(pattern) and tx(pattern, "Kind") == "name" do tx(pattern, "Name") else (if present?(pattern) do "" else tx(p, "Name") end) end
+        (present?(pattern) and tx(pattern, "Kind") in ["list", "map", "tuple"]) or (named != "" and tested_other?(g(clause, "Guard"), named, hd(kinds)))
+      end)
+      (length(kinds) >= 2 and built) or other
     end
+    end
+  end
+  # A guard that tests a name for a type no literal of the kind is:
+  # is_integer(n) beside a clause for :a.
+  def tested_other?(guard: AlchemJson.J, name: string, kind: string): boolean do
+    case tx(guard, "Kind") do
+      "call" ->
+        args = its(guard, "Args")
+        same = case kind do
+          "atom" -> ["is_atom", "is_boolean", "is_nil"]
+          "boolean" -> ["is_atom", "is_boolean"]
+          "integer" -> ["is_integer", "is_number"]
+          "float" -> ["is_float", "is_number"]
+          "string" -> ["is_binary", "is_bitstring"]
+          _ -> []
+        end
+        tx(guard, "Name") in ["is_integer", "is_float", "is_number", "is_binary", "is_bitstring", "is_atom", "is_boolean", "is_list", "is_map", "is_tuple"] and not (tx(guard, "Name") in same) and length(args) == 1 and tx(hd(args), "Kind") == "name" and tx(hd(args), "Name") == name
+      "binary" -> tested_other?(g(guard, "Left"), name, kind) or tested_other?(g(guard, "Right"), name, kind)
+      _ -> false
     end
   end
   def type_tested?(guard: AlchemJson.J, name: string): boolean do
