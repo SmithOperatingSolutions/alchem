@@ -21,6 +21,16 @@ defmodule KeywordAtoms do
     receive do
       {:end, n} -> IO.inspect({:end, n})
     end
+    # An arm that begins with one, of a receive and of a case.
+    send(self(), :after)
+    receive do
+      :after -> IO.puts("after")
+    end
+    word = List.last([:do, :end])
+    case word do
+      :end -> IO.puts("the end")
+      _ -> IO.puts("not the end")
+    end
     # Among values of several types.
     row = [1, "a", [2, ["b"]]]
     IO.inspect(List.flatten(row, [:end]))
