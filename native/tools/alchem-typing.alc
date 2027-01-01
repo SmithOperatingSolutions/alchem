@@ -4051,7 +4051,7 @@ defmodule AlchemTyping do
     # (A list bound to a name is noted at its binding where a value of it
     # is tagged, listed_noted; one of plain values alone, x = [1, "a", 2.5],
     # is noted here as one written anywhere else is.)
-    noting = given == "" and (not Map.has_key?(scope, "bound@" <> spot(e)) or (length(items) >= 2 and plainly_listed?(Enum.map(items, fn i -> shape_of(c, i, scope, f) end))))
+    noting = given == "" and (not Map.has_key?(scope, "bound@" <> spot(e)) or (length(items) >= 2 and untagged_listed?(Enum.map(items, fn i -> shape_of(c, i, scope, f) end))))
     values = Enum.filter(items, fn a -> not nil_literal?(a) end)
     asked = length(items) >= 2 and ((noting and null?(e, "Right")) or (given == "" and null?(e, "Tail") and (values == [] or length(values) == length(items))))
     quiet = if known != [] or not asked do known else Enum.map(items, fn i -> quietly(c, i, scope, "", f) end) end
@@ -4062,6 +4062,11 @@ defmodule AlchemTyping do
   # Whether a list's shapes are plain ones alone, an atom written among
   # numbers, strings or booleans being of the type atom (listed_noted): no
   # tagged value among them.
+  # (Or with lists, tuples and maps among them, x = [1, "a", [2]]: no
+  # value of them tagged.)
+  def untagged_listed?(shapes: list[string]): boolean do
+    plainly_listed?(shapes) or not Enum.any?(shapes, fn sh -> sh == "" or tag_shape?(sh) end)
+  end
   def plainly_listed?(shapes: list[string]): boolean do
     plain = Enum.any?(shapes, fn sh -> sh in ["integer", "float", "string", "boolean"] end)
     plain and Enum.all?(shapes, fn sh -> sh in ["integer", "float", "string", "boolean", "atom", "nil"] or (String.starts_with?(sh, ":") and not String.contains?(sh, "{")) end)
@@ -4174,12 +4179,34 @@ defmodule AlchemTyping do
           # values, as a function's result of them is, told apart by the
           # tests and the patterns that take them.)
           if all_plain do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "value\u{1F}list\u{1F}=list[Binary.switch]", -54)) else
-          if Enum.filter(shapes, fn shape -> tag_shape?(shape) end) == [] do false else
+          # (Lists, tuples and maps among plain values, or of different
+          # types, [1, "a", [2]], and no value tagged: a list of the
+          # program's messages, the union whose values type tests and
+          # clauses tell apart, each value's shape one of them as one a
+          # call gives is, told_given.)
+          if Enum.filter(shapes, fn shape -> tag_shape?(shape) end) == [] do built_listed(c, e, given, each) else
             note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "value\u{1F}list\u{1F}\u{1E}" <> Enum.join(shapes, " | "), -54))
           end
           end
       end
     end
+    end
+  end
+  def built_listed(c: Ctx, e: AlchemJson.J, given: list[AlchemJson.J], each: list[string]): boolean do
+    types = Enum.map(each, fn sh -> if sh == "nil" do "atom" else sh end end)
+    # (Values of one type among nils, [nil, %{a: 1}]: ones that may be
+    # nil, nil_listed, as [1, nil, 3] is.)
+    beside = Enum.uniq(Enum.flat_map(Enum.zip(given, types), fn {v, t} -> if nil_literal?(v) do [] else [t] end end))
+    # (Of plain values, lists, tuples, maps and structs: a generator or a
+    # function beside another is no value a type test tells apart, and
+    # is refused where it stands as before.)
+    data = Enum.all?(types, fn t -> t in ["integer", "float", "string", "boolean", "atom"] or built_shape?(c, t) end)
+    if not data or length(beside) < 2 or Enum.sort(beside) == ["float", "integer"] or not Enum.all?(types, fn t -> concrete?(t) end) do false else
+      Enum.each(Enum.zip(given, types), fn {v, t} ->
+        {shape, held} = message_shape(v, t)
+        note(c, Note.named(sent_key(c, shape, held), held))
+      end)
+      note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "value\u{1F}list\u{1F}=list[" <> message_type() <> "]", -54))
     end
   end
   def list_typed?(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
@@ -13919,7 +13946,7 @@ defmodule AlchemTyping do
         # must be no list, required.)
         if i == 0 and tvar?(inner) and list_elem(t) != some(inner) do note(c, Note.flattens(c.current, inner)) end
         if i == 0 and String.starts_with?(inner, "option[list[") do error(at(arg, "List.flatten of lists that hold nil beside lists, " <> t <> ": Elixir's keeps each nil and takes the values out of the lists beside it, which Alchem's does not; write [] where nil stands")) else
-          if i == 0 and list_held?(c, inner) do error(at(arg, "List.flatten of " <> t <> ", whose values may be lists: Elixir's takes the values out of those lists too, which Alchem's does not; make each value a list first (a case of what it may be) and flatten that")) else got end
+          if i == 0 and list_held?(c, inner) do error(at(arg, "List.flatten of " <> (if t == "list[" <> message_type() <> "]" do "a list of values of several types" else t end) <> ", whose values may be lists: Elixir's takes the values out of those lists too, which Alchem's does not; make each value a list first (a case of what it may be) and flatten that")) else got end
         end
       error({"found", said}) ->
         case Regex.run(~r/^(\d+:\d+: expected (.+), found (.+))$/, said) do
