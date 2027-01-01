@@ -1,0 +1,94 @@
+defmodule FlatMixesTest do
+  @moduletag area: "lists"
+
+  def kind(x) when is_integer(x), do: :integer
+  def kind(x) when is_binary(x), do: :string
+  def kind(x) when is_atom(x), do: :atom
+  def kind(x) when is_list(x), do: :list
+  def kind(_), do: :other
+
+  def rows(header, rows), do: List.flatten([header, rows, "end"])
+
+  test "values of one type written at different depths" do
+    assert List.flatten([1, [2, [3]]]) == [1, 2, 3]
+    assert List.flatten([[[1]], [2]]) == [1, 2]
+    assert List.flatten([[1, [2]], [3]]) == [1, 2, 3]
+    assert List.flatten([1, [], [2]]) == [1, 2]
+    assert List.flatten([{1, "a"}, [{2, "b"}]]) == [{1, "a"}, {2, "b"}]
+  end
+
+  test "names among them, at their own depths" do
+    deep = [[1], [2, 3]]
+    xs = [4, 5]
+    assert List.flatten([0, xs, deep]) == [0, 4, 5, 1, 2, 3]
+    assert List.flatten([xs, 6]) == [4, 5, 6]
+    assert rows("h", ["a", "b"]) == ["h", "a", "b", "end"]
+    assert Enum.sum(List.flatten([0, xs, deep])) == 15
+    assert Enum.join(List.flatten(["a", ["b", ["c"]]]), "-") == "a-b-c"
+  end
+
+  test "values of several types at different depths" do
+    assert inspect(List.flatten([1, "a", [2, ["b"]]])) == "[1, \"a\", 2, \"b\"]"
+    assert inspect(List.flatten([1, [nil, 2]])) == "[1, nil, 2]"
+    assert inspect(List.flatten([nil, [1, [2]]])) == "[nil, 1, 2]"
+    assert Enum.map(List.flatten([1, ["a", [:b]]]), fn v -> kind(v) end) == [:integer, :string, :atom]
+  end
+
+  test "a list of several types bound to a name" do
+    x = [1, [2, [3]]]
+    assert inspect(List.flatten(x)) == "[1, 2, 3]"
+    assert length(List.flatten(x)) == 3
+    y = [1, "a", [2, 3]]
+    assert inspect(List.flatten(y)) == "[1, \"a\", 2, 3]"
+    assert inspect(Enum.filter(List.flatten(y), &is_binary/1)) == "[\"a\"]"
+    assert Enum.count(List.flatten(y), &is_integer/1) == 3
+    z = [[1], ["a"], 3]
+    assert inspect(List.flatten(z)) == "[1, \"a\", 3]"
+  end
+
+  test "a list of several types written inside another" do
+    assert inspect([1, "a", [2, "b"]]) == "[1, \"a\", [2, \"b\"]]"
+    assert inspect([1, [2, "b"], [[3, :c]]]) == "[1, [2, \"b\"], [[3, :c]]]"
+    n = [1, "a", [2, ["b"]]]
+    assert inspect(List.flatten(n)) == "[1, \"a\", 2, \"b\"]"
+    assert inspect(Enum.filter(n, &is_list/1)) == "[[2, [\"b\"]]]"
+    w = [1, [2, "b"], [[3, :c]]]
+    assert inspect(List.flatten(w)) == "[1, 2, \"b\", 3, :c]"
+    assert Enum.map(List.flatten(w), fn v -> kind(v) end) == [:integer, :integer, :string, :integer, :atom]
+  end
+
+  test "tuples and maps stand whole among the values taken out" do
+    t = [[1, [2.5]], {1, 2}, [[{3, 4}]], %{a: [1]}]
+    assert inspect(List.flatten(t)) == "[1, 2.5, {1, 2}, {3, 4}, %{a: [1]}]"
+  end
+
+  test "with a tail, put after the values as it is" do
+    x = [1, [2]]
+    y = [1, "a", [2, 3]]
+    assert List.flatten([1, [2, [3]]], [4]) == [1, 2, 3, 4]
+    assert inspect(List.flatten(x, [3])) == "[1, 2, 3]"
+    assert inspect(List.flatten(y, ["z", 9])) == "[1, \"a\", 2, 3, \"z\", 9]"
+    assert inspect(List.flatten([1, ["a", [2]]], ["z"])) == "[1, \"a\", 2, \"z\"]"
+    assert inspect(List.flatten(y, x)) == "[1, \"a\", 2, 3, 1, [2]]"
+  end
+
+  test "a string is iodata" do
+    assert IO.iodata_to_binary("abc") == "abc"
+    assert IO.iodata_length("abc") == 3
+    assert IO.iodata_to_binary(["a", "b"]) == "ab"
+    assert IO.iodata_length(["a", "bc"]) == 3
+  end
+
+  test "a function of clauses told plain values and built ones" do
+    assert Enum.map([1, "a", :b], fn v -> kind(v) end) == [:integer, :string, :atom]
+    assert Enum.map([1, [2, "b"], {3, 4}], fn v -> kind(v) end) == [:integer, :list, :other]
+  end
+
+  test "names and texts nested for IO.ANSI.format" do
+    name = "n"
+    assert IO.iodata_to_binary(IO.ANSI.format([[:red, "a"], "b"], true)) == "\e[31mab\e[0m"
+    assert IO.iodata_to_binary(IO.ANSI.format([:bright, [:red, "a", [:underline, name]], "b"], true)) == "\e[1m\e[31ma\e[4mnb\e[0m"
+    assert IO.iodata_to_binary(IO.ANSI.format(["x", [:green, name]], false)) == "xn"
+    assert IO.iodata_to_binary(IO.ANSI.format(["plain", ["er", ["est"]]], true)) == "plainerest"
+  end
+end
