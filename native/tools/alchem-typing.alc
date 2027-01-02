@@ -11291,10 +11291,39 @@ defmodule AlchemTyping do
           wanted_type = hd(found_pair)
           if told != [] do %Flow{f | infer: hd(told)} else
           if mixed and ending and not nil_within?(s0) do %Flow{f | infer: "Binary.switch"} else
+          # (A list, a tuple or a map in one arm and a value of another type
+          # in the next, [1] and :none: of the program's messages, each
+          # arm's value one of them, as a list of such values is.)
+          if ending and not nil_within?(s0) and length(found_pair) == 2 and arms_built(c, s0, hd(found_pair), List.last(found_pair, "")) do %Flow{f | infer: message_type()} else
             if nil_end and length(found_pair) == 2 and List.last(found_pair, "") == "atom" and concrete?(wanted_type) and wanted_type != "atom" and not String.starts_with?(wanted_type, "option[") do %Flow{f | infer: "option[" <> wanted_type <> "]"} else nil_first(s0, elem(stop, 1), found_pair, f) end
           end
           end
+          end
       end
+    end
+  end
+  # Two arms' types, one of them a list, a tuple, a map or a struct and
+  # the other a plain value or another such: each noted a shape of the
+  # program's messages, and each atom an arm ends with one of its own.
+  def arms_built(c: Ctx, s0: AlchemJson.J, wanted: string, found: string): boolean do
+    data = fn(t: string): boolean do t in ["integer", "float", "string", "boolean", "atom"] or built_shape?(c, t) end
+    # (Not where an arm ends in a tuple written with its tag, {:q, n, 1}:
+    # such arms are shapes of their own, typed as they were.)
+    tagged = Enum.any?(arm_tails(s0), fn v -> tx(v, "Kind") == "tuple" and atom_written(hd(its(v, "Args") ++ [nojson()])) != "" end)
+    # (Nor two types Enum takes, a range beside a list, a list beside a
+    # map: Elixir's Enum takes either, which a function of one does not.)
+    counted = fn(t: string): boolean do elem(split(t), 0) in ["list", "map", "Range", "MapSet", "stream"] end
+    if (counted.(wanted) and counted.(found)) or tagged or wanted == found or not concrete?(wanted) or not concrete?(found) or not data.(wanted) or not data.(found) or not (built_shape?(c, wanted) or built_shape?(c, found)) do false else
+      atoms = Enum.filter(arm_tails(s0), fn v -> tx(v, "Kind") == "literal" and atom_written(v) != "" and not nil_literal?(v) and not String.starts_with?(atom_written(v), "Elixir.") end)
+      Enum.each(atoms, fn v ->
+        {shape, held} = message_shape(v, "atom")
+        note(c, Note.named(sent_key(c, shape, held), held))
+      end)
+      Enum.each(Enum.filter([wanted, found], fn t -> t != "atom" or atoms == [] end), fn t ->
+        {shape, held} = message_shape(nojson(), t)
+        note(c, Note.named(sent_key(c, shape, held), held))
+      end)
+      true
     end
   end
   # An arm that ends in a value that may be nil, taken by the trial as the
@@ -11388,11 +11417,16 @@ defmodule AlchemTyping do
           # (nil first and a value after it: the atom expected is nil's.)
           nil_led = hd(found_pair) == "atom" and nil_literal?(hd(arm_tails(inner) ++ [nojson()])) and not Enum.any?(arm_tails(inner), fn t -> written_kind(t) in ["atom", "boolean"] end)
           if mixed and not nil_led and not (List.last(found_pair, "") == "atom" and nil_within?(e)) do "Binary.switch" else
+          # (A list, a tuple or a map in one arm and a value of another
+          # type in the next: of the program's messages, arms_built.)
+          ending = Enum.any?(arm_tails(inner), fn t -> String.starts_with?(said, spot(t) <> ":") end)
+          if ending and length(wanted_at) == 2 and length(found_pair) == 2 and not nil_within?(e) and arms_built(c, inner, hd(found_pair), List.last(found_pair, "")) do message_type() else
           headed = nil_headed(e, kind, wanted_at, found_pair)
           if headed != "" do headed else
           if not String.ends_with?(said, ", found atom") or length(wanted_at) != 2 or not nil_within?(e) or kind != "bind" do want else
             t = String.replace_suffix(List.last(wanted_at, ""), ", found atom", "")
             if concrete?(t) and t != "atom" and not String.starts_with?(t, "option[") do "option[" <> t <> "]" else want end
+          end
           end
           end
           end
@@ -13405,7 +13439,7 @@ defmodule AlchemTyping do
         error(s) -> error(s)
         ok({t, next}) -> typed(String.slice(t, 12, String.length(t) - 14), next)
       end
-    else (if entry.name == "List.flatten" and flat_messages?(c, e, scope, f) do flat_messages(c, e, scope, f) else library_plain(c, e, entry, scope, want, f) end) end
+    else (if entry.name == "List.flatten" and flat_messages?(c, e, scope, f) do flat_messages(c, e, scope, f) else (if entry.name == "List.flatten" and flat_nils_of(c, e, scope, f) != "" do flat_nils(c, e, scope, f) else library_plain(c, e, entry, scope, want, f) end) end) end
     end
     end
     end
@@ -14187,6 +14221,38 @@ defmodule AlchemTyping do
         Enum.each(Enum.zip(items, made), fn {v, t} -> present(c, v, "\u{1C}Gen.map(\u{1D}, fn v0__ -> Binary.Switch__tagged.__" <> t <> "__1(v0__) end)") end)
         "list[generator[Binary.switch]]"
       end
+    end
+  end
+  # List.flatten of lists that hold nil beside lists of values that are
+  # no lists, list[option[list[T]]]: Elixir's keeps each nil and takes
+  # the values out of the lists, a list of values that may be nil, which
+  # Kernel._flat_nils gives (-4). The type of those values, or "".
+  def flat_nils_of(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): string do
+    args = its(e, "Args")
+    if not (length(args) in [1, 2]) or flat_written?(hd(args)) do "" else
+      case quietly(c, hd(args), scope, "", f) do
+        some(t) ->
+          case Regex.run(~r/^list\[option\[list\[(.+)\]\]\]$/, t) do
+            some([_, inner]) -> if String.starts_with?(inner, "list[") or String.starts_with?(inner, "option[") or not concrete?(inner) do "" else inner end
+            _ -> ""
+          end
+        none -> ""
+      end
+    end
+  end
+  def flat_nils(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    made = "list[option[" <> flat_nils_of(c, e, scope, f) <> "]]"
+    case ex(c, hd(its(e, "Args")), scope, "", false, f) do
+      error(s) -> error(s)
+      ok({_, next}) ->
+        case its(e, "Args") do
+          [_, tail] ->
+            case ex(c, tail, scope, made, false, next) do
+              error(s) -> error(s)
+              ok({tt, later}) -> if tt != made do fail(tail, "expected " <> made <> ", found " <> tt <> ": List.flatten puts its tail after the values as it is, so the tail is a list of those values") else (if said_ok(c, e, "Kernel._flat_nils_tail") do typed(made, later) else typed(made, later) end) end
+            end
+          _ -> if said_ok(c, e, "Kernel._flat_nils") do typed(made, next) else typed(made, next) end
+        end
     end
   end
   def flat_nil(c: Ctx, v: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
@@ -16609,7 +16675,12 @@ defmodule AlchemTyping do
     kinds = Enum.uniq(Enum.flat_map(arms, fn {pattern, _} -> pattern_kind(pattern) end))
     # (Or tuples of different sizes, {_} and {_, _}.)
     sizes = Enum.uniq(Enum.flat_map(arms, fn {pattern, _} -> if pattern_kind(pattern) == ["tuple"] do [length(its(pattern, "Children"))] else [] end end))
-    tested or length(kinds) >= 2 or length(sizes) >= 2 or compared_told?(fun, i)
+    # (Or a literal in one and any value, unnamed, in another, def f(:a)
+    # and def f(_): the second takes what the first does not, of any
+    # type.)
+    literal = Enum.any?(arms, fn {pattern, _} -> tx(pattern, "Kind") == "literal" and not nil_literal?(pattern) end)
+    unnamed = Enum.any?(arms, fn {pattern, guard} -> AlchemJson.null?(guard) and (tx(pattern, "Kind") == "wildcard" or (tx(pattern, "Kind") == "name" and String.starts_with?(tx(pattern, "Name"), "_"))) end)
+    tested or length(kinds) >= 2 or length(sizes) >= 2 or compared_told?(fun, i) or (literal and unnamed)
   end
   # Or a clause compares it, == or !=, with a parameter its guard tests:
   # def same(x, y) when is_map(x) and x == y. What is compared with a value
@@ -22011,12 +22082,16 @@ defmodule AlchemTyping do
     {first, made} = walked(t, program, none_named, false, false)
     learned = learned_names(made, none_named)
     settled = map_size(learned) == 0 and not (elem(first, 0) == "found" and String.contains?(elem(first, 1), "cannot infer"))
-    known0 = if settled do learned else gathered(t, program, learned, 24) end
+    known00 = if settled do learned else gathered(t, program, learned, 24) end
     # (Of a program that has nothing to learn the first walk is the last,
     # but for its empty values, which the walks after it look for: empties.)
-    {again0, notes0} = if settled do
+    {again00, notes00} = if settled do
       if empty_noted(first) == [] do {first, made} else walked(t, program, Map.put(none_named, "empties", none_strings()), false, false) end
-    else walked(t, program, known0, false, false) end
+    else walked(t, program, known00, false, false) end
+    # (A walk that ends refused and has noted shapes of the program's
+    # messages no walk knew, the values of arms that a walk which learns
+    # does not reach, arms_built: walked again knowing them.)
+    {known0, again0, notes0} = if settled do {known00, again00, notes00} else relearned(t, program, known00, again00, notes00, 6) end
     # A program that sends nothing, as one whose process only waits: its
     # messages are of one shape no send makes, so each arm of a receive
     # takes none, and the walks are made again knowing it.
@@ -22049,6 +22124,15 @@ defmodule AlchemTyping do
     end) ++ imported_notes(program, notes) ++ probe_noted(program, known) ++ unions_settled(program, known, settled_shapes(shapes_noted(program, known, elem(t.ends, 2)), empty_noted(again), known), items_noted(program, known)) ++ heads_noted(program, known) ++ empty_noted(again)}
   end
 
+  def relearned(t: Tables, program: AlchemJson.J, known: map[string, list[string]], again: tuple[string, string], notes: list[Note], left: integer): tuple[map[string, list[string]], tuple[string, string], list[Note]] do
+    more = learned_names(notes, known)
+    fresh = Enum.any?(Map.keys(more), fn k -> String.starts_with?(k, "message:") and not Map.has_key?(known, k) end)
+    if left < 1 or elem(again, 0) != "found" or not fresh do {known, again, notes} else
+      next = gathered(t, program, more, 24)
+      {walk, made} = walked(t, program, next, false, false)
+      relearned(t, program, next, walk, made, left - 1)
+    end
+  end
   # Whether a function was refused for want of a call that gives it a type,
   # and one walked after it for something that is no want of a type.
   def caller_wrong?(first: string, other: tuple[string, string]): boolean do
