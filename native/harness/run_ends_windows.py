@@ -218,7 +218,18 @@ def case(base, alchem, act, arguments, mode, how, inputs=None):
             # it is named ready: two test files run at once, -jobs 2, wrote
             # to one, and their numbers written over each other, 10236 and
             # 264 as 26436, are no process's.)
-            held = (at / 'ready').read_text()
+            # (Read again where Windows refuses it: a second program, at
+            # that moment putting its own file in its place, has it held.)
+            read = []
+
+            def reads():
+                try:
+                    read.append((at / 'ready').read_text())
+                except PermissionError:
+                    return False
+                return True
+            until(reads, 10, said)
+            held = read[-1]
             assert held.isdigit() and int(held) in started, (told, 'ready holds', held, started)
         if how == 'TerminateProcess':
             process.kill()
