@@ -1260,10 +1260,12 @@ def verify(compiler, part=None):
                      # List.flatten takes out every level of lists, as
                      # Elixir's does, lists nested to different depths
                      # among them (tests/fixtures/flat_mixes_test.alc):
-                     # of a list not written there, nil beside lists (of
-                     # which Elixir's keeps nil and takes out the lists)
-                     # is refused with why, as is a tail of another type.
-                     ('flatten_nil', 'List.flatten(Enum.reverse([nil, [1]]))', "m.alc:3:29: List.flatten of lists that hold nil beside lists, list[option[list[integer]]]: Elixir's keeps each nil and takes the values out of the lists beside it, which Alchem's does not; write [] where nil stands"),
+                     # of a list not written there, nil beside lists of
+                     # lists (of which Elixir's keeps nil and takes out
+                     # every list; beside lists of values it is taken,
+                     # tests/fixtures/flat_nils_test.alc) is refused with
+                     # why, as is a tail of another type.
+                     ('flatten_nil', 'List.flatten(Enum.reverse([nil, [[1]]]))', "m.alc:3:29: List.flatten of lists that hold nil beside lists, list[option[list[list[integer]]]]: Elixir's keeps each nil and takes the values out of the lists beside it, which Alchem's does not; write [] where nil stands"),
                      ('flatten_tail', 'List.flatten([[1]], [[2]])', 'm.alc:3:37: expected integer, found list[integer]: List.flatten puts its tail after the values as it is, so the tail is a list of those values'),
                      ('zip_stream', 'List.zip(Stream.map([[1]], fn d -> d end))', 'argument type mismatch for List.zip: expected list[list[a]], found stream[list[integer]]: Enum.to_list makes a list of it'),
                      ('zip_ranges', 'List.zip([1..2, 3..4])', 'argument type mismatch for List.zip: expected list[a], found Range: Enum.to_list makes a list of it'),
